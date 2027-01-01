@@ -448,11 +448,7 @@ pub fn parse_me_command(
         link: default_lnk,
         has_link: false,
         binomial: None,
-        surv_dist: if cmd == MeCommand::Mestreg {
-            Some(MeSurvDist::Weibull)
-        } else {
-            None
-        },
+        surv_dist: None,
         surv_aft: false,
         ll_opt: None,
         ul_opt: None,
@@ -661,15 +657,42 @@ pub fn parse_me_command(
         }
     }
 
-    // Default `show_eform` adjustments for survival PH/AFT/nohr
+    // Validate offset() / exposure() compatibility
+    if parsed.offset_var.is_some() && parsed.cmd == MeCommand::Mixed {
+        return Err(rc_err(198, "option offset() not allowed"));
+    }
+    if parsed.exposure_var.is_some()
+        && (!matches!(
+            parsed.cmd,
+            MeCommand::Mepoisson | MeCommand::Menbreg | MeCommand::Mestreg | MeCommand::Meglm
+        ) || (parsed.cmd == MeCommand::Meglm && parsed.link != MeLink::Log))
+    {
+        return Err(rc_err(198, "option exposure() not allowed"));
+    }
+    if parsed.offset_var.is_some() && parsed.exposure_var.is_some() {
+        return Err(rc_err(198, "may not specify both offset() and exposure()"));
+    }
+
+    // Default `show_eform` adjustments and distribution check for `mestreg`
     if parsed.cmd == MeCommand::Mestreg {
-        if let Some(d) = parsed.surv_dist {
-            if matches!(d, MeSurvDist::Lognormal | MeSurvDist::Loglogistic | MeSurvDist::Gamma) {
-                parsed.surv_aft = true;
-                if parsed.show_eform_explicit != Some(true) {
-                    parsed.show_eform = false;
-                }
-            } else if parsed.surv_aft || parsed.nohr || parsed.show_eform_explicit == Some(false) {
+        let d = parsed
+            .surv_dist
+            .ok_or_else(|| rc_err(198, "option distribution() required"))?;
+        if matches!(d, MeSurvDist::Lognormal | MeSurvDist::Loglogistic | MeSurvDist::Gamma) {
+            parsed.surv_aft = true;
+        }
+        if parsed.surv_aft {
+            if parsed.eform_label.as_deref() == Some("Haz. ratio") {
+                return Err(rc_err(198, "option hr not allowed with AFT models"));
+            }
+            if parsed.show_eform_explicit != Some(true) {
+                parsed.show_eform = false;
+            }
+        } else {
+            if parsed.eform_label.as_deref() == Some("Time ratio") {
+                return Err(rc_err(198, "option tratio not allowed with PH models"));
+            }
+            if parsed.nohr || parsed.show_eform_explicit == Some(false) {
                 parsed.show_eform = false;
             } else {
                 parsed.show_eform = true;
@@ -788,8 +811,6 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
             parsed.surv_aft = true;
-            parsed.show_eform = false;
-            parsed.show_eform_explicit = Some(false);
         } else if low == "nofvlabel" || low == "nofvlab" {
             parsed.nofvlabel = true;
         } else if low == "nogroup" || low == "nogr" {
@@ -822,10 +843,7 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
         } else if low == "noestimate" || low == "noest" {
             return Err(rc_err(198, format!("option {opt} is not implemented")));
         } else if low == "small" {
-            if parsed.cmd != MeCommand::Mixed {
-                return Err(rc_err(198, "option small not allowed"));
-            }
-            parsed.small = true;
+            return Err(rc_err(198, "option small not allowed"));
         } else if low == "robust" || low == "rob" || low == "r" {
             parsed.vce = MeVce::Robust;
         } else if let Some(v) = parse_paren_option(&opt, &["vce"]) {
@@ -937,10 +955,16 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
                 _ => return Err(rc_err(198, format!("dftable({v}) not allowed"))),
             }
         } else if let Some(v) = parse_paren_option(&opt, &["intm", "intmethod"]) {
+            if parsed.cmd == MeCommand::Mixed {
+                return Err(rc_err(198, "option intmethod() not allowed"));
+            }
             let im = IntMethod::from_name(&v)
                 .ok_or_else(|| rc_err(198, format!("intmethod({v}) not allowed")))?;
             parsed.int_method = Some(im);
         } else if let Some(v) = parse_paren_option(&opt, &["intp", "intpoints"]) {
+            if parsed.cmd == MeCommand::Mixed {
+                return Err(rc_err(198, "option intpoints() not allowed"));
+            }
             let pts: usize = v
                 .trim()
                 .parse()
@@ -1004,6 +1028,10 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
                 return Err(rc_err(198, format!("invalid nrtolerance({v})")));
             }
             parsed.nrtolerance = Some(tv);
+        } else if let Some(v) = parse_paren_option(&opt, &["offset", "off"]) {
+            parsed.offset_var = Some(v.trim().to_string());
+        } else if let Some(v) = parse_paren_option(&opt, &["exposure", "exp"]) {
+            parsed.exposure_var = Some(v.trim().to_string());
         } else if parse_paren_option(
             &opt,
             &[
@@ -1019,8 +1047,6 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
                 "fvwrap",
                 "fvwrapon",
                 "matsize",
-                "offset",
-                "exposure",
             ],
         )
         .is_some()
@@ -1028,14 +1054,7 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             || low == "emonly"
             || low == "nostd"
             || low == "stddeviations"
-            || low == "reffects"
-            || low == "reses"
         {
-            if let Some(v) = parse_paren_option(&opt, &["offset"]) {
-                parsed.offset_var = Some(v.trim().to_string());
-            } else if let Some(v) = parse_paren_option(&opt, &["exposure"]) {
-                parsed.exposure_var = Some(v.trim().to_string());
-            }
         } else if is_nocons_opt(&opt) {
             parsed.fe_noconstant = true;
         } else if low == "asis" {

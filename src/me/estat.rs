@@ -15,8 +15,48 @@ use crate::matrix::StataMatrix as Matrix;
 use crate::regression::{f_sf, normal_inv_cdf};
 
 use super::display::{fmt_stata_num, format_group_table};
-use super::mixed::{compute_cluster_wcov, compute_df_for_method};
-use super::{DfMethod, MeCommand, MeFamily, MeFittedModel, MeLink, ReCovType, ResidualCovType};
+use super::mixed::{compute_cluster_g, compute_cluster_wcov, compute_df_for_method};
+use super::{
+    DfMethod, MeCommand, MeFamily, MeFittedModel, MeLink, MeVce, ReCovResult, ReCovType,
+    ResidualCovType,
+};
+
+fn lookup_re_diag_b_idx(
+    m: &MeFittedModel,
+    blk_idx: usize,
+    blk: &ReCovResult,
+    diag_pos: usize,
+) -> Option<usize> {
+    match &blk.cov_type {
+        ReCovType::Identity | ReCovType::Exchangeable => blk.b_indices.first().copied(),
+        ReCovType::Independent | ReCovType::Unstructured => blk.b_indices.get(diag_pos).copied(),
+        ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
+            let lay = m.mixed_cache.as_ref()?.re_layouts.get(blk_idx)?;
+            let code = lay.pattern_mat.as_ref()?.get(diag_pos)?.get(diag_pos).copied()?;
+            let pi = lay.pattern_map.iter().position(|&c| c == code)?;
+            blk.b_indices.get(pi).copied()
+        }
+    }
+}
+
+fn lookup_re_pattern_cov_b_idx(
+    m: &MeFittedModel,
+    blk_idx: usize,
+    blk: &ReCovResult,
+    r: usize,
+    c: usize,
+) -> Option<(usize, bool)> {
+    let lay = m.mixed_cache.as_ref()?.re_layouts.get(blk_idx)?;
+    let pm = lay.pattern_mat.as_ref()?;
+    let code = pm.get(r)?.get(c).copied()?;
+    if code == 0 {
+        return None;
+    }
+    let pi = lay.pattern_map.iter().position(|&cd| cd == code)?;
+    let bi = blk.b_indices.get(pi).copied()?;
+    let is_diag = code > 0 && (0..pm.len()).any(|d| pm[d][d] == code);
+    Some((bi, is_diag))
+}
 
 fn fmt_with_stata_fmt(val: f64, fmt: Option<&str>) -> String {
     let Some(f) = fmt else {
@@ -196,25 +236,54 @@ pub fn exec_estat_icc(
         },
     };
 
-    // Collect random-intercept variance at each level (ordered topmost to bottommost)
-    let mut lvl_vars: Vec<(String, f64, Option<usize>)> = Vec::new();
-    for blk in &m.re_covs {
+    // Collect random-intercept variance at each hierarchy level (ordered topmost to bottommost)
+    struct IccLevel {
+        name: String,
+        total_var: f64,
+        has_intercept: bool,
+        terms: Vec<(Option<usize>, f64)>,
+    }
+    let n_lvls = m.ivars.len();
+    let mut levels: Vec<IccLevel> = m
+        .ivars
+        .iter()
+        .map(|nm| IccLevel {
+            name: nm.clone(),
+            total_var: 0.0,
+            has_intercept: false,
+            terms: Vec::new(),
+        })
+        .collect();
+    for (blk_idx, blk) in m.re_covs.iter().enumerate() {
+        let lvl_idx = blk.hierarchy_idx;
         if let Some(pos) = blk.term_names.iter().position(|t| t == "_cons") {
             let v = blk.cov_mat[pos][pos];
-            let bi = match &blk.cov_type {
-                ReCovType::Identity | ReCovType::Exchangeable => blk.b_indices.first().copied(),
-                ReCovType::Fixed(_) | ReCovType::Pattern(_) => None,
-                _ => blk.b_indices.get(pos).copied(),
-            };
-            lvl_vars.push((blk.level_var.clone(), v, bi));
+            let bi = lookup_re_diag_b_idx(m, blk_idx, blk, pos);
+            if let Some(lv) = levels.get_mut(lvl_idx) {
+                lv.has_intercept = true;
+                lv.total_var += v;
+                lv.terms.push((bi, v));
+            }
         } else if blk.is_r_factor {
             let v = blk.cov_mat[0][0];
-            let bi = blk.b_indices.first().copied();
-            lvl_vars.push((blk.level_var.clone(), v, bi));
+            let bi = lookup_re_diag_b_idx(m, blk_idx, blk, 0);
+            if let Some(lv) = levels.get_mut(lvl_idx) {
+                lv.has_intercept = true;
+                lv.total_var += v;
+                lv.terms.push((bi, v));
+            }
         }
     }
-    if lvl_vars.is_empty() {
+    if levels.is_empty() {
         return Err(rc_err(321, "estat icc requires at least one random intercept"));
+    }
+    for lv in &levels {
+        if !lv.has_intercept {
+            return Err(rc_err(
+                321,
+                format!("estat icc not allowed when level '{}' omits constant", lv.name),
+            ));
+        }
     }
 
     let has_random_slopes = m
@@ -240,27 +309,29 @@ pub fn exec_estat_icc(
     ));
     out.push_str("-----------------------------+--------------------------------------------------\n");
 
-    let total_var: f64 = lvl_vars.iter().map(|(_, v, _)| *v).sum::<f64>() + var_e;
-    let k = lvl_vars.len();
+    let total_var: f64 = levels.iter().map(|lv| lv.total_var).sum::<f64>() + var_e;
+    let k = levels.len();
     let mut r_scalars = HashMap::new();
     let r_mats = HashMap::new();
     r_scalars.insert("level".to_string(), Cell::Number(level));
 
     // Cumulative variance indices from topmost (0) down to level idx (inclusive)
     for idx in 0..k {
-        let num: f64 = lvl_vars[..=idx].iter().map(|(_, v, _)| *v).sum();
+        let num: f64 = levels[..=idx].iter().map(|lv| lv.total_var).sum();
         let icc = if total_var > 0.0 { num / total_var } else { 0.0 };
 
         // Delta method wrt estimation-metric log-SD parameters (d(var)/d(lns) = 2*var)
         let mut grad = vec![0.0; m.b.len()];
-        for (j, (_, vj, bi_opt)) in lvl_vars.iter().enumerate() {
-            if let Some(bi) = bi_opt {
-                let d_icc_d_vj = if j <= idx {
-                    (total_var - num) / (total_var * total_var)
-                } else {
-                    -num / (total_var * total_var)
-                };
-                grad[*bi] += d_icc_d_vj * 2.0 * vj;
+        for (j, lv) in levels.iter().enumerate() {
+            let d_icc_d_vj = if j <= idx {
+                (total_var - num) / (total_var * total_var)
+            } else {
+                -num / (total_var * total_var)
+            };
+            for &(bi_opt, vj) in &lv.terms {
+                if let Some(bi) = bi_opt {
+                    grad[bi] += d_icc_d_vj * 2.0 * vj;
+                }
             }
         }
         if let Some(bi_e) = var_e_b_idx {
@@ -293,15 +364,15 @@ pub fn exec_estat_icc(
         };
 
         let label = if idx == 0 {
-            lvl_vars[0].0.clone()
+            levels[0].name.clone()
         } else {
-            let cond = lvl_vars[..idx]
+            let cond = levels[..idx]
                 .iter()
                 .rev()
-                .map(|(nm, _, _)| nm.as_str())
+                .map(|lv| lv.name.as_str())
                 .collect::<Vec<_>>()
                 .join(",");
-            format!("{}|{cond}", lvl_vars[idx].0)
+            format!("{}|{cond}", levels[idx].name)
         };
         out.push_str(&format!(
             "{:>28} | {} {}   {} {}\n",
@@ -320,6 +391,7 @@ pub fn exec_estat_icc(
             r_scalars.insert("icc".to_string(), Cell::Number(icc));
         }
     }
+    let _ = n_lvls;
     out.push_str("--------------------------------------------------------------------------------\n");
 
     Ok((out, r_scalars, r_mats))
@@ -347,22 +419,58 @@ pub fn exec_estat_recovariance(
     let mut r_scalars = HashMap::new();
     let mut r_mats = HashMap::new();
     let mut matched = 0usize;
-    let k_total = m.re_covs.len();
 
-    for (idx, blk) in m.re_covs.iter().enumerate() {
+    // Group same-level RE blocks (same hierarchy_idx and label) into block-diagonal matrices
+    struct GroupedCov<'a> {
+        label: String,
+        level_var: String,
+        blocks: Vec<&'a ReCovResult>,
+    }
+    let mut groups: Vec<GroupedCov<'_>> = Vec::new();
+    for blk in &m.re_covs {
+        if let Some(existing) = groups
+            .iter_mut()
+            .find(|g| g.blocks[0].hierarchy_idx == blk.hierarchy_idx && g.label == blk.label)
+        {
+            existing.blocks.push(blk);
+        } else {
+            groups.push(GroupedCov {
+                label: blk.label.clone(),
+                level_var: blk.level_var.clone(),
+                blocks: vec![blk],
+            });
+        }
+    }
+    let k_total = groups.len();
+
+    for (idx, grp) in groups.iter().enumerate() {
         if let Some(ref rl) = relevel {
-            if !blk.level_var.eq_ignore_ascii_case(rl) && !blk.label.eq_ignore_ascii_case(rl) {
+            if !grp.level_var.eq_ignore_ascii_case(rl) && !grp.label.eq_ignore_ascii_case(rl) {
                 continue;
             }
         }
         matched += 1;
-        let q = blk.cov_mat.len();
-        let disp_names: Vec<String> = if blk.term_names.len() == q {
-            blk.term_names.clone()
-        } else {
-            let base = blk.term_names.first().map(|s| s.as_str()).unwrap_or("r");
-            (1..=q).map(|k| format!("{base}_{k}")).collect()
-        };
+        let q: usize = grp.blocks.iter().map(|b| b.cov_mat.len()).sum();
+        let mut disp_names: Vec<String> = Vec::with_capacity(q);
+        let mut full_cov = vec![vec![0.0; q]; q];
+        let mut off = 0usize;
+        for blk in &grp.blocks {
+            let qb = blk.cov_mat.len();
+            if blk.term_names.len() == qb {
+                disp_names.extend(blk.term_names.iter().cloned());
+            } else {
+                let base = blk.term_names.first().map(|s| s.as_str()).unwrap_or("r");
+                for k in 1..=qb {
+                    disp_names.push(format!("{base}_{k}"));
+                }
+            }
+            for i in 0..qb {
+                for j in 0..qb {
+                    full_cov[off + i][off + j] = blk.cov_mat[i][j];
+                }
+            }
+            off += qb;
+        }
         let mut mat_data = vec![0.0; q * q];
         let kind_lbl = if show_corr {
             "correlation"
@@ -372,7 +480,7 @@ pub fn exec_estat_recovariance(
         out.push('\n');
         out.push_str(&format!(
             "Random-effects {kind_lbl} matrix for level {}\n\n",
-            blk.label
+            grp.label
         ));
         // Header row
         out.push_str(&format!("{:>12} |", ""));
@@ -389,16 +497,16 @@ pub fn exec_estat_recovariance(
             out.push_str(&format!("{:>12} |", disp_names[i]));
             for j in 0..q {
                 let val = if show_corr {
-                    let denom = (blk.cov_mat[i][i] * blk.cov_mat[j][j]).max(0.0).sqrt();
+                    let denom = (full_cov[i][i] * full_cov[j][j]).max(0.0).sqrt();
                     if denom > 0.0 {
-                        blk.cov_mat[i][j] / denom
+                        full_cov[i][j] / denom
                     } else if i == j {
                         1.0
                     } else {
                         0.0
                     }
                 } else {
-                    blk.cov_mat[i][j]
+                    full_cov[i][j]
                 };
                 mat_data[i * q + j] = val;
                 if j <= i {
@@ -511,7 +619,7 @@ pub fn exec_estat_sd(
     let mut j_rows: Vec<Vec<f64>> = Vec::new();
     let nb = m.b.len();
 
-    for blk in &m.re_covs {
+    for (blk_idx, blk) in m.re_covs.iter().enumerate() {
         out.push_str(&format!("{}: {}\n", blk.label, blk.cov_type.label()));
         let q = blk.cov_mat.len();
         if show_var {
@@ -583,12 +691,30 @@ pub fn exec_estat_sd(
                             }
                         }
                     }
-                    ReCovType::Fixed(_) => {}
-                    _ => {
-                        if let Some(&bi) = blk.b_indices.get(i) {
-                            let se_b = m.vcov[bi][bi].max(0.0).sqrt();
-                            if se_b > 1e-15 {
-                                g[bi] = se / se_b;
+                    ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
+                        if let Some(j) = lbl
+                            .strip_prefix("var(")
+                            .and_then(|s| s.strip_suffix(')'))
+                            .and_then(|tn| blk.term_names.iter().position(|t| t == tn))
+                        {
+                            if let Some(bi) = lookup_re_diag_b_idx(m, blk_idx, blk, j) {
+                                g[bi] = 2.0 * est;
+                            }
+                        } else if let Some(inner) = lbl
+                            .strip_prefix("cov(")
+                            .and_then(|s| s.strip_suffix(')'))
+                        {
+                            if let Some((t1, t2)) = inner.split_once(',') {
+                                if let (Some(ri), Some(ci)) = (
+                                    blk.term_names.iter().position(|t| t == t1),
+                                    blk.term_names.iter().position(|t| t == t2),
+                                ) {
+                                    if let Some((bi, is_diag)) =
+                                        lookup_re_pattern_cov_b_idx(m, blk_idx, blk, ri, ci)
+                                    {
+                                        g[bi] = if is_diag { 2.0 * est } else { 1.0 };
+                                    }
+                                }
                             }
                         }
                     }
@@ -772,7 +898,7 @@ pub fn exec_estat_sd(
                         let sd = blk.cov_mat[j][j].max(0.0).sqrt();
                         let lbl = format!("sd({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"));
                         let (sd_se, lo, hi, mut g) = (0.0, sd, sd, vec![0.0; nb]);
-                        let (sd_se, lo, hi) = if let Some(&bi) = blk.param_labels.iter().position(|p| p == &format!("var({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"))).and_then(|pi| blk.b_indices.get(pi)) {
+                        let (sd_se, lo, hi) = if let Some(bi) = lookup_re_diag_b_idx(m, blk_idx, blk, j) {
                             let se_v = blk.param_ses.get(j).copied().unwrap_or(0.0);
                             if se_v > 0.0 && sd > 0.0 {
                                 let s_se = se_v / (2.0 * sd);
@@ -932,8 +1058,16 @@ pub fn exec_estat_df(
     if m.cmd != MeCommand::Mixed || !m.reml {
         return Err(rc_err(321, "estat df requires REML estimation after mixed"));
     }
+    if m.wtype.is_some() || !m.higher_weights.is_empty() || m.vce != MeVce::Oim {
+        return Err(rc_err(
+            321,
+            "estat df not allowed with weights or vce(robust)/vce(cluster)",
+        ));
+    }
     let mut methods: Vec<DfMethod> = Vec::new();
     let mut do_post = false;
+    let mut req_eim = false;
+    let mut req_oim = false;
     for opt in split_option_tokens(opts_str) {
         let low = opt.trim().to_ascii_lowercase();
         if let Some(inner) = parse_paren_option(&opt, &["method", "meth", "m"]) {
@@ -944,11 +1078,16 @@ pub fn exec_estat_df(
             }
         } else if low == "post" {
             do_post = true;
-        } else if low == "eim" || low == "oim" {
-            // accepted
+        } else if low == "eim" {
+            req_eim = true;
+        } else if low == "oim" {
+            req_oim = true;
         } else {
             return Err(rc_err(198, format!("option {opt} not allowed")));
         }
+    }
+    if req_eim && req_oim {
+        return Err(rc_err(198, "may not specify both eim and oim"));
     }
     if methods.is_empty() {
         methods.push(m.df_method.unwrap_or(DfMethod::Residual));
@@ -957,13 +1096,25 @@ pub fn exec_estat_df(
         return Err(rc_err(198, "post may only be used with a single DF method"));
     }
 
+    let prev_use_oim = m.df_use_oim;
+    if req_oim {
+        m.df_use_oim = true;
+    } else if req_eim {
+        m.df_use_oim = false;
+    }
+
     let p = m.k_f;
     let mut cols: Vec<(DfMethod, Vec<f64>, Option<Vec<Vec<f64>>>, Option<f64>, Option<f64>)> =
         Vec::new();
     for dm in &methods {
-        let (dfv, vkr, fstat, ddfm) = compute_df_for_method(m, *dm)
-            .ok_or_else(|| rc_err(301, "could not compute degrees of freedom"))?;
-        cols.push((*dm, dfv, vkr, fstat, ddfm));
+        let Some(res) = compute_df_for_method(m, *dm) else {
+            m.df_use_oim = prev_use_oim;
+            return Err(rc_err(301, "could not compute degrees of freedom"));
+        };
+        cols.push((*dm, res.0, res.1, res.2, res.3));
+    }
+    if !do_post {
+        m.df_use_oim = prev_use_oim;
     }
 
     let mut out = String::new();
@@ -1193,6 +1344,11 @@ pub fn exec_estat_wcorrelation(
                 col_eqs: vec![String::new(); n],
             },
         );
+        if let Some(g_mat) = compute_cluster_g(m, ci) {
+            if g_mat.rows > 0 {
+                r_mats.insert("G".to_string(), g_mat);
+            }
+        }
     }
 
     Ok((out, HashMap::new(), r_mats))

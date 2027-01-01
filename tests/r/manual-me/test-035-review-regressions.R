@@ -1493,3 +1493,367 @@ test_that("Audit5 1.1-1.5 & low 1-7: meglm defaults/gamma, mestreg predict/PH/co
   expect_manual_output_match(res_15, "ICC_MENL=321")
   expect_true(is.finite(as.numeric(sub(".*CON_DF2=([0-9.eE+-]+).*", "\\1", paste(res_15$output, collapse = "\n")))))
 })
+
+test_that("Audit6 1.1 & 1.2: 3+ level mixed residuals scoping & crossed GLMM q>=2/exchangeable/nested sublevels", {
+  res_r3 <- run_manual_example(c(
+    'clear',
+    'set obs 64',
+    'set seed 42',
+    'gen school = int((_n - 1) / 8) + 1',
+    'gen student = mod(int((_n - 1) / 4), 2) + 1',
+    'gen time = mod(_n - 1, 4) + 1',
+    'gen x = rnormal()',
+    'gen u_s = 0.7 * invnorm(uniform())',
+    'bysort school: replace u_s = u_s[1]',
+    'gen u_st = 0.4 * invnorm(uniform())',
+    'bysort school student: replace u_st = u_st[1]',
+    'gen y = 1 + 0.5 * x + u_s + u_st + 0.3 * sin(time) + 0.3 * rnormal()',
+    'mixed y x || school: || student:, residuals(ar 1, t(time)) nolog',
+    'di "AR_N=" e(N) " AR_CONV=" e(converged)',
+    'mixed y x || school: || student:, residuals(unstructured, t(time)) nolog',
+    'di "UN_N=" e(N) " UN_CONV=" e(converged)',
+    'mixed y x || school: || student:, residuals(exchangeable) nolog',
+    'di "EX_N=" e(N) " EX_CONV=" e(converged)',
+    'estat wcorrelation, at(school=1)',
+    'matrix W1 = r(Cov)',
+    'di "W12_VS_W15=" (W1[1,2] - W1[1,5])',
+    'gen dup_t = cond(_n <= 2, 1, time)',
+    'capture noisily mixed y x || school: || student:, residuals(ar 1, t(dup_t)) nolog',
+    'di "DUP_RC=" _rc'
+  ))
+  expect_identical(res_r3$status, 0L, info = res_r3$output)
+  expect_manual_output_match(res_r3, "AR_N=64 AR_CONV=1")
+  expect_manual_output_match(res_r3, "UN_N=64 UN_CONV=1")
+  expect_manual_output_match(res_r3, "EX_N=64 EX_CONV=1")
+  wdiff <- as.numeric(sub(".*W12_VS_W15=([-0-9.eE+-]+).*", "\\1", paste(res_r3$output, collapse = "\n")))
+  expect_true(is.finite(wdiff) && abs(wdiff) > 1e-4)
+  expect_manual_output_match(res_r3, "DUP_RC=459")
+
+  res_cglmm <- run_manual_example(c(
+    'clear',
+    'set obs 480',
+    'set seed 101',
+    'gen sid = mod(_n - 1, 12) + 1',
+    'gen school = int((_n - 1) / 40) + 1',
+    'gen class = mod(int((_n - 1) / 20), 2) + 1',
+    'gen x = rnormal()',
+    'gen u_sid = 0.9 * sin(sid * 1.7)',
+    'gen u_sc0 = 1.1 * cos(school * 2.1)',
+    'gen u_sc1 = 0.9 * sin(school * 2.1)',
+    'gen u_cl = 1.0 * cos(school * 5 + class * 2)',
+    'gen eta = -0.2 + 0.8 * x + u_sid + u_sc0 + u_sc1 * x + u_cl',
+    'gen y = runiform() < (1 / (1 + exp(-eta)))',
+    'melogit y x || _all: R.sid || school: x, covariance(unstructured) intmethod(laplace) nolog',
+    'matrix Vq = e(V)',
+    'di "Q2_LNS1=" _b[/var(x[school])] " Q2_SE_ATR=" sqrt(Vq[6,6])',
+    'predict cre*, reffects',
+    'summarize cre1 cre2 cre3',
+    'melogit y x || _all: R.sid, covariance(exchangeable) intmethod(laplace) nolog',
+    'di "EXR_CONV=" e(converged) " EXR_ATR=" _b[/cov(R.sid)]',
+    'melogit y x || _all: R.sid || school: || class:, intmethod(laplace) nolog',
+    'matrix Ng = e(N_g)',
+    'di "NG_CL=" Ng[1,3]',
+    'predict u_s u_c u_r, reffects',
+    'sum u_c if school == 1 & class == 1',
+    'local m1 = r(mean)',
+    'sum u_c if school == 2 & class == 1',
+    'local m2 = r(mean)',
+    'di "DIFF_SUB=" abs(`m1\' - `m2\')'
+  ))
+  expect_identical(res_cglmm$status, 0L, info = res_cglmm$output)
+  q2_se <- as.numeric(sub(".*Q2_SE_ATR=([0-9.eE+-]+).*", "\\1", paste(res_cglmm$output, collapse = "\n")))
+  expect_true(is.finite(q2_se) && q2_se > 1e-4)
+  expect_manual_output_match(res_cglmm, "EXR_CONV=1")
+  expect_manual_output_match(res_cglmm, "NG_CL=24")
+  dsub <- as.numeric(sub(".*DIFF_SUB=([0-9.eE+-]+).*", "\\1", paste(res_cglmm$output, collapse = "\n")))
+  expect_true(is.finite(dsub) && dsub > 1e-4)
+})
+
+test_that("Audit6 1.3 & 1.4: menl sci notation/logic/multi-predict and GLMM residuals/ordinal/guards", {
+  res_mn <- run_manual_example(c(
+    'clear',
+    'set obs 40',
+    'set seed 77',
+    'gen id = int((_n - 1) / 4) + 1',
+    'gen x = _n - 1',
+    'gen flag0 = (x > 5 & x < 20) | !(x != 0)',
+    'gen y = 1.5 + (2.0 + 1.5e-3 * x) + 0.5 * flag0 + 0.2 * sin(id) + 0.05 * rnormal()',
+    'menl y = {phi1:} + 1.5e-3 * x + {b2} * {ispos:}, define(phi1: {b1} + {U[id]}) define(ispos: cond(x > 5 & x < 20 | !(x != 0), 1, 0)) define(c0: 0) initial(b1 1.5 b2 0.5) nolog',
+    'di "MENL_CONV=" e(converged) " MENL_N=" e(N)',
+    'predict double (p1 = {phi1:}) (p2 = {ispos:}), fixedonly',
+    'predict p1_s, yhat',
+    'predict p1_fo, yhat fixedonly',
+    'capture noisily predict (pbad = {phi1:}), bogusopt',
+    'di "MP_BAD=" _rc',
+    'di "P2_CHECK=" (p2[1] == 1 & p2[7] == 1 & p2[2] == 0)',
+    'describe p1 p2'
+  ))
+  expect_identical(res_mn$status, 0L, info = res_mn$output)
+  expect_manual_output_match(res_mn, "MENL_CONV=1 MENL_N=40")
+  expect_manual_output_match(res_mn, "MP_BAD=198")
+  expect_manual_output_match(res_mn, "P2_CHECK=1")
+  expect_true(any(grepl("\\bp1\\s+double", res_mn$output)))
+
+  res_g14 <- run_manual_example(c(
+    'clear',
+    'set obs 80',
+    'set seed 99',
+    'gen id = int((_n - 1) / 4) + 1',
+    'gen x = rnormal()',
+    'gen xb = 0.5 + 0.6 * x + 0.4 * sin(id)',
+    'gen y_nb = rpoisson(exp(xb))',
+    'menbreg y_nb x || id:, nolog',
+    'predict nb_mu, mu',
+    'predict nb_p, pearson',
+    'predict nb_d, deviance',
+    'predict nb_a, anscombe',
+    'gen nb_raw = y_nb - nb_mu',
+    'gen diff_p = abs(nb_p - nb_raw)',
+    'gen diff_d = abs(nb_d - nb_raw)',
+    'gen diff_a = abs(nb_a - nb_raw)',
+    'sum diff_p',
+    'di "DP_MAX=" r(max)',
+    'sum diff_d',
+    'di "DD_MAX=" r(max)',
+    'sum diff_a',
+    'di "DA_MAX=" r(max)',
+    'capture noisily predict nb_pm, pearson marginal',
+    'di "NB_PM=" _rc',
+    'capture noisily predict nb_pr, pr',
+    'di "NB_PR=" _rc',
+    'gen yg = 1 + 0.7 * x + 0.3 * sin(id) + 0.4 * rnormal()',
+    'meglm yg x || id:, family(gaussian) nolog',
+    'predict double rg, residuals',
+    'predict double mg, mu',
+    'gen double dg = abs(rg - (yg - mg))',
+    'sum dg',
+    'di "GAU_RES_ERR=" r(max)',
+    'gen yord = cond(xb < -0.2, 1, cond(xb < 0.7, 2, 3))',
+    'meologit yord x || id:, nolog',
+    'predict p1_def',
+    'predict p1_exp, pr outcome(#1)',
+    'gen dord = abs(p1_def - p1_exp)',
+    'sum dord',
+    'di "ORD_DEF_DIFF=" r(max)',
+    'capture noisily predict o_mu, mu',
+    'di "ORD_MU=" _rc',
+    'capture noisily predict o_p, pearson',
+    'di "ORD_P=" _rc',
+    'gen yb = y_nb > 0',
+    'melogit yb x || id:, nolog',
+    'capture noisily predict bl_s, survival',
+    'di "BL_SURV=" _rc',
+    'capture noisily predict bl_i, pr(0,1)',
+    'di "BL_INT=" _rc',
+    'capture noisily predict bl_2, pearson deviance',
+    'di "BL_TWO=" _rc',
+    'capture noisily predict bl_r, residuals',
+    'di "BL_RES=" _rc',
+    'capture noisily predict bl_rel, xb relevel(id)',
+    'di "BL_REL=" _rc',
+    'capture noisily predict bl_out, xb outcome(#1)',
+    'di "BL_OUT=" _rc',
+    'capture noisily margins, predict(residuals)',
+    'di "MRG_RES=" _rc',
+    'capture noisily margins, predict(bogus)',
+    'di "MRG_BOG=" _rc'
+  ))
+  expect_identical(res_g14$status, 0L, info = res_g14$output)
+  expect_true(as.numeric(sub(".*DP_MAX=([0-9.eE+-]+).*", "\\1", paste(res_g14$output, collapse = "\n"))) > 1e-3)
+  expect_true(as.numeric(sub(".*DD_MAX=([0-9.eE+-]+).*", "\\1", paste(res_g14$output, collapse = "\n"))) > 1e-3)
+  expect_true(as.numeric(sub(".*DA_MAX=([0-9.eE+-]+).*", "\\1", paste(res_g14$output, collapse = "\n"))) > 1e-3)
+  expect_manual_output_match(res_g14, "NB_PM=198")
+  expect_manual_output_match(res_g14, "NB_PR=198")
+  expect_true(as.numeric(sub(".*GAU_RES_ERR=([0-9.eE+-]+).*", "\\1", paste(res_g14$output, collapse = "\n"))) < 1e-8)
+  expect_true(as.numeric(sub(".*ORD_DEF_DIFF=([0-9.eE+-]+).*", "\\1", paste(res_g14$output, collapse = "\n"))) < 1e-10)
+  expect_manual_output_match(res_g14, "ORD_MU=198")
+  expect_manual_output_match(res_g14, "ORD_P=198")
+  expect_manual_output_match(res_g14, "BL_SURV=198")
+  expect_manual_output_match(res_g14, "BL_INT=198")
+  expect_manual_output_match(res_g14, "BL_TWO=198")
+  expect_manual_output_match(res_g14, "BL_RES=198")
+  expect_manual_output_match(res_g14, "BL_REL=198")
+  expect_manual_output_match(res_g14, "BL_OUT=198")
+  expect_manual_output_match(res_g14, "MRG_RES=198")
+  expect_manual_output_match(res_g14, "MRG_BOG=198")
+})
+
+test_that("Audit6 1.5 & Low 1-5: mestreg time/tratio, mixed offset/dup/pattern/small, estat, margins, menl initial/tsinit", {
+  res_surv <- run_manual_example(
+    c(
+      'use "catheter.dta", clear',
+      'capture noisily mestreg age female || patient:, nolog',
+      'di "NO_DIST=" _rc',
+      'capture noisily mestreg age female || patient:, distribution(weibull) tratio nolog',
+      'di "PH_TR=" _rc',
+      'capture noisily mestreg age female || patient:, distribution(weibull) time hr nolog',
+      'di "AFT_HR=" _rc',
+      'mestreg age female || patient:, distribution(weibull) time tratio nolog',
+      'mestreg age female || patient:, distribution(gamma) nolog',
+      'capture noisily mestreg, hr',
+      'di "GAM_RHR=" _rc'
+    ),
+    data = "catheter"
+  )
+  expect_identical(res_surv$status, 0L, info = res_surv$output)
+  expect_manual_output_match(res_surv, "NO_DIST=198")
+  expect_manual_output_match(res_surv, "PH_TR=198")
+  expect_manual_output_match(res_surv, "AFT_HR=198")
+  expect_true(any(grepl("Time ratio", res_surv$output)))
+  expect_manual_output_match(res_surv, "GAM_RHR=198")
+
+  res_mxd <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'capture noisily mixed weight week || id:, offset(week) nolog',
+      'di "MX_OFF=" _rc',
+      'capture noisily mixed weight week || id:, exp(week) nolog',
+      'di "MX_EXP=" _rc',
+      'capture noisily mixed weight week || id:, small nolog',
+      'di "MX_SM=" _rc',
+      'capture noisily mixed weight week || id:, intmethod(laplace) nolog',
+      'di "MX_INTM=" _rc',
+      'capture noisily mixed weight week || id:, intpoints(5) nolog',
+      'di "MX_INTP=" _rc',
+      'capture noisily mixed weight week || id:, reffects nolog',
+      'di "MX_REFF=" _rc',
+      'mixed weight week || id: || id:, nolog',
+      'di "DUP_ID_N=" e(N)',
+      'matrix badF = (1, 0, 0 \\ 0, 1, 0 \\ 0, 0, 1)',
+      'capture noisily mixed weight week || id: week, cov(fixed(badF)) nolog',
+      'di "BAD_DIM=" _rc',
+      'matrix patEq = (1, 0 \\ 0, 1)',
+      'mixed weight week || id: week, cov(pattern(patEq)) nolog',
+      'estat sd',
+      'matrix Vsd = r(V)',
+      'di "PAT_SD1_SE=" sqrt(Vsd[1,1]) " PAT_SD2_SE=" sqrt(Vsd[2,2])',
+      'estat sd, variance',
+      'capture noisily test week = 0, small',
+      'di "T_NOSM=" _rc',
+      'capture noisily lincom week, small',
+      'di "L_NOSM=" _rc',
+      'capture noisily margins, small',
+      'di "M_NOSM=" _rc',
+      'gen grp2 = mod(id, 2)',
+      'gen grp3 = mod(id, 3)',
+      'mixed weight i.grp2 i.grp3 || id:, nolog',
+      'capture noisily contrast i.grp2, small',
+      'di "C_NOSM=" _rc',
+      'capture noisily pwcompare grp2, small',
+      'di "P_NOSM=" _rc',
+      'estat wcorrelation',
+      'matrix rG = r(G)',
+      'di "RG_DIM=" rowsof(rG) "x" colsof(rG)',
+      'capture noisily estat df, method(kroger)',
+      'di "DF_NOML=" _rc',
+      'margins i.grp2 i.grp3, post',
+      'matrix Bdis = e(b)',
+      'di "B_DIS_NC=" colsof(Bdis) " B_0G2=" _b[0.grp2] " B_0G3=" _b[0.grp3]',
+      'mixed weight week || id:, reml vce(robust) nolog',
+      'capture noisily estat df, method(kroger)',
+      'di "DF_ROB=" _rc',
+      'gen y_cnt = round(weight)',
+      'gen exp_v = 1 + week',
+      'mepoisson y_cnt week, exposure(exp_v) || id:, nolog',
+      'margins, predict(mu)',
+      'matrix Mo1 = r(b)',
+      'margins, predict(nooffset)',
+      'matrix Mo2 = r(b)',
+      'di "NOOFF_DIFF=" abs(Mo1[1,1] - Mo2[1,1])',
+      'gen yc = cond(weight < 25, 25, weight)',
+      'capture noisily metobit yc week || id:, ll(30) ul(20) nolog',
+      'di "TB_BAD=" _rc',
+      'gen yl = weight',
+      'gen yu = weight',
+      'replace yl = weight + 5 in 1',
+      'capture noisily meintreg yl yu week || id:, nolog',
+      'di "IR_BAD=" _rc'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_mxd$status, 0L, info = res_mxd$output)
+  expect_manual_output_match(res_mxd, "MX_OFF=198")
+  expect_manual_output_match(res_mxd, "MX_EXP=198")
+  expect_manual_output_match(res_mxd, "MX_SM=198")
+  expect_manual_output_match(res_mxd, "MX_INTM=198")
+  expect_manual_output_match(res_mxd, "MX_INTP=198")
+  expect_manual_output_match(res_mxd, "MX_REFF=198")
+  expect_manual_output_match(res_mxd, "DUP_ID_N=432")
+  expect_manual_output_match(res_mxd, "BAD_DIM=503")
+  sd1_se <- as.numeric(sub(".*PAT_SD1_SE=([0-9.eE+-]+) PAT_SD2_SE=([0-9.eE+-]+).*", "\\1", paste(res_mxd$output, collapse = "\n")))
+  sd2_se <- as.numeric(sub(".*PAT_SD1_SE=([0-9.eE+-]+) PAT_SD2_SE=([0-9.eE+-]+).*", "\\2", paste(res_mxd$output, collapse = "\n")))
+  expect_true(is.finite(sd1_se) && sd1_se > 1e-4)
+  expect_true(abs(sd1_se - sd2_se) < 1e-10)
+  expect_manual_output_match(res_mxd, "T_NOSM=198")
+  expect_manual_output_match(res_mxd, "L_NOSM=198")
+  expect_manual_output_match(res_mxd, "M_NOSM=198")
+  expect_manual_output_match(res_mxd, "C_NOSM=198")
+  expect_manual_output_match(res_mxd, "P_NOSM=198")
+  expect_manual_output_match(res_mxd, "B_DIS_NC=5")
+  expect_true(as.numeric(sub(".*NOOFF_DIFF=([0-9.eE+-]+).*", "\\1", paste(res_mxd$output, collapse = "\n"))) > 1e-3)
+  expect_manual_output_match(res_mxd, "RG_DIM=1x1")
+  expect_manual_output_match(res_mxd, "DF_NOML=321")
+  expect_manual_output_match(res_mxd, "DF_ROB=321")
+  expect_manual_output_match(res_mxd, "TB_BAD=198")
+  expect_manual_output_match(res_mxd, "IR_BAD=459")
+
+  res_prod <- run_manual_example(
+    c(
+      'use "productivity.dta", clear',
+      'mixed gsp private emp || region: emp, noconstant || region: || state:, nolog',
+      'estat icc',
+      'di "ICC_NLVL=" (r(icc3) != .) " DUP_ONLY2=" (r(icc4) == .)',
+      'estat recovariance',
+      'matrix C3 = r(Cov3)',
+      'matrix C2 = r(Cov2)',
+      'di "REC_DIMS=" rowsof(C3) "x" colsof(C3) "_" rowsof(C2) "x" colsof(C2)',
+      'mixed gsp private emp || region: emp, noconstant || state:, nolog',
+      'capture noisily estat icc',
+      'di "ICC_NC=" _rc'
+    ),
+    data = "productivity"
+  )
+  expect_identical(res_prod$status, 0L, info = res_prod$output)
+  expect_manual_output_match(res_prod, "ICC_NLVL=1 DUP_ONLY2=1")
+  expect_manual_output_match(res_prod, "REC_DIMS=2x2_1x1")
+  expect_manual_output_match(res_prod, "ICC_NC=321")
+
+  res_ven <- run_manual_example(
+    c(
+      'use "veneer.dta", clear',
+      'mixed gcf followup base_gcf cda age || patient: || tooth:, reml dfmethod(kroger) nolog',
+      'capture noisily estat df, eim oim',
+      'di "DF_BOTH=" _rc',
+      'estat df, method(kroger) eim',
+      'matrix DF_E = r(df)',
+      'estat df, method(kroger) oim',
+      'matrix DF_O = r(df)',
+      'di "DF_EIM1=" DF_E[1,1] " DF_OIM1=" DF_O[1,1]'
+    ),
+    data = "veneer"
+  )
+  expect_identical(res_ven$status, 0L, info = res_ven$output)
+  expect_manual_output_match(res_ven, "DF_BOTH=198")
+  expect_true(grepl("DF_EIM1=[0-9.]+ DF_OIM1=[0-9.]+", paste(res_ven$output, collapse = "\n")))
+
+  res_mn2 <- run_manual_example(c(
+    'clear',
+    'set obs 40',
+    'set seed 55',
+    'gen id = int((_n - 1) / 4) + 1',
+    'gen t = mod(_n - 1, 4) + 1',
+    'tsset id t',
+    'gen x = rnormal()',
+    'gen y = 1.0 + 0.4 * x + 0.2 * sin(id) + 0.05 * rnormal()',
+    'capture noisily menl y = {b0} + {b1} * x, initial(bogus 1.0)',
+    'di "INIT_BAD=" _rc',
+    'menl y = {b0} + {b1} * L.{s:}, tsinit({s:} = 1.0) tsmissing nolog',
+    'di "TSINIT_OK=" e(converged)',
+    'menl y = {phi1: x _cons} + {phi2: x} + {U[id]}, initial(phi1:x 0.3 phi2:x 0.1) nolog',
+    'di "FIRST_EQ_DIFF=" abs(_b[x] - _b[phi1:x])'
+  ))
+  expect_identical(res_mn2$status, 0L, info = res_mn2$output)
+  expect_manual_output_match(res_mn2, "INIT_BAD=111")
+  expect_manual_output_match(res_mn2, "TSINIT_OK=1")
+  expect_true(as.numeric(sub(".*FIRST_EQ_DIFF=([0-9.eE+-]+).*", "\\1", paste(res_mn2$output, collapse = "\n"))) < 1e-12)
+})

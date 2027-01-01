@@ -175,11 +175,11 @@ impl Interpreter {
             b_coefs.insert(full_key.clone(), val);
             se_coefs.insert(full_key, se);
             if i < model.k_f {
-                b_coefs.insert(nm.clone(), val);
-                se_coefs.insert(nm.clone(), se);
+                b_coefs.entry(nm.clone()).or_insert(val);
+                se_coefs.entry(nm.clone()).or_insert(se);
                 if !eq.is_empty() {
-                    b_coefs.insert(format!("{eq}:{nm}"), val);
-                    se_coefs.insert(format!("{eq}:{nm}"), se);
+                    b_coefs.entry(format!("{eq}:{nm}")).or_insert(val);
+                    se_coefs.entry(format!("{eq}:{nm}")).or_insert(se);
                 }
             }
         }
@@ -258,6 +258,15 @@ impl Interpreter {
             }
             if parsed.dftable.is_some() && disp.df_method.is_none() {
                 return Err(rc_err(198, "dftable() requires dfmethod()"));
+            }
+            if parsed.eform_label.as_deref() == Some("Haz. ratio") && disp.surv_aft {
+                return Err(rc_err(198, "option hr not allowed with AFT models"));
+            }
+            if parsed.eform_label.as_deref() == Some("Time ratio")
+                && disp.cmd == MeCommand::Mestreg
+                && !disp.surv_aft
+            {
+                return Err(rc_err(198, "option tratio not allowed with PH models"));
             }
             disp.level = parsed.level;
             if let Some(sv) = parsed.show_variance_explicit {
@@ -702,47 +711,138 @@ impl Interpreter {
         let (var_part, quals) = split_qualifiers(main)?;
         let vp_trim = var_part.trim();
 
-        // Special `menl` named expression syntax: `predict [type] (phi1 = {phi1:})`
-        if model.cmd == MeCommand::Menl && vp_trim.contains('(') && vp_trim.contains('=') {
-            let open = vp_trim.find('(').unwrap();
-            let close = vp_trim.rfind(')').unwrap_or(vp_trim.len());
-            let prefix = vp_trim[..open].trim().to_ascii_lowercase();
-            let var_type = match prefix.as_str() {
-                "byte" => VariableType::Byte,
-                "int" => VariableType::Int,
-                "long" => VariableType::Long,
-                "double" => VariableType::Double,
-                _ => VariableType::Float,
-            };
-            let inner = &vp_trim[open + 1..close];
-            if let Some((new_nm, expr_rhs)) = inner.split_once('=') {
-                let new_nm = new_nm.trim().to_string();
-                let ref_nm = expr_rhs
-                    .trim()
-                    .trim_start_matches('{')
-                    .trim_end_matches('}')
-                    .trim_end_matches(':')
-                    .trim()
+        // Special `menl` named expression syntax: `predict [type] (p1 = {phi1:}) [(p2 = {phi2:}) ...] [, options]`
+        let menl_expr_tail: Option<(VariableType, &str)> = if model.cmd == MeCommand::Menl {
+            if vp_trim.starts_with('(') {
+                Some((VariableType::Float, vp_trim))
+            } else {
+                let mut ws = vp_trim.splitn(2, char::is_whitespace);
+                let first_w = ws.next().unwrap_or("");
+                let rest_w = ws.next().unwrap_or("").trim_start();
+                if rest_w.starts_with('(') {
+                    let vt = match first_w.to_ascii_lowercase().as_str() {
+                        "byte" => Some(VariableType::Byte),
+                        "int" => Some(VariableType::Int),
+                        "long" => Some(VariableType::Long),
+                        "double" => Some(VariableType::Double),
+                        "float" => Some(VariableType::Float),
+                        _ => None,
+                    };
+                    vt.map(|t| (t, rest_w))
+                } else {
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some((var_type, expr_tail)) = menl_expr_tail {
+            let mut specs: Vec<(String, String)> = Vec::new();
+            let bytes = expr_tail.as_bytes();
+            let mut idx = 0usize;
+            while idx < bytes.len() {
+                while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+                if idx >= bytes.len() {
+                    break;
+                }
+                if bytes[idx] != b'(' {
+                    return Err(rc_err(198, format!("invalid menl predict specification '{vp_trim}'")));
+                }
+                idx += 1;
+                let start = idx;
+                let mut depth = 1i32;
+                while idx < bytes.len() && depth > 0 {
+                    if bytes[idx] == b'(' {
+                        depth += 1;
+                    } else if bytes[idx] == b')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    idx += 1;
+                }
+                if depth != 0 {
+                    return Err(rc_err(198, format!("unbalanced parentheses in '{vp_trim}'")));
+                }
+                let inner = &expr_tail[start..idx];
+                idx += 1;
+                let (new_nm_raw, expr_rhs) = inner
+                    .split_once('=')
+                    .ok_or_else(|| rc_err(198, format!("expected (newvar = {{name:}}), got ({inner})")))?;
+                let new_nm = new_nm_raw.trim().to_string();
+                if new_nm.is_empty() || new_nm.split_whitespace().count() != 1 {
+                    return Err(rc_err(198, format!("invalid variable name '{new_nm}'")));
+                }
+                let rhs_t = expr_rhs.trim();
+                let ref_nm = rhs_t
+                    .strip_prefix('{')
+                    .and_then(|s| s.strip_suffix('}'))
+                    .map(|s| s.trim().trim_end_matches(':').trim())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| rc_err(198, format!("expected named expression {{name:}}, got '{rhs_t}'")))?
                     .to_string();
-                let st = model
-                    .menl_state
-                    .as_ref()
-                    .ok_or_else(|| rc_err(301, "missing menl state"))?;
-                if !st.define_map.contains_key(&ref_nm) && ref_nm != st.depvar_name {
+                specs.push((new_nm, ref_nm));
+            }
+            if specs.is_empty() {
+                return Err(rc_err(100, "newvar required"));
+            }
+            let mut expr_relevel: Option<String> = None;
+            let mut expr_fixedonly = false;
+            for opt in split_option_tokens(options) {
+                let low = opt.trim().to_ascii_lowercase();
+                if "fixedonly".starts_with(&low) && low.len() >= 5 {
+                    expr_fixedonly = true;
+                } else if "ebmeans".starts_with(&low) && low.len() >= 4
+                    || "ebmodes".starts_with(&low) && low.len() >= 4
+                    || low == "conditional"
+                    || low == "cond"
+                {
+                    expr_fixedonly = false;
+                } else if let Some(inner) = parse_paren_option(&opt, &["conditional", "cond"]) {
+                    let il = inner.trim().to_ascii_lowercase();
+                    if il.starts_with("fix") {
+                        expr_fixedonly = true;
+                    } else if il.starts_with("ebmod") || il.starts_with("ebmean") {
+                        expr_fixedonly = false;
+                    } else {
+                        return Err(rc_err(198, format!("invalid conditional({inner})")));
+                    }
+                } else if let Some(rl) = parse_paren_option(&opt, &["relevel", "rel"]) {
+                    expr_relevel = Some(rl.trim().to_string());
+                } else {
+                    return Err(rc_err(198, format!("option {opt} not allowed")));
+                }
+            }
+            let st = model
+                .menl_state
+                .as_ref()
+                .ok_or_else(|| rc_err(301, "missing menl state"))?;
+            for (_, ref_nm) in &specs {
+                if !st.define_map.contains_key(ref_nm) && ref_nm != &st.depvar_name {
                     return Err(rc_err(111, format!("named expression {{{ref_nm}:}} not found")));
                 }
-                let ds_ref = self
-                    .dataset
-                    .as_ref()
-                    .ok_or_else(|| rc_err(3, "no data in memory"))?;
-                let mask = self.selected_mask(ds_ref, &quals)?;
+            }
+            let ds_ref = self
+                .dataset
+                .as_ref()
+                .ok_or_else(|| rc_err(3, "no data in memory"))?;
+            let mask = self.selected_mask(ds_ref, &quals)?;
+            let mut computed: Vec<(String, String, Vec<Option<f64>>)> = Vec::with_capacity(specs.len());
+            for (new_nm, ref_nm) in specs {
                 let vals = crate::me::menl::predict_menl_vec(
                     st,
                     ds_ref,
                     crate::me::menl::MenlPredictMode::NamedExpr(ref_nm.clone()),
-                    None,
-                    false,
+                    expr_relevel.as_deref(),
+                    expr_fixedonly,
                 )?;
+                computed.push((new_nm, ref_nm, vals));
+            }
+            let ds = self.dataset.as_mut().unwrap();
+            for (new_nm, ref_nm, vals) in computed {
                 let cells: Vec<Cell> = vals
                     .into_iter()
                     .enumerate()
@@ -754,13 +854,12 @@ impl Interpreter {
                         }
                     })
                     .collect();
-                let ds = self.dataset.as_mut().unwrap();
                 ds.add_variable(new_nm, var_type, cells)?;
                 if let Some(v) = ds.variables.last_mut() {
                     v.label = format!("Predicted value of {{{ref_nm}:}}");
                 }
-                return Ok(());
             }
+            return Ok(());
         }
 
         let raw_tokens: Vec<String> = var_part
@@ -801,6 +900,8 @@ impl Interpreter {
         let mut is_xb = false;
         let mut is_eta = false;
         let mut is_mu = false;
+        let mut is_pr = false;
+        let mut is_yhat = false;
         let mut is_anscombe = false;
         let mut is_pearson = false;
         let mut is_deviance = false;
@@ -843,8 +944,10 @@ impl Interpreter {
                 is_xb = true;
             } else if low == "eta" {
                 is_eta = true;
-            } else if low == "mu" || low == "pr" || low == "p" {
+            } else if low == "mu" {
                 is_mu = true;
+            } else if low == "pr" || low == "p" {
+                is_pr = true;
             } else if let Some(inner) = parse_paren_option(&opt, &["pr"]) {
                 pr_bounds = Some(parse_bounds(&inner)?);
             } else if let Some(inner) = parse_paren_option(&opt, &["e"]) {
@@ -880,7 +983,7 @@ impl Interpreter {
             } else if low == "nooffset" {
                 nooffset = true;
             } else if low == "yhat" {
-                // Supported default flag for menl predict
+                is_yhat = true;
             } else if "ebmodes".starts_with(&low) && low.len() >= 4 {
                 use_modes = true;
                 cond_mode = GlmmCondMode::EbModes;
@@ -934,6 +1037,39 @@ impl Interpreter {
             }
         }
 
+        let is_re_stat = is_reffects || is_reses;
+        let stat_count = [
+            is_xb,
+            is_eta,
+            is_mu,
+            is_pr,
+            is_yhat,
+            is_stdp,
+            is_anscombe,
+            is_pearson,
+            is_deviance,
+            is_fitted,
+            is_resid,
+            is_rstd,
+            is_mean,
+            is_median,
+            is_surv,
+            is_hazard,
+            pr_bounds.is_some(),
+            e_bounds.is_some(),
+            ystar_bounds.is_some(),
+            is_re_stat,
+        ]
+        .iter()
+        .filter(|&&b| b)
+        .count();
+        if stat_count > 1 {
+            return Err(rc_err(198, "only one prediction statistic may be specified"));
+        }
+        if is_reffects && is_reses && reses_names.is_none() {
+            return Err(rc_err(198, "cannot specify both reffects and reses without varlist"));
+        }
+
         let ds_ref = self
             .dataset
             .as_ref()
@@ -946,6 +1082,7 @@ impl Interpreter {
                 || is_xb
                 || is_eta
                 || is_mu
+                || is_pr
                 || is_anscombe
                 || is_pearson
                 || is_deviance
@@ -957,6 +1094,7 @@ impl Interpreter {
                 || e_bounds.is_some()
                 || ystar_bounds.is_some()
                 || is_reses
+                || outcome_idx.is_some()
             {
                 return Err(rc_err(198, "predict option not allowed after menl"));
             }
@@ -1049,9 +1187,70 @@ impl Interpreter {
 
         // Handle GLMM / Censored / Survival predictions cleanly
         if model.glmm_cache.is_some() {
-            if is_fitted || is_resid || is_rstd {
+            if is_fitted || is_rstd || is_yhat {
                 return Err(rc_err(198, "predict option not allowed after this command"));
             }
+            if is_resid && model.family != crate::me::MeFamily::Gaussian {
+                return Err(rc_err(198, "predict residuals not allowed after this command"));
+            }
+            if (is_mean || is_median || is_surv || is_hazard) && model.cmd != MeCommand::Mestreg {
+                return Err(rc_err(198, "survival predict option requires mestreg"));
+            }
+            if (pr_bounds.is_some() || e_bounds.is_some() || ystar_bounds.is_some())
+                && !matches!(model.cmd, MeCommand::Metobit | MeCommand::Meintreg)
+            {
+                return Err(rc_err(
+                    198,
+                    "censored interval predict option requires metobit or meintreg",
+                ));
+            }
+            if (is_anscombe || is_pearson || is_deviance)
+                && (matches!(
+                    model.cmd,
+                    MeCommand::Mestreg | MeCommand::Metobit | MeCommand::Meintreg
+                ) || model.family == crate::me::MeFamily::Ordinal)
+            {
+                return Err(rc_err(198, "residual statistic not allowed after this command"));
+            }
+            if is_mu
+                && (matches!(
+                    model.cmd,
+                    MeCommand::Mestreg | MeCommand::Metobit | MeCommand::Meintreg
+                ) || model.family == crate::me::MeFamily::Ordinal)
+            {
+                return Err(rc_err(198, "option mu not allowed after this command"));
+            }
+            if is_pr
+                && !matches!(
+                    model.family,
+                    crate::me::MeFamily::Bernoulli
+                        | crate::me::MeFamily::Binomial
+                        | crate::me::MeFamily::Ordinal
+                )
+            {
+                return Err(rc_err(198, "option pr not allowed with this family"));
+            }
+            if outcome_idx.is_some() && model.family != crate::me::MeFamily::Ordinal {
+                return Err(rc_err(198, "option outcome() only allowed with ordinal models"));
+            }
+            if relevel.is_some() && !is_reffects && !is_reses {
+                return Err(rc_err(
+                    198,
+                    "option relevel() only allowed with reffects or reses",
+                ));
+            }
+            if cond_mode == GlmmCondMode::Marginal && (is_xb || is_stdp || is_reffects || is_reses || is_resid) {
+                return Err(rc_err(198, "marginal not allowed with this predict statistic"));
+            }
+            let eff_outcome_idx = if model.family == crate::me::MeFamily::Ordinal
+                && outcome_idx.is_none()
+                && var_names.len() == 1
+                && !var_names[0].ends_with('*')
+            {
+                Some(0)
+            } else {
+                outcome_idx
+            };
             let glmm_mode = if is_reffects {
                 GlmmPredictMode::Reffects { use_modes, relevel: relevel.clone() }
             } else if let Some((lo, hi)) = pr_bounds {
@@ -1074,14 +1273,16 @@ impl Interpreter {
                 GlmmPredictMode::Xb
             } else if is_stdp {
                 GlmmPredictMode::Stdp
+            } else if is_resid {
+                GlmmPredictMode::Residuals { cond: cond_mode }
             } else if is_anscombe {
-                GlmmPredictMode::Anscombe
+                GlmmPredictMode::Anscombe { cond: cond_mode }
             } else if is_pearson {
-                GlmmPredictMode::Pearson
+                GlmmPredictMode::Pearson { cond: cond_mode }
             } else if is_deviance {
-                GlmmPredictMode::Deviance
-            } else if is_mu {
-                GlmmPredictMode::Mu { cond: cond_mode, outcome_idx }
+                GlmmPredictMode::Deviance { cond: cond_mode }
+            } else if is_mu || is_pr {
+                GlmmPredictMode::Mu { cond: cond_mode, outcome_idx: eff_outcome_idx }
             } else if is_reses {
                 GlmmPredictMode::Reses { use_modes, relevel: relevel.clone() }
             } else if matches!(model.cmd, MeCommand::Metobit | MeCommand::Meintreg) {
@@ -1089,7 +1290,7 @@ impl Interpreter {
             } else if model.cmd == MeCommand::Mestreg {
                 GlmmPredictMode::Mean { cond: cond_mode }
             } else {
-                GlmmPredictMode::Mu { cond: cond_mode, outcome_idx }
+                GlmmPredictMode::Mu { cond: cond_mode, outcome_idx: eff_outcome_idx }
             };
             let preds = predict_glmm(&model, ds_ref, &glmm_mode, nooffset)?;
             let se_preds = if is_reffects && is_reses {
@@ -1176,6 +1377,8 @@ impl Interpreter {
 
         if is_eta
             || is_mu
+            || is_pr
+            || is_yhat
             || is_anscombe
             || is_pearson
             || is_deviance
@@ -1186,8 +1389,12 @@ impl Interpreter {
             || pr_bounds.is_some()
             || e_bounds.is_some()
             || ystar_bounds.is_some()
+            || outcome_idx.is_some()
         {
             return Err(rc_err(198, "predict option not allowed after mixed"));
+        }
+        if relevel.is_some() && !is_reffects && !is_reses && !is_fitted && !is_resid && !is_rstd {
+            return Err(rc_err(198, "option relevel() not allowed with this statistic"));
         }
         let relevel_for_se = relevel.clone();
         let mode = if is_reffects {
@@ -1373,6 +1580,7 @@ impl Interpreter {
         let mut noatlegend = false;
         let mut small_opt = false;
         let mut do_post = false;
+        let mut nooffset_opt = false;
         let mut level = m.level;
 
         let parse_at_clause = |inner: &str| -> Result<Vec<(String, Vec<f64>)>, String> {
@@ -1417,7 +1625,12 @@ impl Interpreter {
             let low = opt.trim().to_ascii_lowercase();
             if low == "noatlegend" {
                 noatlegend = true;
+            } else if low == "nooffset" {
+                nooffset_opt = true;
             } else if low == "small" {
+                if m.df_method.is_none() {
+                    return Err(rc_err(198, "option small requires dfmethod()"));
+                }
                 small_opt = true;
             } else if low == "post" {
                 do_post = true;
@@ -1488,7 +1701,6 @@ impl Interpreter {
         };
 
         // Parse predict() spec across all [ME] model families
-        let p_low = pred_raw.to_ascii_lowercase();
         let is_glmm = matches!(
             m.cmd,
             MeCommand::Meglm
@@ -1513,63 +1725,154 @@ impl Interpreter {
             MenlPred,
             Eta,
         }
-        if p_low.contains("ebmean") || p_low.contains("ebmode") || p_low.contains("reff") {
-            return Err(rc_err(198, "prediction option not appropriate with margins"));
+        let mut fixedonly = false;
+        let mut m_eta = false;
+        let mut m_mu = false;
+        let mut m_pr = false;
+        let mut m_mean = false;
+        let mut m_median = false;
+        let mut m_surv = false;
+        let mut m_hazard = false;
+        let mut m_pr_bounds: Option<IntervalBounds> = None;
+        let mut m_e_bounds: Option<IntervalBounds> = None;
+        let mut m_ystar_bounds: Option<IntervalBounds> = None;
+        let mut outcome_idx: Option<usize> = None;
+        for tok in split_option_tokens(&pred_raw) {
+            let tlow = tok.trim().to_ascii_lowercase();
+            if tlow.is_empty() {
+                continue;
+            }
+            if tlow == "nooffset" {
+                nooffset_opt = true;
+            } else if "fixedonly".starts_with(&tlow) && tlow.len() >= 5 {
+                fixedonly = true;
+            } else if tlow == "marginal" {
+                fixedonly = false;
+            } else if let Some(inner) = parse_paren_option(&tok, &["conditional", "cond"]) {
+                let il = inner.trim().to_ascii_lowercase();
+                if il.starts_with("fix") {
+                    fixedonly = true;
+                } else {
+                    return Err(rc_err(198, format!("prediction option conditional({inner}) not appropriate with margins")));
+                }
+            } else if tlow == "xb" || tlow == "eta" {
+                m_eta = true;
+            } else if tlow == "mu" {
+                m_mu = true;
+            } else if tlow == "pr" || tlow == "p" {
+                m_pr = true;
+            } else if tlow == "mean" {
+                m_mean = true;
+            } else if "median".starts_with(&tlow) && tlow.len() >= 3 {
+                m_median = true;
+            } else if "survival".starts_with(&tlow) && tlow.len() >= 4 {
+                m_surv = true;
+            } else if "hazard".starts_with(&tlow) && tlow.len() >= 3 {
+                m_hazard = true;
+            } else if tlow == "yhat" && m.cmd == MeCommand::Menl {
+                // valid default for menl
+            } else if tlow.starts_with("pr(") {
+                if let Some(b) = parse_bounds(&tok, "pr(")? {
+                    m_pr_bounds = Some(b);
+                } else {
+                    return Err(rc_err(198, format!("invalid predict({tok})")));
+                }
+            } else if tlow.starts_with("e(") {
+                if let Some(b) = parse_bounds(&tok, "e(")? {
+                    m_e_bounds = Some(b);
+                } else {
+                    return Err(rc_err(198, format!("invalid predict({tok})")));
+                }
+            } else if tlow.starts_with("ystar(") {
+                if let Some(b) = parse_bounds(&tok, "ystar(")? {
+                    m_ystar_bounds = Some(b);
+                } else {
+                    return Err(rc_err(198, format!("invalid predict({tok})")));
+                }
+            } else if let Some(oi) = parse_paren_option(&tok, &["outcome", "out"]) {
+                if m.family != crate::me::MeFamily::Ordinal {
+                    return Err(rc_err(198, "outcome() only allowed for ordinal models"));
+                }
+                let t = oi.trim();
+                if let Some(rest_num) = t.strip_prefix('#') {
+                    let v = rest_num
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid outcome({t})")))?;
+                    if v == 0 || (!m.categories.is_empty() && v > m.categories.len()) {
+                        return Err(rc_err(303, format!("outcome({t}) not found")));
+                    }
+                    outcome_idx = Some(v - 1);
+                } else if let Ok(v) = t.parse::<f64>() {
+                    let pos = m
+                        .categories
+                        .iter()
+                        .position(|&c| (c - v).abs() < 1e-9)
+                        .ok_or_else(|| rc_err(303, format!("outcome({t}) not found")))?;
+                    outcome_idx = Some(pos);
+                } else {
+                    return Err(rc_err(198, format!("invalid outcome({t})")));
+                }
+            } else {
+                return Err(rc_err(198, format!("prediction option {tok} not appropriate with margins")));
+            }
         }
-        let fixedonly = p_low.contains("fixedonly") || p_low.contains("fixed");
+        let n_mstats = [
+            m_eta, m_mu, m_pr, m_mean, m_median, m_surv, m_hazard,
+            m_pr_bounds.is_some(), m_e_bounds.is_some(), m_ystar_bounds.is_some(),
+        ]
+        .iter()
+        .filter(|&&b| b)
+        .count();
+        if n_mstats > 1 {
+            return Err(rc_err(198, "only one statistic allowed in predict()"));
+        }
         let mut ordinal_all_outcomes = false;
         let pred_kind = if m.cmd == MeCommand::Menl {
+            if n_mstats > 0 {
+                return Err(rc_err(198, "predict() option not allowed with menl in margins"));
+            }
             MarginsMePred::MenlPred
         } else if matches!(m.cmd, MeCommand::Metobit | MeCommand::Meintreg) {
-            if let Some((lo, hi)) = parse_bounds(&pred_raw, "pr(")? {
+            if m_mu || m_pr || m_mean || m_median || m_surv || m_hazard {
+                return Err(rc_err(198, "prediction option not appropriate with margins"));
+            }
+            if let Some((lo, hi)) = m_pr_bounds {
                 MarginsMePred::PrInterval { lo, hi, fixedonly }
-            } else if let Some((lo, hi)) = parse_bounds(&pred_raw, "e(")? {
+            } else if let Some((lo, hi)) = m_e_bounds {
                 MarginsMePred::ExpectedInterval { lo, hi, fixedonly }
-            } else if let Some((lo, hi)) = parse_bounds(&pred_raw, "ystar(")? {
+            } else if let Some((lo, hi)) = m_ystar_bounds {
                 MarginsMePred::YstarInterval { lo, hi, fixedonly }
             } else {
                 MarginsMePred::Eta
             }
         } else if m.cmd == MeCommand::Mestreg {
-            if p_low.contains("median") {
+            if m_mu || m_pr || m_pr_bounds.is_some() || m_e_bounds.is_some() || m_ystar_bounds.is_some() {
+                return Err(rc_err(198, "prediction option not appropriate with margins"));
+            }
+            if m_median {
                 MarginsMePred::SurvMedian { fixedonly }
-            } else if p_low.contains("surv") {
+            } else if m_surv {
                 MarginsMePred::SurvProb { fixedonly }
-            } else if p_low.contains("haz") {
+            } else if m_hazard {
                 MarginsMePred::SurvHazard { fixedonly }
-            } else if p_low.contains("xb") || p_low.contains("eta") {
+            } else if m_eta {
                 MarginsMePred::Eta
             } else {
                 MarginsMePred::SurvMean { fixedonly }
             }
         } else if is_glmm {
-            if p_low.contains("xb") || p_low.contains("eta") {
+            if m_mean || m_median || m_surv || m_hazard || m_pr_bounds.is_some() || m_e_bounds.is_some() || m_ystar_bounds.is_some() {
+                return Err(rc_err(198, "prediction option not appropriate with margins"));
+            }
+            if m_mu && m.family == crate::me::MeFamily::Ordinal {
+                return Err(rc_err(198, "option mu not allowed for ordinal models"));
+            }
+            if m_pr && !matches!(m.family, crate::me::MeFamily::Bernoulli | crate::me::MeFamily::Binomial | crate::me::MeFamily::Ordinal) {
+                return Err(rc_err(198, "option pr not allowed with this family"));
+            }
+            if m_eta {
                 MarginsMePred::Eta
             } else {
-                let mut outcome_idx: Option<usize> = None;
-                for tok in split_option_tokens(&pred_raw) {
-                    if let Some(oi) = parse_paren_option(&tok, &["outcome", "out"]) {
-                        let t = oi.trim();
-                        if let Some(rest_num) = t.strip_prefix('#') {
-                            let v = rest_num
-                                .parse::<usize>()
-                                .map_err(|_| rc_err(198, format!("invalid outcome({t})")))?;
-                            if v == 0 || (!m.categories.is_empty() && v > m.categories.len()) {
-                                return Err(rc_err(303, format!("outcome({t}) not found")));
-                            }
-                            outcome_idx = Some(v - 1);
-                        } else if let Ok(v) = t.parse::<f64>() {
-                            let pos = m
-                                .categories
-                                .iter()
-                                .position(|&c| (c - v).abs() < 1e-9)
-                                .ok_or_else(|| rc_err(303, format!("outcome({t}) not found")))?;
-                            outcome_idx = Some(pos);
-                        } else {
-                            return Err(rc_err(198, format!("invalid outcome({t})")));
-                        }
-                    }
-                }
                 if outcome_idx.is_none() && m.family == crate::me::MeFamily::Ordinal && m.categories.len() > 1 {
                     ordinal_all_outcomes = true;
                 }
@@ -1579,6 +1882,9 @@ impl Interpreter {
                 }
             }
         } else {
+            if n_mstats > 0 && !m_eta {
+                return Err(rc_err(198, "prediction option not appropriate with margins"));
+            }
             MarginsMePred::Eta
         };
 
@@ -1651,9 +1957,11 @@ impl Interpreter {
             if active_has_cons {
                 xb += b_vec[active_terms.len()];
             }
-            if let Some(oc) = m.offset_col {
-                if let Some(ov) = row_buf[oc].as_number() {
-                    xb += if m.offset_is_log { ov.max(1e-30).ln() } else { ov };
+            if !nooffset_opt {
+                if let Some(oc) = m.offset_col {
+                    if let Some(ov) = row_buf[oc].as_number() {
+                        xb += if m.offset_is_log { ov.max(1e-30).ln() } else { ov };
+                    }
                 }
             }
             // Stata differentiates `pr()`/`e()`/`ystar()` wrt FE and residual scale holding RE variances fixed at `&m.b`.
@@ -1780,9 +2088,11 @@ impl Interpreter {
                             if active_has_cons {
                                 xb += b_vec[active_terms.len()];
                             }
-                            if let Some(oc) = m.offset_col {
-                                if let Some(ov) = row_buf[oc].as_number() {
-                                    xb += if m.offset_is_log { ov.max(1e-30).ln() } else { ov };
+                            if !nooffset_opt {
+                                if let Some(oc) = m.offset_col {
+                                    if let Some(ov) = row_buf[oc].as_number() {
+                                        xb += if m.offset_is_log { ov.max(1e-30).ln() } else { ov };
+                                    }
                                 }
                             }
                             let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
@@ -1849,9 +2159,11 @@ impl Interpreter {
                         if active_has_cons {
                             xb += b_vec[active_terms.len()];
                         }
-                        if let Some(oc) = m.offset_col {
-                            if let Some(ov_v) = row_buf[oc].as_number() {
-                                xb += if m.offset_is_log { ov_v.max(1e-30).ln() } else { ov_v };
+                        if !nooffset_opt {
+                            if let Some(oc) = m.offset_col {
+                                if let Some(ov_v) = row_buf[oc].as_number() {
+                                    xb += if m.offset_is_log { ov_v.max(1e-30).ln() } else { ov_v };
+                                }
                             }
                         }
                         let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
@@ -2142,7 +2454,9 @@ impl Interpreter {
                 }
             }
         } else if !margin_var.is_empty() {
-            for mterm in margin_var.split_whitespace() {
+            let mterms: Vec<&str> = margin_var.split_whitespace().collect();
+            let multi_mterm = mterms.len() > 1;
+            for mterm in mterms {
                 if mterm.contains('#') {
                     let var_names: Vec<&str> = mterm.split('#').map(str::trim).filter(|s| !s.is_empty()).collect();
                     let mut cols = Vec::with_capacity(var_names.len());
@@ -2246,11 +2560,16 @@ impl Interpreter {
                             } else {
                                 format!("{lvl}")
                             };
-                            let base_lbl = if m.nofvlabel {
+                            let val_lbl = if m.nofvlabel {
                                 raw_lbl
                             } else {
                                 super::coef_table::lookup_value_label(Some(ds), &clean_mv, &raw_lbl)
                                     .unwrap_or(raw_lbl)
+                            };
+                            let base_lbl = if multi_mterm {
+                                format!("{val_lbl}.{clean_mv}")
+                            } else {
+                                val_lbl
                             };
                             let lbl = if at_lbl.is_empty() {
                                 base_lbl

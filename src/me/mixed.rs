@@ -64,6 +64,8 @@ pub struct ClusterData {
     pub by_ids: Option<Vec<usize>>,
     /// Optional precomputed pairwise distance matrix (`n_i x n_i`) for spatial kernels
     pub dist_mat: Option<Vec<Vec<f64>>>,
+    /// Lowest-level residual panel IDs (`None` when top cluster is the lowest level)
+    pub res_panel_ids: Option<Vec<usize>>,
     pub re_blocks: Vec<ClusterReBlock>,
 }
 
@@ -541,28 +543,51 @@ fn unpack_re_cov(layout: &ReParamLayout, theta: &[f64]) -> Vec<Vec<f64>> {
             }
             mat_mul_t_right(&l, &l)
         }
-        ReCovType::Fixed(_) => layout
-            .fixed_mat
-            .clone()
-            .unwrap_or_else(|| vec![vec![0.0; q]; q]),
-        ReCovType::Pattern(_) => {
-            let pat = layout.pattern_mat.as_ref().unwrap();
-            let mut g = vec![vec![0.0; q]; q];
-            for i in 0..q {
-                for j in 0..q {
-                    let code = pat[i][j];
-                    if code > 0 {
-                        if let Some(pos) = layout.pattern_map.iter().position(|&c| c == code) {
-                            g[i][j] = if i == j {
-                                (2.0 * slice[pos].clamp(-20.0, 20.0)).exp()
-                            } else {
-                                slice[pos]
-                            };
+        ReCovType::Fixed(_) => {
+            let mut g = layout
+                .fixed_mat
+                .clone()
+                .unwrap_or_else(|| vec![vec![0.0; q]; q]);
+            if let Some(ref pat) = layout.pattern_mat {
+                for i in 0..q {
+                    for j in i..q {
+                        let code = pat[i][j];
+                        if code != 0 {
+                            if let Some(pos) = layout.pattern_map.iter().position(|&c| c == code) {
+                                let v = if i == j {
+                                    (2.0 * slice[pos].clamp(-20.0, 20.0)).exp()
+                                } else {
+                                    slice[pos]
+                                };
+                                g[i][j] = v;
+                                g[j][i] = v;
+                            }
                         }
                     }
                 }
             }
-            symmetrize(&mut g);
+            g
+        }
+        ReCovType::Pattern(_) => {
+            let pat = layout.pattern_mat.as_ref().unwrap();
+            let mut g = vec![vec![0.0; q]; q];
+            for i in 0..q {
+                for j in i..q {
+                    let code = pat[i][j];
+                    if code != 0 {
+                        if let Some(pos) = layout.pattern_map.iter().position(|&c| c == code) {
+                            let is_diag_code = code > 0 && (0..q).any(|d| pat[d][d] == code);
+                            let v = if i == j || is_diag_code {
+                                (2.0 * slice[pos].clamp(-20.0, 20.0)).exp()
+                            } else {
+                                slice[pos]
+                            };
+                            g[i][j] = v;
+                            g[j][i] = v;
+                        }
+                    }
+                }
+            }
             g
         }
     }
@@ -603,6 +628,24 @@ fn build_cluster_r(
         layout.n_params
     };
     let slice = &theta[layout.offset..layout.offset + eff_n];
+    let pids = cl.res_panel_ids.as_deref();
+    // Per-panel sequential observation positions when `t_vals` is omitted on 3+ level models
+    let panel_pos: Option<Vec<usize>> = if cl.t_vals.is_none() {
+        pids.map(|ps| {
+            let mut counts: HashMap<usize, usize> = HashMap::new();
+            ps.iter()
+                .map(|&pid| {
+                    let c = counts.entry(pid).or_insert(0);
+                    let pos = *c;
+                    *c += 1;
+                    pos
+                })
+                .collect()
+        })
+    } else {
+        None
+    };
+    let same_panel = |i: usize, j: usize| -> bool { pids.is_none_or(|ps| ps[i] == ps[j]) };
     let mut r_out = match &layout.cov_type {
         ResidualCovType::Independent => {
             let mut r = vec![vec![0.0; n]; n];
@@ -625,9 +668,15 @@ fn build_cluster_r(
             let lo = -1.0 / (max_n - 1.0) + 1e-4;
             let hi = 1.0 - 1e-4;
             let rho = lo + (hi - lo) * sigmoid(slice[0].clamp(-20.0, 20.0));
-            let mut r = vec![vec![rho; n]; n];
+            let mut r = vec![vec![0.0; n]; n];
             for i in 0..n {
                 r[i][i] = 1.0;
+                for j in (i + 1)..n {
+                    if same_panel(i, j) {
+                        r[i][j] = rho;
+                        r[j][i] = rho;
+                    }
+                }
             }
             r
         }
@@ -640,6 +689,9 @@ fn build_cluster_r(
                 let mut ml = *p;
                 for i in 0..n {
                     for j in (i + 1)..n {
+                        if !same_panel(i, j) {
+                            continue;
+                        }
                         let d = (tv[i] - tv[j]).abs().round() as usize;
                         if d > ml {
                             ml = d;
@@ -655,8 +707,13 @@ fn build_cluster_r(
             for i in 0..n {
                 r[i][i] = 1.0;
                 for j in (i + 1)..n {
+                    if !same_panel(i, j) {
+                        continue;
+                    }
                     let lag = if let Some(tv) = t_vals {
                         (tv[i] - tv[j]).abs().round() as usize
+                    } else if let Some(ref ppos) = panel_pos {
+                        ppos[j] - ppos[i]
                     } else {
                         j - i
                     };
@@ -678,8 +735,13 @@ fn build_cluster_r(
             for i in 0..n {
                 r[i][i] = 1.0;
                 for j in (i + 1)..n {
+                    if !same_panel(i, j) {
+                        continue;
+                    }
                     let lag = if let Some(tv) = t_vals {
                         (tv[i] - tv[j]).abs().round() as usize
+                    } else if let Some(ref ppos) = panel_pos {
+                        ppos[j] - ppos[i]
                     } else {
                         j - i
                     };
@@ -716,8 +778,12 @@ fn build_cluster_r(
             let tidx = cl.t_idx.as_ref().unwrap();
             let mut r = vec![vec![0.0; n]; n];
             for i in 0..n {
-                for j in 0..n {
-                    r[i][j] = full[tidx[i]][tidx[j]];
+                for j in i..n {
+                    if i == j || same_panel(i, j) {
+                        let v = full[tidx[i]][tidx[j]];
+                        r[i][j] = v;
+                        r[j][i] = v;
+                    }
                 }
             }
             r
@@ -741,8 +807,12 @@ fn build_cluster_r(
             let tidx = cl.t_idx.as_ref().unwrap();
             let mut r = vec![vec![0.0; n]; n];
             for i in 0..n {
-                for j in 0..n {
-                    r[i][j] = full[tidx[i]][tidx[j]];
+                for j in i..n {
+                    if i == j || same_panel(i, j) {
+                        let v = full[tidx[i]][tidx[j]];
+                        r[i][j] = v;
+                        r[j][i] = v;
+                    }
                 }
             }
             r
@@ -756,8 +826,13 @@ fn build_cluster_r(
             for i in 0..n {
                 r[i][i] = 1.0;
                 for j in (i + 1)..n {
+                    if !same_panel(i, j) {
+                        continue;
+                    }
                     let lag = if let Some(tv) = t_vals {
                         (tv[i] - tv[j]).abs().round() as usize
+                    } else if let Some(ref ppos) = panel_pos {
+                        ppos[j] - ppos[i]
                     } else {
                         j - i
                     };
@@ -775,6 +850,9 @@ fn build_cluster_r(
             for i in 0..n {
                 r[i][i] = 1.0;
                 for j in (i + 1)..n {
+                    if !same_panel(i, j) {
+                        continue;
+                    }
                     let d = if let Some(tv) = t_vals {
                         (tv[i] - tv[j]).abs()
                     } else {
@@ -805,6 +883,9 @@ fn build_cluster_r(
                     for i in 0..n {
                         r[i][i] = 1.0;
                         for j in (i + 1)..n {
+                            if !same_panel(i, j) {
+                                continue;
+                            }
                             let c = (1.0 - eta) * (-dmat[i][j] / phi).exp();
                             r[i][j] = c;
                             r[j][i] = c;
@@ -816,6 +897,9 @@ fn build_cluster_r(
                     for i in 0..n {
                         r[i][i] = 1.0;
                         for j in (i + 1)..n {
+                            if !same_panel(i, j) {
+                                continue;
+                            }
                             let u = dmat[i][j] / phi;
                             let c = (1.0 - eta) * (-u * u).exp();
                             r[i][j] = c;
@@ -828,6 +912,9 @@ fn build_cluster_r(
                     for i in 0..n {
                         r[i][i] = 1.0;
                         for j in (i + 1)..n {
+                            if !same_panel(i, j) {
+                                continue;
+                            }
                             let d = dmat[i][j];
                             let h = if d <= range {
                                 let u = d / range;
@@ -846,6 +933,9 @@ fn build_cluster_r(
                     for i in 0..n {
                         r[i][i] = 1.0;
                         for j in (i + 1)..n {
+                            if !same_panel(i, j) {
+                                continue;
+                            }
                             let c = (1.0 - eta) * rho.powf(dmat[i][j]);
                             r[i][j] = c;
                             r[j][i] = c;
@@ -1493,8 +1583,7 @@ fn build_est_metric_params(
                     }
                 }
             }
-            ReCovType::Fixed(_) => {}
-            ReCovType::Pattern(_) => {
+            ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
                 if let Some(ref pat) = lay.pattern_mat {
                     for (k, &code) in lay.pattern_map.iter().enumerate() {
                         let mut found_diag = None;
@@ -1870,8 +1959,7 @@ fn est_metric_to_theta(
                     }
                 }
             }
-            ReCovType::Fixed(_) => {}
-            ReCovType::Pattern(_) => {
+            ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
                 for k in 0..lay.n_params {
                     theta[lay.offset + k] = psi[idxs[k]];
                 }
@@ -2254,8 +2342,7 @@ fn build_natural_derivs(cache: &MixedCache) -> Vec<NaturalVarDeriv> {
                     }
                 }
             }
-            ReCovType::Fixed(_) => {}
-            ReCovType::Pattern(_) => {
+            ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
                 for k in 0..lay.n_params {
                     derivs.push(NaturalVarDeriv {
                         dv_re_eq: None,
@@ -2497,7 +2584,7 @@ pub struct KrSattState {
     pub d_phi: Vec<Vec<Vec<f64>>>,
 }
 
-fn compute_kr_satt_state(cache: &MixedCache) -> KrSattState {
+fn compute_kr_satt_state(cache: &MixedCache, use_oim: bool) -> KrSattState {
     let p = cache.p_fe;
     let derivs = build_natural_derivs(cache);
     let r_dim = derivs.len();
@@ -2506,6 +2593,34 @@ fn compute_kr_satt_state(cache: &MixedCache) -> KrSattState {
     let mut p_mats = vec![vec![vec![0.0; p]; p]; r_dim];
     let mut q_mats = vec![vec![vec![vec![0.0; p]; p]; r_dim]; r_dim];
     let mut ie = vec![vec![0.0; r_dim]; r_dim];
+
+    let beta_hat: Option<Vec<f64>> = if use_oim {
+        let mut xvinv_y = vec![0.0; p];
+        for cl in &cache.clusters {
+            let v = eval_cluster_v(cl, cache, &cache.theta_opt, cache.sigma_e);
+            if let Some((lv, _)) = chol_logdet(&v) {
+                let vinv = chol_inv(&lv);
+                let vinv_y = mat_vec(&vinv, &cl.y);
+                let xy = mat_t_vec(&cl.x, &vinv_y);
+                for j in 0..p {
+                    xvinv_y[j] += xy[j];
+                }
+            }
+        }
+        Some(mat_vec(&phi, &xvinv_y))
+    } else {
+        None
+    };
+    let mut br = if use_oim {
+        vec![vec![0.0; p]; r_dim]
+    } else {
+        Vec::new()
+    };
+    let mut quad = if use_oim {
+        vec![vec![0.0; r_dim]; r_dim]
+    } else {
+        Vec::new()
+    };
 
     for cl in &cache.clusters {
         let v = eval_cluster_v(cl, cache, &cache.theta_opt, cache.sigma_e);
@@ -2519,6 +2634,16 @@ fn compute_kr_satt_state(cache: &MixedCache) -> KrSattState {
             .map(|d| eval_cluster_dv(cl, cache, d, &cache.theta_opt, cache.sigma_e))
             .collect();
         let vinv_dvs: Vec<Vec<Vec<f64>>> = dvs.iter().map(|dv| mat_mul(&vinv, dv)).collect();
+        let vinv_e_opt = beta_hat.as_ref().map(|bh| {
+            let xb = mat_vec(&cl.x, bh);
+            let resid: Vec<f64> = cl.y.iter().zip(xb.iter()).map(|(&y, &f)| y - f).collect();
+            mat_vec(&vinv, &resid)
+        });
+        let dve_list: Vec<Vec<f64>> = if let Some(ref ve) = vinv_e_opt {
+            dvs.iter().map(|dv| mat_vec(dv, ve)).collect()
+        } else {
+            Vec::new()
+        };
 
         for r in 0..r_dim {
             let dv_vinv_x = mat_mul(&dvs[r], &vinv_x);
@@ -2526,6 +2651,16 @@ fn compute_kr_satt_state(cache: &MixedCache) -> KrSattState {
             for i in 0..p {
                 for j in 0..p {
                     p_mats[r][i][j] += pr[i][j];
+                }
+            }
+            if let Some(dve_r) = dve_list.get(r) {
+                let xb_r = mat_t_vec(&vinv_x, dve_r);
+                for j in 0..p {
+                    br[r][j] += xb_r[j];
+                }
+                let vinv_dve_r = mat_vec(&vinv, dve_r);
+                for s in r..r_dim {
+                    quad[r][s] += dot(&dve_list[s], &vinv_dve_r);
                 }
             }
             for s in r..r_dim {
@@ -2545,6 +2680,9 @@ fn compute_kr_satt_state(cache: &MixedCache) -> KrSattState {
     for r in 0..r_dim {
         for s in 0..r {
             ie[r][s] = ie[s][r];
+            if use_oim {
+                quad[r][s] = quad[s][r];
+            }
             for i in 0..p {
                 for j in 0..p {
                     q_mats[r][s][i][j] = q_mats[s][r][j][i];
@@ -2566,7 +2704,26 @@ fn compute_kr_satt_state(cache: &MixedCache) -> KrSattState {
         }
     }
 
-    let w_cov = invert_matrix(&ie).unwrap_or_else(|_| pinv_symmetric(&ie, 1e-10));
+    let info_mat = if use_oim {
+        let mut io = vec![vec![0.0; r_dim]; r_dim];
+        for r in 0..r_dim {
+            let phi_br = mat_vec(&phi, &br[r]);
+            for s in r..r_dim {
+                let y_p_dv2_p_y = quad[r][s] - dot(&br[s], &phi_br);
+                io[r][s] = y_p_dv2_p_y - ie[r][s];
+                io[s][r] = io[r][s];
+            }
+        }
+        if chol_logdet(&io).is_some() {
+            io
+        } else {
+            ie
+        }
+    } else {
+        ie
+    };
+
+    let w_cov = invert_matrix(&info_mat).unwrap_or_else(|_| pinv_symmetric(&info_mat, 1e-10));
 
     // Lambda = sum_{r,s} W_{rs} (Q_{rs} - P_r Phi P_s)
     let mut lambda = vec![vec![0.0; p]; p];
@@ -2693,7 +2850,7 @@ pub fn compute_linear_contrast_df(
             Some((df, 1.0))
         }
         DfMethod::Satterthwaite | DfMethod::Kroger => {
-            let st = compute_kr_satt_state(cache);
+            let st = compute_kr_satt_state(cache, m.df_use_oim);
             let r_dim = st.w_cov.len();
             let phi_use = if method == DfMethod::Kroger {
                 &st.phi_kr
@@ -2818,7 +2975,7 @@ pub fn compute_df_for_method(
         return Some((Vec::new(), None, None, None));
     }
     let st_opt = matches!(method, DfMethod::Satterthwaite | DfMethod::Kroger)
-        .then(|| compute_kr_satt_state(cache));
+        .then(|| compute_kr_satt_state(cache, m.df_use_oim));
     let v_kr = if method == DfMethod::Kroger {
         st_opt.as_ref().map(|s| s.phi_kr.clone())
     } else {
@@ -2983,6 +3140,59 @@ pub fn compute_cluster_wcov(m: &MeFittedModel, ci: usize) -> Option<(String, Vec
     let cl = cache.clusters.get(ci)?;
     let v = eval_cluster_v(cl, cache, &cache.theta_opt, cache.sigma_e);
     Some((cl.id_label.clone(), cl.rows.clone(), v))
+}
+
+pub fn compute_cluster_g(m: &MeFittedModel, ci: usize) -> Option<crate::matrix::StataMatrix> {
+    let cache = m.mixed_cache.as_ref()?;
+    let cl = cache.clusters.get(ci)?;
+    let s2 = if cache.res_layout.has_common_scale {
+        cache.sigma_e * cache.sigma_e
+    } else {
+        1.0
+    };
+    let g_mats: Vec<Vec<Vec<f64>>> = cache
+        .re_layouts
+        .iter()
+        .map(|lay| unpack_re_cov(lay, &cache.theta_opt))
+        .collect();
+    let total_q: usize = cl
+        .re_blocks
+        .iter()
+        .map(|blk| blk.sub_groups.len() * blk.q)
+        .sum();
+    let mut data = vec![0.0; total_q * total_q];
+    let mut names = Vec::with_capacity(total_q);
+    let mut eqs = Vec::with_capacity(total_q);
+    let mut offset = 0usize;
+    for blk in &cl.re_blocks {
+        let gm = &g_mats[blk.eq_idx];
+        let q = blk.q;
+        let eq_lbl = m.re_covs.get(blk.eq_idx).map(|r| r.label.as_str()).unwrap_or("");
+        let tnames = m.re_covs.get(blk.eq_idx).map(|r| &r.term_names);
+        for _sg in &blk.sub_groups {
+            for a in 0..q {
+                let tn = tnames
+                    .and_then(|t| t.get(a))
+                    .map(|s| s.as_str())
+                    .unwrap_or("_cons");
+                names.push(tn.to_string());
+                eqs.push(eq_lbl.to_string());
+                for b in 0..q {
+                    data[(offset + a) * total_q + (offset + b)] = gm[a][b] * s2;
+                }
+            }
+            offset += q;
+        }
+    }
+    Some(crate::matrix::StataMatrix {
+        rows: total_q,
+        cols: total_q,
+        data,
+        row_names: names.clone(),
+        col_names: names,
+        row_eqs: eqs.clone(),
+        col_eqs: eqs,
+    })
 }
 
 pub enum MixedPredictMode {
@@ -3308,11 +3518,16 @@ pub fn predict_mixed(
                             .map(|(i, s)| (s.clone(), i))
                             .collect();
                         let mut live_clusters: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+                        let res_lvl_idx = lvl_cols.len().saturating_sub(1);
                         for r in 0..n_total {
                             if dataset.rows[r][yc].as_number().is_none() || eval_xb(r).is_none() || zu[r].is_none() {
                                 continue;
                             }
-                            let ck = live_cluster_key(&dataset.rows[r]);
+                            let ck = if lvl_cols.len() > 1 {
+                                live_level_key(&dataset.rows[r], res_lvl_idx)
+                            } else {
+                                live_cluster_key(&dataset.rows[r])
+                            };
                             live_clusters.entry(ck).or_default().push(r);
                         }
                         for (_, mut live_rows) in live_clusters {
@@ -3409,6 +3624,7 @@ pub fn predict_mixed(
                                 t_idx,
                                 by_ids,
                                 dist_mat,
+                                res_panel_ids: None,
                                 re_blocks: Vec::new(),
                             };
                             let mut r_mat = build_cluster_r(
@@ -3787,34 +4003,25 @@ pub fn fit_mixed_model(
     let re_drop_implicit_cons: Vec<bool> = (0..parsed.re_levels.len())
         .map(|idx| {
             let sp = &parsed.re_levels[idx];
-            if sp.r_var.is_some() || sp.noconstant {
+            if sp.r_var.is_some() || sp.re_vars.is_empty() || sp.noconstant {
                 return false;
             }
-            let same_lvl_indices: Vec<usize> = parsed
-                .re_levels
-                .iter()
-                .enumerate()
-                .filter(|(_, o)| {
-                    o.r_var.is_none()
-                        && !o.noconstant
-                        && o.level_var.eq_ignore_ascii_case(&sp.level_var)
-                })
-                .map(|(j, _)| j)
-                .collect();
-            if same_lvl_indices.len() <= 1 {
-                return false;
+            let has_int_only_same_lvl = parsed.re_levels.iter().enumerate().any(|(j, other)| {
+                j != idx
+                    && other.r_var.is_none()
+                    && other.re_vars.is_empty()
+                    && !other.noconstant
+                    && other.level_var.eq_ignore_ascii_case(&sp.level_var)
+            });
+            if has_int_only_same_lvl {
+                return true;
             }
-            let last_intercept_only = same_lvl_indices
-                .iter()
-                .copied()
-                .filter(|&j| parsed.re_levels[j].re_vars.is_empty())
-                .max();
-            if let Some(keep_idx) = last_intercept_only {
-                idx != keep_idx
-            } else {
-                // Only keep implicit `_cons` on the first non-empty equation for this level
-                idx != *same_lvl_indices.first().unwrap()
-            }
+            parsed.re_levels[..idx].iter().any(|prev| {
+                prev.r_var.is_none()
+                    && !prev.re_vars.is_empty()
+                    && !prev.noconstant
+                    && prev.level_var.eq_ignore_ascii_case(&sp.level_var)
+            })
         })
         .collect();
 
@@ -4039,6 +4246,24 @@ pub fn fit_mixed_model(
             if t_levels.last().is_none_or(|&last| (last - v).abs() > 1e-12) {
                 t_map.insert(v.to_bits(), t_levels.len());
                 t_levels.push(v);
+            }
+        }
+        // Check duplicate time values within the lowest-level residual panels
+        if !matches!(parsed.residual_cov.cov_type, ResidualCovType::Independent) {
+            let mut seen_pt: HashMap<usize, Vec<f64>> = HashMap::new();
+            let panel_ids = row_group_ids.last();
+            for (i, &r) in sample_rows.iter().enumerate() {
+                if let Some(tv) = dataset.rows[r][tc].as_number() {
+                    let pid = panel_ids.map(|v| v[i]).unwrap_or(0);
+                    let list = seen_pt.entry(pid).or_default();
+                    if list.iter().any(|&prev| (prev - tv).abs() < 1e-12) {
+                        return Err(rc_err(
+                            459,
+                            "time variable has duplicate values within residual panels",
+                        ));
+                    }
+                    list.push(tv);
+                }
             }
         }
     }
@@ -4346,6 +4571,13 @@ pub fn fit_mixed_model(
             }
         }
 
+        let res_panel_ids = if row_group_ids.len() > 1 {
+            let last_lvl = row_group_ids.last().unwrap();
+            Some(loc_indices.iter().map(|&li| last_lvl[li]).collect())
+        } else {
+            None
+        };
+
         clusters.push(ClusterData {
             id_label,
             id_num,
@@ -4359,6 +4591,7 @@ pub fn fit_mixed_model(
             t_idx,
             by_ids,
             dist_mat,
+            res_panel_ids,
             re_blocks,
         });
     }
@@ -4392,27 +4625,98 @@ pub fn fit_mixed_model(
                     .get(mname)
                     .or_else(|| named_matrices.get(&mname.to_ascii_lowercase()))
                     .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                if mat.rows != q || mat.cols != q {
+                    return Err(rc_err(
+                        503,
+                        format!("conformability error: matrix {mname} must be {q}x{q}, got {}x{}", mat.rows, mat.cols),
+                    ));
+                }
                 let mut gm = vec![vec![0.0; q]; q];
-                for i in 0..q.min(mat.rows) {
-                    for j in 0..q.min(mat.cols) {
-                        gm[i][j] = mat.data[i * mat.cols + j];
+                let mut pm = vec![vec![0i32; q]; q];
+                let mut codes = Vec::new();
+                let mut next_free = -1i32;
+                for i in 0..q {
+                    for j in i..q {
+                        let vij = mat.data[i * mat.cols + j];
+                        let vji = mat.data[j * mat.cols + i];
+                        let val = if i == j {
+                            vij
+                        } else if !vij.is_finite() || !vji.is_finite() {
+                            if vij.is_finite() && vij != 0.0 {
+                                vij
+                            } else if vji.is_finite() && vji != 0.0 {
+                                vji
+                            } else {
+                                f64::NAN
+                            }
+                        } else if vji != 0.0 {
+                            vji
+                        } else {
+                            vij
+                        };
+                        if val.is_finite() {
+                            gm[i][j] = val;
+                            gm[j][i] = val;
+                        } else {
+                            let code = next_free;
+                            next_free -= 1;
+                            pm[i][j] = code;
+                            pm[j][i] = code;
+                            codes.push(code);
+                        }
                     }
                 }
-                (0, Some(gm), None, Vec::new())
+                if codes.is_empty() {
+                    (0, Some(gm), None, Vec::new())
+                } else {
+                    (codes.len(), Some(gm), Some(pm), codes)
+                }
             }
             ReCovType::Pattern(mname) => {
                 let mat = named_matrices
                     .get(mname)
                     .or_else(|| named_matrices.get(&mname.to_ascii_lowercase()))
                     .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+                if mat.rows != q || mat.cols != q {
+                    return Err(rc_err(
+                        503,
+                        format!("conformability error: matrix {mname} must be {q}x{q}, got {}x{}", mat.rows, mat.cols),
+                    ));
+                }
                 let mut pm = vec![vec![0i32; q]; q];
                 let mut codes = Vec::new();
-                for i in 0..q.min(mat.rows) {
-                    for j in 0..q.min(mat.cols) {
-                        let v = mat.data[i * mat.cols + j].round() as i32;
-                        pm[i][j] = v;
-                        if v > 0 && !codes.contains(&v) {
-                            codes.push(v);
+                let mut next_free = -1i32;
+                for i in 0..q {
+                    for j in i..q {
+                        let vij = mat.data[i * mat.cols + j];
+                        let vji = mat.data[j * mat.cols + i];
+                        let code = if i == j {
+                            if vij.is_finite() {
+                                vij.round() as i32
+                            } else {
+                                let c = next_free;
+                                next_free -= 1;
+                                c
+                            }
+                        } else if !vij.is_finite() || !vji.is_finite() {
+                            if vij.is_finite() && vij.round() as i32 != 0 {
+                                vij.round() as i32
+                            } else if vji.is_finite() && vji.round() as i32 != 0 {
+                                vji.round() as i32
+                            } else {
+                                let c = next_free;
+                                next_free -= 1;
+                                c
+                            }
+                        } else {
+                            let cji = vji.round() as i32;
+                            let cij = vij.round() as i32;
+                            if cji != 0 { cji } else { cij }
+                        };
+                        pm[i][j] = code;
+                        pm[j][i] = code;
+                        if code != 0 && !codes.contains(&code) {
+                            codes.push(code);
                         }
                     }
                 }
@@ -4437,10 +4741,16 @@ pub fn fit_mixed_model(
                 }
                 theta_init.extend(std::iter::repeat_n(0.0, q * (q - 1) / 2));
             }
-            ReCovType::Fixed(_) => {}
-            ReCovType::Pattern(_) => {
-                for _ in 0..n_params {
-                    theta_init.push(-0.3);
+            ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
+                if let Some(ref pat) = pattern_mat {
+                    for &code in &pattern_map {
+                        let is_diag = (0..q).any(|d| pat[d][d] == code);
+                        theta_init.push(if is_diag { -0.3 } else { 0.0 });
+                    }
+                } else {
+                    for _ in 0..n_params {
+                        theta_init.push(-0.3);
+                    }
                 }
             }
         }
@@ -4563,7 +4873,22 @@ pub fn fit_mixed_model(
         }
     }
 
-    let max_cluster_n = clusters.iter().map(|c| c.y.len()).max().unwrap_or(2).max(2);
+    let max_cluster_n = clusters
+        .iter()
+        .map(|c| {
+            if let Some(ref pids) = c.res_panel_ids {
+                let mut cnts: HashMap<usize, usize> = HashMap::new();
+                for &pid in pids {
+                    *cnts.entry(pid).or_insert(0) += 1;
+                }
+                cnts.into_values().max().unwrap_or(1)
+            } else {
+                c.y.len()
+            }
+        })
+        .max()
+        .unwrap_or(2)
+        .max(2);
     if explicit_scale_param && !matches!(rcov.cov_type, ResidualCovType::Independent) {
         theta_init.push(init_lns);
     }
@@ -5043,21 +5368,48 @@ pub fn fit_mixed_model(
                 }
             }
             ReCovType::Fixed(_) => {
+                let pat = lay.pattern_mat.as_ref();
                 for j in 0..lay.q {
+                    let est = g[j][j];
+                    let (se, lo, hi) = if let Some(bi) = pat
+                        .and_then(|pm| lay.pattern_map.iter().position(|&c| c == pm[j][j]))
+                        .and_then(|pi| b_idxs.get(pi).copied())
+                    {
+                        let lns = b_full[bi];
+                        let se_lns = vcov[bi][bi].max(0.0).sqrt();
+                        (
+                            2.0 * est * se_lns,
+                            (2.0 * (lns - z_crit * se_lns)).exp(),
+                            (2.0 * (lns + z_crit * se_lns)).exp(),
+                        )
+                    } else {
+                        (0.0, est, est)
+                    };
                     p_labels.push(format!("var({})", tnames[j]));
-                    p_ests.push(g[j][j]);
-                    p_ses.push(0.0);
-                    p_lo.push(g[j][j]);
-                    p_hi.push(g[j][j]);
+                    p_ests.push(est);
+                    p_ses.push(se);
+                    p_lo.push(lo);
+                    p_hi.push(hi);
                 }
                 for i in 0..lay.q {
                     for j in (i + 1)..lay.q {
-                        if g[i][j].abs() > 1e-12 {
+                        let free_code = pat.map(|pm| pm[i][j]).filter(|&c| c != 0);
+                        if free_code.is_some() || g[i][j].abs() > 1e-12 {
+                            let est = g[i][j];
+                            let (se, lo, hi) = if let Some(bi) = free_code
+                                .and_then(|code| lay.pattern_map.iter().position(|&c| c == code))
+                                .and_then(|pi| b_idxs.get(pi).copied())
+                            {
+                                let s = vcov[bi][bi].max(0.0).sqrt();
+                                (s, est - z_crit * s, est + z_crit * s)
+                            } else {
+                                (0.0, est, est)
+                            };
                             p_labels.push(format!("cov({},{})", tnames[i], tnames[j]));
-                            p_ests.push(g[i][j]);
-                            p_ses.push(0.0);
-                            p_lo.push(g[i][j]);
-                            p_hi.push(g[i][j]);
+                            p_ests.push(est);
+                            p_ses.push(se);
+                            p_lo.push(lo);
+                            p_hi.push(hi);
                         }
                     }
                 }
@@ -5088,7 +5440,7 @@ pub fn fit_mixed_model(
                 }
                 for i in 0..lay.q {
                     for j in (i + 1)..lay.q {
-                        if let Some(code) = pat.map(|pm| pm[i][j]).filter(|&c| c > 0) {
+                        if let Some(code) = pat.map(|pm| pm[i][j]).filter(|&c| c != 0) {
                             let est = g[i][j];
                             let (se, lo, hi) = if let Some(bi) = lay
                                 .pattern_map
@@ -5096,7 +5448,7 @@ pub fn fit_mixed_model(
                                 .position(|&c| c == code)
                                 .and_then(|pi| b_idxs.get(pi).copied())
                             {
-                                let is_diag_code = (0..lay.q).any(|d| pat.unwrap()[d][d] == code);
+                                let is_diag_code = code > 0 && (0..lay.q).any(|d| pat.unwrap()[d][d] == code);
                                 let s = if is_diag_code {
                                     2.0 * est * vcov[bi][bi].max(0.0).sqrt()
                                 } else {

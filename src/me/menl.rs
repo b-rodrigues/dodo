@@ -116,6 +116,8 @@ pub enum BinOp {
     Le,
     Gt,
     Ge,
+    And,
+    Or,
 }
 
 #[derive(Debug, Clone)]
@@ -135,6 +137,7 @@ pub enum Expr {
     /// Random effect index into `re_names`
     Re(usize),
     Neg(Box<Expr>),
+    Not(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
 }
@@ -776,17 +779,40 @@ impl<'a> MenlCompiler<'a> {
         {
             return true;
         }
-        if body.contains('{')
-            || body.contains('+')
-            || body.contains('*')
-            || body.contains('/')
-            || body.contains('^')
-            || body.contains('-')
+        let b = body.trim();
+        let has_gt_outside_brackets = {
+            let mut depth = 0i32;
+            b.chars().any(|ch| {
+                if ch == '[' {
+                    depth += 1;
+                    false
+                } else if ch == ']' {
+                    depth = (depth - 1).max(0);
+                    false
+                } else {
+                    depth == 0 && ch == '>'
+                }
+            })
+        };
+        if b.contains('{')
+            || b.contains('+')
+            || b.contains('*')
+            || b.contains('/')
+            || b.contains('^')
+            || b.contains('-')
+            || b.contains('=')
+            || b.contains('<')
+            || has_gt_outside_brackets
+            || b.contains('!')
+            || b.contains('&')
+            || b.contains('|')
+            || b.contains('~')
+            || b == "_pi"
+            || b.parse::<f64>().is_ok()
         {
             return false;
         }
         // Check for function calls like `exp(...)`, `cond(...)`, `sin(...)`
-        let b = body.trim();
         let bytes = b.as_bytes();
         for (i, ch) in b.char_indices() {
             if ch == '(' && i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
@@ -1090,7 +1116,7 @@ impl<'a> MenlCompiler<'a> {
             pos: 0,
             comp: self,
         };
-        let e = p.parse_cmp()?;
+        let e = p.parse_or()?;
         p.skip_ws();
         if p.pos < p.src.len() {
             return Err(rc_err(
@@ -1120,6 +1146,32 @@ impl<'a, 'b> ExprParser<'a, 'b> {
         self.src.get(self.pos).copied()
     }
 
+    fn parse_or(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_and()?;
+        while matches!(self.peek(), Some(b'|')) {
+            self.pos += 1;
+            if self.src.get(self.pos) == Some(&b'|') {
+                self.pos += 1;
+            }
+            let right = self.parse_and()?;
+            left = Expr::Bin(BinOp::Or, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_cmp()?;
+        while matches!(self.peek(), Some(b'&')) {
+            self.pos += 1;
+            if self.src.get(self.pos) == Some(&b'&') {
+                self.pos += 1;
+            }
+            let right = self.parse_cmp()?;
+            left = Expr::Bin(BinOp::And, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
     fn parse_cmp(&mut self) -> Result<Expr, String> {
         let mut left = self.parse_add()?;
         loop {
@@ -1127,7 +1179,7 @@ impl<'a, 'b> ExprParser<'a, 'b> {
             let rest = &self.src[self.pos..];
             let (op, len) = if rest.starts_with(b"==") {
                 (BinOp::Eq, 2)
-            } else if rest.starts_with(b"!=") {
+            } else if rest.starts_with(b"!=") || rest.starts_with(b"~=") {
                 (BinOp::Ne, 2)
             } else if rest.starts_with(b"<=") {
                 (BinOp::Le, 2)
@@ -1197,6 +1249,10 @@ impl<'a, 'b> ExprParser<'a, 'b> {
                 self.pos += 1;
                 self.parse_unary()
             }
+            Some(b'!') | Some(b'~') => {
+                self.pos += 1;
+                Ok(Expr::Not(Box::new(self.parse_unary()?)))
+            }
             _ => self.parse_pow(),
         }
     }
@@ -1233,7 +1289,7 @@ impl<'a, 'b> ExprParser<'a, 'b> {
         };
         if ch == b'(' {
             self.pos += 1;
-            let e = self.parse_cmp()?;
+            let e = self.parse_or()?;
             if !matches!(self.peek(), Some(b')')) {
                 return Err(rc_err(198, "expected ')' in menl expression"));
             }
@@ -1294,7 +1350,16 @@ impl<'a, 'b> ExprParser<'a, 'b> {
                 .unwrap_or("")
                 .to_string();
             if let Some(dot_pos) = txt.find('.') {
-                if self.pos < self.src.len()
+                let is_sci_e = self.pos + 1 < self.src.len()
+                    && matches!(self.src[self.pos], b'e' | b'E')
+                    && (self.src[self.pos + 1].is_ascii_digit()
+                        || ((self.src[self.pos + 1] == b'+' || self.src[self.pos + 1] == b'-')
+                            && self.pos + 2 < self.src.len()
+                            && self.src[self.pos + 2].is_ascii_digit()));
+                if dot_pos > 0
+                    && dot_pos + 1 == txt.len()
+                    && !is_sci_e
+                    && self.pos < self.src.len()
                     && (self.src[self.pos].is_ascii_alphabetic() || self.src[self.pos] == b'_')
                 {
                     let vstart = self.pos;
@@ -1382,7 +1447,7 @@ impl<'a, 'b> ExprParser<'a, 'b> {
             let mut args = Vec::new();
             if !matches!(self.peek(), Some(b')')) {
                 loop {
-                    args.push(self.parse_cmp()?);
+                    args.push(self.parse_or()?);
                     if matches!(self.peek(), Some(b',')) {
                         self.pos += 1;
                     } else {
@@ -1450,6 +1515,7 @@ struct EvalCtx<'a> {
 fn validate_expr_refs(
     expr: &Expr,
     define_map: &HashMap<String, usize>,
+    tsinit_map: &HashMap<String, Expr>,
     depvar_name: &str,
     out_edges: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -1461,18 +1527,23 @@ fn validate_expr_refs(
             out_edges.push(name.clone());
         }
         Expr::LagRef(name) => {
-            if !define_map.contains_key(name) && name != depvar_name {
+            if !define_map.contains_key(name)
+                && !tsinit_map.contains_key(name)
+                && name != depvar_name
+            {
                 return Err(rc_err(111, format!("named expression '{{{name}:}}' not found")));
             }
         }
-        Expr::Neg(a) => validate_expr_refs(a, define_map, depvar_name, out_edges)?,
+        Expr::Neg(a) | Expr::Not(a) => {
+            validate_expr_refs(a, define_map, tsinit_map, depvar_name, out_edges)?;
+        }
         Expr::Bin(_, a, b) => {
-            validate_expr_refs(a, define_map, depvar_name, out_edges)?;
-            validate_expr_refs(b, define_map, depvar_name, out_edges)?;
+            validate_expr_refs(a, define_map, tsinit_map, depvar_name, out_edges)?;
+            validate_expr_refs(b, define_map, tsinit_map, depvar_name, out_edges)?;
         }
         Expr::Call(_, args) => {
             for a in args {
-                validate_expr_refs(a, define_map, depvar_name, out_edges)?;
+                validate_expr_refs(a, define_map, tsinit_map, depvar_name, out_edges)?;
             }
         }
         _ => {}
@@ -1483,7 +1554,7 @@ fn validate_expr_refs(
 fn expr_uses_ts(expr: &Expr) -> bool {
     match expr {
         Expr::LagRef(_) | Expr::DiffVar(_) => true,
-        Expr::Neg(a) => expr_uses_ts(a),
+        Expr::Neg(a) | Expr::Not(a) => expr_uses_ts(a),
         Expr::Bin(_, a, b) => expr_uses_ts(a) || expr_uses_ts(b),
         Expr::Call(_, args) => args.iter().any(expr_uses_ts),
         _ => false,
@@ -1579,6 +1650,10 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
             }
         }
         Expr::Neg(a) => -eval_expr(a, ctx),
+        Expr::Not(a) => {
+            let v = eval_expr(a, ctx);
+            if v == 0.0 || !v.is_finite() { 1.0 } else { 0.0 }
+        }
         Expr::Bin(op, a, b) => {
             let x = eval_expr(a, ctx);
             let y = eval_expr(b, ctx);
@@ -1594,6 +1669,20 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
                 BinOp::Le => if x <= y { 1.0 } else { 0.0 },
                 BinOp::Gt => if x > y { 1.0 } else { 0.0 },
                 BinOp::Ge => if x >= y { 1.0 } else { 0.0 },
+                BinOp::And => {
+                    if x != 0.0 && x.is_finite() && y != 0.0 && y.is_finite() {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                BinOp::Or => {
+                    if (x != 0.0 && x.is_finite()) || (y != 0.0 && y.is_finite()) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
             }
         }
         Expr::Call(fn_name, args) => match fn_name.as_str() {
@@ -2304,16 +2393,16 @@ pub fn fit_menl_model(
 
     // Validate all `{name:}` references and reject non-lag cyclic `define()` definitions.
     let mut main_edges = Vec::new();
-    validate_expr_refs(&main_expr, &define_map, &depvar_name, &mut main_edges)?;
+    validate_expr_refs(&main_expr, &define_map, &tsinit_map, &depvar_name, &mut main_edges)?;
     let mut adj: HashMap<String, Vec<String>> = HashMap::new();
     for def in &defines {
         let mut edges = Vec::new();
-        validate_expr_refs(&def.expr, &define_map, &depvar_name, &mut edges)?;
+        validate_expr_refs(&def.expr, &define_map, &tsinit_map, &depvar_name, &mut edges)?;
         adj.insert(def.name.clone(), edges);
     }
     for ex in tsinit_map.values() {
         let mut edges = Vec::new();
-        validate_expr_refs(ex, &define_map, &depvar_name, &mut edges)?;
+        validate_expr_refs(ex, &define_map, &tsinit_map, &depvar_name, &mut edges)?;
     }
     let mut dfs_state: HashMap<String, u8> = HashMap::new();
     fn visit_def_cycle(
@@ -2730,7 +2819,7 @@ pub fn fit_menl_model(
                     }
                 }
             }
-            Expr::Neg(a) => collect_log_scale_params(a, in_exp, st, visited_refs, flags),
+            Expr::Neg(a) | Expr::Not(a) => collect_log_scale_params(a, in_exp, st, visited_refs, flags),
             Expr::Bin(_, a, b) => {
                 collect_log_scale_params(a, in_exp, st, visited_refs, flags);
                 collect_log_scale_params(b, in_exp, st, visited_refs, flags);
@@ -2787,7 +2876,7 @@ pub fn fit_menl_model(
                     }
                 }
             }
-            Expr::Neg(a) => collect_scalar_params_in_expr(a, st, visited, out),
+            Expr::Neg(a) | Expr::Not(a) => collect_scalar_params_in_expr(a, st, visited, out),
             Expr::Bin(_, a, b) => {
                 collect_scalar_params_in_expr(a, st, visited, out);
                 collect_scalar_params_in_expr(b, st, visited, out);
@@ -2800,6 +2889,26 @@ pub fn fit_menl_model(
             _ => {}
         }
     }
+    // Validate that all keys supplied in `initial()` correspond to model parameters.
+    if !parsed.init_map.is_empty() {
+        let mut valid_init: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for j in 0..p {
+            let eq = &st.param_eqs[j];
+            let nm = &st.param_names[j];
+            valid_init.insert(nm.clone());
+            if eq == "/" {
+                valid_init.insert(format!("/{nm}"));
+            } else {
+                valid_init.insert(format!("{eq}:{nm}"));
+            }
+        }
+        for k in parsed.init_map.keys() {
+            if !valid_init.contains(k) {
+                return Err(rc_err(111, format!("parameter '{k}' not found")));
+            }
+        }
+    }
+
     let mut asymp_min_params = std::collections::HashSet::new();
     let mut asymp_max_params = std::collections::HashSet::new();
     let mut asymp_rate_params = std::collections::HashSet::new();

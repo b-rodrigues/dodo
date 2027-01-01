@@ -59,6 +59,7 @@ pub struct GlmmObs {
     pub cat_idx: usize,
     pub n_trials: f64,
     pub offset: f64,
+    pub log_const: f64,
     pub x: Vec<f64>,
     pub w1: f64,
     /// For nested models: RE design vector `z` at each equation index
@@ -94,6 +95,20 @@ pub struct GlmmReLayout {
     pub crossed_ranges: Vec<(usize, usize)>,
     /// For crossed models: group key string corresponding to each `sg_id` in `crossed_ranges`
     pub crossed_keys: Vec<String>,
+    /// For crossed `R.var` with `cov(exchangeable)`: sorted `R.var` category keys mapped to columns `0..q`
+    pub crossed_r_keys: Vec<String>,
+}
+
+/// Precomputed row-major tensor-product Gauss-Hermite quadrature grid.
+#[derive(Debug, Clone)]
+pub struct FlatQuadGrid {
+    pub n_pts: usize,
+    /// Row-major `n_pts * q` nodes `z_k`.
+    pub nodes: Vec<f64>,
+    /// Length `n_pts`: `log(w_k) + 0.5 * ||z_k||^2` (for adaptive quadrature).
+    pub log_w_adj: Vec<f64>,
+    /// Length `n_pts`: `log(w_k)` (for non-adaptive `IntMethod::Ghermite`).
+    pub log_w: Vec<f64>,
 }
 
 #[allow(dead_code)]
@@ -121,6 +136,7 @@ pub struct GlmmCache {
     pub n_obs_eff: f64,
     pub gh_nodes: Vec<f64>,
     pub gh_weights: Vec<f64>,
+    pub lvl_grids: Vec<FlatQuadGrid>,
     pub has_weights: bool,
     pub is_pweight: bool,
     pub top_level_var: String,
@@ -481,8 +497,21 @@ fn mat_vec(a: &[Vec<f64>], x: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+#[inline]
+fn dot_slice(a: &[f64], b: &[f64]) -> f64 {
+    match a.len() {
+        0 => 0.0,
+        1 => a[0] * b[0],
+        2 => a[0] * b[0] + a[1] * b[1],
+        3 => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+        4 => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3],
+        _ => a.iter().zip(b.iter()).map(|(x, y)| x * y).sum(),
+    }
+}
+
+#[inline]
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+    dot_slice(a, b)
 }
 
 fn mat_mul(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
@@ -575,6 +604,34 @@ pub fn beta_2_3_inc(x: f64) -> f64 {
         let half_b = int_0_to(0.5);
         2.0 * half_b - int_0_to(1.0 - x)
     }
+}
+
+/// Anscombe variance-stabilizing integral `\int_0^x t^{-1/3}(1 + \alpha t)^{-1/3} dt`
+/// evaluated via substitution `t = u^3` (`3 \int_0^{x^{1/3}} u (1 + \alpha u^3)^{-1/3} du`).
+fn nb_anscombe_int(x: f64, alpha: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    const GL_X: [f64; 16] = [
+        -0.9894009349916499, -0.9445750230732326, -0.8656312023878318, -0.755_404_408_355_003,
+        -0.6178762444026438, -0.4580167776572274, -0.2816035507792589, -0.0950125098376374,
+         0.0950125098376374,  0.2816035507792589,  0.4580167776572274,  0.6178762444026438,
+         0.755_404_408_355_003,  0.8656312023878318,  0.9445750230732326,  0.9894009349916499,
+    ];
+    const GL_W: [f64; 16] = [
+        0.0271524594117541, 0.0622535239386479, 0.0951585116824928, 0.1246289712555339,
+        0.1495959888165767, 0.1691565193950025, 0.1826034150449236, 0.1894506104550685,
+        0.1894506104550685, 0.1826034150449236, 0.1691565193950025, 0.1495959888165767,
+        0.1246289712555339, 0.0951585116824928, 0.0622535239386479, 0.0271524594117541,
+    ];
+    let b = x.cbrt();
+    let half = 0.5 * b;
+    let mut s = 0.0;
+    for i in 0..16 {
+        let u = half * (GL_X[i] + 1.0);
+        s += GL_W[i] * u * (1.0 + alpha * u * u * u).max(1e-18).powf(-1.0 / 3.0);
+    }
+    3.0 * half * s
 }
 
 /// Evaluate marginal expected outcome `E_u[g^{-1}(xb + u)]` via Gauss-Hermite quadrature
@@ -706,8 +763,8 @@ fn obs_ll_d1_nd2(
         MeFamily::Bernoulli | MeFamily::Binomial => {
             let y = obs.y;
             let n = if family == MeFamily::Bernoulli { 1.0 } else { obs.n_trials };
-            let log_binom = if n > 1.0 {
-                ln_gamma(n + 1.0) - ln_gamma(y + 1.0) - ln_gamma(n - y + 1.0)
+            let log_binom = if family == MeFamily::Binomial {
+                obs.log_const
             } else {
                 0.0
             };
@@ -789,7 +846,7 @@ fn obs_ll_d1_nd2(
         MeFamily::Poisson => {
             let ec = eta.clamp(-35.0, 25.0);
             let mu = ec.exp();
-            let ll = obs.y * ec - mu - ln_gamma(obs.y + 1.0);
+            let ll = obs.y * ec - mu + obs.log_const;
             (ll, obs.y - mu, mu)
         }
         MeFamily::NbinomialMean => {
@@ -798,7 +855,7 @@ fn obs_ll_d1_nd2(
             let alpha = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
             let r = 1.0 / alpha.max(1e-12);
             let y = obs.y;
-            let ll = ln_gamma(y + r) - ln_gamma(r) - ln_gamma(y + 1.0)
+            let ll = ln_gamma(y + r) - ln_gamma(r) + obs.log_const
                 + r * (r / (r + mu)).ln()
                 + y * (mu / (r + mu)).ln();
             let denom = r + mu;
@@ -812,14 +869,14 @@ fn obs_ll_d1_nd2(
             let delta = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
             let r = (mu / delta.max(1e-12)).max(1e-12);
             let y = obs.y;
-            let ll = ln_gamma(y + r) - ln_gamma(r) - ln_gamma(y + 1.0)
+            let ll = ln_gamma(y + r) - ln_gamma(r) + obs.log_const
                 - r * (1.0 + delta).ln()
                 + y * (delta / (1.0 + delta)).ln();
             let h = 1e-4;
             let ev = |ev_e: f64| -> f64 {
                 let m = ev_e.clamp(-35.0, 25.0).exp();
                 let rv = (m / delta.max(1e-12)).max(1e-12);
-                ln_gamma(y + rv) - ln_gamma(rv) - ln_gamma(y + 1.0)
+                ln_gamma(y + rv) - ln_gamma(rv) + obs.log_const
                     - rv * (1.0 + delta).ln()
                     + y * (delta / (1.0 + delta)).ln()
             };
@@ -832,7 +889,7 @@ fn obs_ll_d1_nd2(
             let logs = aux_vals.first().copied().unwrap_or(0.0).clamp(-10.0, 10.0);
             let k = (-2.0 * logs).exp();
             let y = obs.y.max(1e-12);
-            let ll = k * (k * y / mu).ln() - ln_gamma(k) - y.ln() - k * y / mu;
+            let ll = k * (k * y / mu).ln() - ln_gamma(k) + obs.log_const - k * y / mu;
             if link == MeLink::Log {
                 let d1 = k * (y / mu - 1.0);
                 let nd2 = k * y / mu;
@@ -841,7 +898,7 @@ fn obs_ll_d1_nd2(
                 let h = 1e-4;
                 let ev = |ev_e: f64| -> f64 {
                     let m = inv_link(link, ev_e).max(1e-12);
-                    k * (k * y / m).ln() - ln_gamma(k) - y.ln() - k * y / m
+                    k * (k * y / m).ln() - ln_gamma(k) + obs.log_const - k * y / m
                 };
                 let lp = ev(eta + h);
                 let lm = ev(eta - h);
@@ -895,6 +952,246 @@ fn obs_ll_d1_nd2(
                 _ => (MeSurvDist::Gamma, true),
             };
             surv_obs_ll_d1_nd2(dist, aft, obs, eta, aux_vals)
+        }
+    }
+}
+
+/// Fast log-likelihood-only kernel (skips derivatives and redundant special-function calls).
+#[inline]
+fn obs_ll_only(
+    family: MeFamily,
+    link: MeLink,
+    obs: &GlmmObs,
+    eta: f64,
+    aux_vals: &[f64],
+) -> f64 {
+    match family {
+        MeFamily::Gaussian => {
+            let lns = aux_vals.first().copied().unwrap_or(0.0).clamp(-18.0, 18.0);
+            let var_e = (2.0 * lns).exp();
+            let mu = inv_link(link, eta);
+            let r = obs.y - mu;
+            -0.5 * (TWO_PI.ln() + 2.0 * lns + r * r / var_e)
+        }
+        MeFamily::Bernoulli | MeFamily::Binomial => {
+            let y = obs.y;
+            let n = if family == MeFamily::Bernoulli { 1.0 } else { obs.n_trials };
+            let log_binom = if family == MeFamily::Binomial {
+                obs.log_const
+            } else {
+                0.0
+            };
+            match link {
+                MeLink::Probit => {
+                    let z = eta.clamp(-12.0, 12.0);
+                    log_binom + y * ln_normal_cdf(z) + (n - y) * ln_normal_cdf(-z)
+                }
+                MeLink::Cloglog => {
+                    let ec = eta.clamp(-35.0, 15.0);
+                    let e = ec.exp();
+                    let ln_q = -e;
+                    let ln_p = if e < 1e-6 {
+                        ec - 0.5 * e
+                    } else {
+                        (-(-e).exp_m1()).max(1e-300).ln()
+                    };
+                    log_binom + y * ln_p + (n - y) * ln_q
+                }
+                _ => log_binom + y * eta - n * log1p_exp(eta),
+            }
+        }
+        MeFamily::Ordinal => {
+            let k_idx = obs.cat_idx;
+            let k_cuts = aux_vals.len();
+            let f_hi = if k_idx >= k_cuts {
+                1.0
+            } else {
+                cum_cdf(link, aux_vals[k_idx] - eta)
+            };
+            let f_lo = if k_idx == 0 {
+                0.0
+            } else {
+                cum_cdf(link, aux_vals[k_idx - 1] - eta)
+            };
+            (f_hi - f_lo).max(1e-15).ln()
+        }
+        MeFamily::Poisson => {
+            let ec = eta.clamp(-35.0, 25.0);
+            obs.y * ec - ec.exp() + obs.log_const
+        }
+        MeFamily::NbinomialMean => {
+            let ec = eta.clamp(-35.0, 25.0);
+            let mu = ec.exp();
+            let alpha = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+            let r = 1.0 / alpha.max(1e-12);
+            let y = obs.y;
+            ln_gamma(y + r) - ln_gamma(r) + obs.log_const
+                + r * (r / (r + mu)).ln()
+                + y * (mu / (r + mu)).ln()
+        }
+        MeFamily::NbinomialConstant => {
+            let ec = eta.clamp(-35.0, 25.0);
+            let mu = ec.exp();
+            let delta = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+            let r = (mu / delta.max(1e-12)).max(1e-12);
+            let y = obs.y;
+            ln_gamma(y + r) - ln_gamma(r) + obs.log_const
+                - r * (1.0 + delta).ln()
+                + y * (delta / (1.0 + delta)).ln()
+        }
+        MeFamily::Gamma => {
+            let mu = inv_link(link, eta).max(1e-12);
+            let logs = aux_vals.first().copied().unwrap_or(0.0).clamp(-10.0, 10.0);
+            let k = (-2.0 * logs).exp();
+            let y = obs.y.max(1e-12);
+            k * (k * y / mu).ln() - ln_gamma(k) + obs.log_const - k * y / mu
+        }
+        MeFamily::Tobit | MeFamily::Intreg => {
+            let lns = aux_vals.first().copied().unwrap_or(0.0).clamp(-18.0, 18.0);
+            let sigma = lns.exp();
+            match obs.censor_kind {
+                0 => {
+                    let r = obs.y - eta;
+                    let var_e = sigma * sigma;
+                    -0.5 * (TWO_PI.ln() + 2.0 * lns + r * r / var_e)
+                }
+                1 => {
+                    let z = ((obs.y2 - eta) / sigma).clamp(-30.0, 30.0);
+                    ln_normal_cdf(z)
+                }
+                2 => {
+                    let z = ((eta - obs.y) / sigma).clamp(-30.0, 30.0);
+                    ln_normal_cdf(z)
+                }
+                _ => normal_interval_ll_d1_nd2(obs.y, obs.y2, eta, sigma).0,
+            }
+        }
+        MeFamily::Survival => {
+            let (dist, aft) = match obs.cat_idx {
+                1 => (MeSurvDist::Exponential, false),
+                2 => (MeSurvDist::Exponential, true),
+                3 => (MeSurvDist::Weibull, false),
+                4 => (MeSurvDist::Weibull, true),
+                5 => (MeSurvDist::Lognormal, true),
+                6 => (MeSurvDist::Loglogistic, true),
+                _ => (MeSurvDist::Gamma, true),
+            };
+            surv_obs_ll_d1_nd2(dist, aft, obs, eta, aux_vals).0
+        }
+    }
+}
+
+/// Fast `(ll, d_ll/d_eta)` kernel for analytical gradient accumulation.
+#[inline]
+fn obs_ll_d1(
+    family: MeFamily,
+    link: MeLink,
+    obs: &GlmmObs,
+    eta: f64,
+    aux_vals: &[f64],
+) -> (f64, f64) {
+    match family {
+        MeFamily::Gaussian => {
+            let lns = aux_vals.first().copied().unwrap_or(0.0).clamp(-18.0, 18.0);
+            let var_e = (2.0 * lns).exp();
+            let mu = inv_link(link, eta);
+            let r = obs.y - mu;
+            let ll = -0.5 * (TWO_PI.ln() + 2.0 * lns + r * r / var_e);
+            if link == MeLink::Identity {
+                (ll, r / var_e)
+            } else {
+                (ll, r * mu / var_e)
+            }
+        }
+        MeFamily::Bernoulli | MeFamily::Binomial => {
+            let y = obs.y;
+            let n = if family == MeFamily::Bernoulli { 1.0 } else { obs.n_trials };
+            let log_binom = if family == MeFamily::Binomial {
+                obs.log_const
+            } else {
+                0.0
+            };
+            match link {
+                MeLink::Probit => {
+                    let z = eta.clamp(-12.0, 12.0);
+                    let phi = normal_pdf(z);
+                    let p = normal_cdf(z).clamp(1e-15, 1.0 - 1e-15);
+                    let q = (1.0 - p).clamp(1e-15, 1.0);
+                    let ll = log_binom + y * ln_normal_cdf(z) + (n - y) * ln_normal_cdf(-z);
+                    (ll, y * (phi / p) - (n - y) * (phi / q))
+                }
+                MeLink::Cloglog => {
+                    let ec = eta.clamp(-35.0, 15.0);
+                    let e = ec.exp();
+                    let s = (-e).exp().clamp(1e-300, 1.0);
+                    let p = (-(-e).exp_m1()).max(1e-300);
+                    let ln_q = -e;
+                    let (ln_p, g1) = if e < 1e-6 {
+                        (ec - 0.5 * e, 1.0 - 0.5 * e)
+                    } else {
+                        (p.ln(), e * s / p)
+                    };
+                    (log_binom + y * ln_p + (n - y) * ln_q, y * g1 - (n - y) * e)
+                }
+                _ => {
+                    let p = sigmoid(eta);
+                    (log_binom + y * eta - n * log1p_exp(eta), y - n * p)
+                }
+            }
+        }
+        MeFamily::Poisson => {
+            let ec = eta.clamp(-35.0, 25.0);
+            let mu = ec.exp();
+            (obs.y * ec - mu + obs.log_const, obs.y - mu)
+        }
+        MeFamily::NbinomialMean => {
+            let ec = eta.clamp(-35.0, 25.0);
+            let mu = ec.exp();
+            let alpha = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+            let r = 1.0 / alpha.max(1e-12);
+            let y = obs.y;
+            let denom = r + mu;
+            let ll = ln_gamma(y + r) - ln_gamma(r) + obs.log_const
+                + r * (r / denom).ln()
+                + y * (mu / denom).ln();
+            (ll, r * (y - mu) / denom)
+        }
+        MeFamily::Gamma if link == MeLink::Log => {
+            let mu = inv_link(link, eta).max(1e-12);
+            let logs = aux_vals.first().copied().unwrap_or(0.0).clamp(-10.0, 10.0);
+            let k = (-2.0 * logs).exp();
+            let y = obs.y.max(1e-12);
+            let ll = k * (k * y / mu).ln() - ln_gamma(k) + obs.log_const - k * y / mu;
+            (ll, k * (y / mu - 1.0))
+        }
+        MeFamily::Tobit | MeFamily::Intreg if obs.censor_kind <= 2 => {
+            let lns = aux_vals.first().copied().unwrap_or(0.0).clamp(-18.0, 18.0);
+            let sigma = lns.exp();
+            match obs.censor_kind {
+                0 => {
+                    let r = obs.y - eta;
+                    let var_e = sigma * sigma;
+                    (-0.5 * (TWO_PI.ln() + 2.0 * lns + r * r / var_e), r / var_e)
+                }
+                1 => {
+                    let z = ((obs.y2 - eta) / sigma).clamp(-30.0, 30.0);
+                    let ll = ln_normal_cdf(z);
+                    let p = normal_cdf(z).max(1e-300);
+                    let r = if z < -8.0 { -z } else { normal_pdf(z) / p };
+                    (ll, -r / sigma)
+                }
+                _ => {
+                    let z = ((eta - obs.y) / sigma).clamp(-30.0, 30.0);
+                    let ll = ln_normal_cdf(z);
+                    let p = normal_cdf(z).max(1e-300);
+                    let r = if z < -8.0 { -z } else { normal_pdf(z) / p };
+                    (ll, r / sigma)
+                }
+            }
+        }
+        _ => {
+            let (ll, d1, _) = obs_ll_d1_nd2(family, link, obs, eta, aux_vals);
+            (ll, d1)
         }
     }
 }
@@ -1004,13 +1301,17 @@ fn build_lvl_lgs(cache: &GlmmCache, lg_mats: &[Vec<Vec<f64>>]) -> Vec<Vec<Vec<f6
         .collect()
 }
 
-fn build_lvl_grids(cache: &GlmmCache) -> Vec<Vec<(Vec<f64>, f64)>> {
-    cache
-        .lvl_eqs
+fn build_lvl_flat_grids(
+    re_layouts: &[GlmmReLayout],
+    lvl_eqs: &[Vec<usize>],
+    gh_nodes: &[f64],
+    gh_weights: &[f64],
+) -> Vec<FlatQuadGrid> {
+    lvl_eqs
         .iter()
         .map(|eqs| {
-            let q_tot: usize = eqs.iter().map(|&e| cache.re_layouts[e].q).sum();
-            tensor_quad_grid(&cache.gh_nodes, &cache.gh_weights, q_tot)
+            let q_tot: usize = eqs.iter().map(|&e| re_layouts[e].q).sum();
+            tensor_flat_quad_grid(gh_nodes, gh_weights, q_tot)
         })
         .collect()
 }
@@ -1033,14 +1334,45 @@ fn cov_sqrt(g: &[Vec<f64>]) -> Vec<Vec<f64>> {
     l
 }
 
-// ---------------------------------------------------------------------------
-// Recursive nested AGHQ / Laplace engine (Pinheiro & Chao 2006)
-// ---------------------------------------------------------------------------
+fn fill_zt_lg(obs: &[GlmmObs], node_obs: &[usize], eq: usize, lg: &[Vec<f64>], out: &mut Vec<f64>) {
+    let q = lg.len();
+    out.clear();
+    out.reserve(node_obs.len() * q);
+    for &oi in node_obs {
+        let zi = &obs[oi].z_by_lvl[eq];
+        for j in 0..q {
+            let mut s = 0.0;
+            for r in 0..q {
+                s += lg[r][j] * zi[r];
+            }
+            out.push(s);
+        }
+    }
+}
 
-/// Build tensor-product quadrature grid in `q` dimensions.
-fn tensor_quad_grid(nodes_1d: &[f64], weights_1d: &[f64], q: usize) -> Vec<(Vec<f64>, f64)> {
+fn glmm_n_threads(cache: &GlmmCache) -> usize {
+    let max_n_pts = cache.lvl_grids.iter().map(|g| g.n_pts).max().unwrap_or(1);
+    let work = cache.obs.len().saturating_mul(max_n_pts);
+    if work >= 25_000 && cache.top_nodes.len() >= 4 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 8)
+            .min(cache.top_nodes.len() / 2)
+    } else {
+        1
+    }
+}
+
+/// Build flat row-major tensor-product quadrature grid in `q` dimensions.
+fn tensor_flat_quad_grid(nodes_1d: &[f64], weights_1d: &[f64], q: usize) -> FlatQuadGrid {
     if q == 0 {
-        return vec![(Vec::new(), 0.0)];
+        return FlatQuadGrid {
+            n_pts: 1,
+            nodes: Vec::new(),
+            log_w_adj: vec![0.0],
+            log_w: vec![0.0],
+        };
     }
     let n = nodes_1d.len();
     // Cap effective per-dimension points for q >= 3 to avoid combinatorial blowup
@@ -1051,20 +1383,22 @@ fn tensor_quad_grid(nodes_1d: &[f64], weights_1d: &[f64], q: usize) -> Vec<(Vec<
     };
     let n_eff = n1.len();
     let total = n_eff.pow(q as u32);
-    let mut out = Vec::with_capacity(total);
+    let mut nodes = Vec::with_capacity(total * q);
+    let mut log_w_adj = Vec::with_capacity(total);
+    let mut log_w = Vec::with_capacity(total);
+    let lw1: Vec<f64> = w1.iter().map(|w| w.ln()).collect();
     let mut idx = vec![0usize; q];
     for _ in 0..total {
-        let mut pt = Vec::with_capacity(q);
         let mut lw = 0.0;
         let mut norm2 = 0.0;
         for d in 0..q {
             let z = n1[idx[d]];
-            pt.push(z);
-            lw += w1[idx[d]].ln();
+            nodes.push(z);
+            lw += lw1[idx[d]];
             norm2 += z * z;
         }
-        // Combined constant `log(w_k) + 0.5 * ||z_k||^2`
-        out.push((pt, lw + 0.5 * norm2));
+        log_w.push(lw);
+        log_w_adj.push(lw + 0.5 * norm2);
         for d in (0..q).rev() {
             idx[d] += 1;
             if idx[d] < n_eff {
@@ -1073,40 +1407,35 @@ fn tensor_quad_grid(nodes_1d: &[f64], weights_1d: &[f64], q: usize) -> Vec<(Vec<
             idx[d] = 0;
         }
     }
-    out
+    FlatQuadGrid {
+        n_pts: total,
+        nodes,
+        log_w_adj,
+        log_w,
+    }
 }
 
-/// Find posterior mode `alpha_hat` and Hessian `H` for a leaf node given fixed outer `eta_outer`.
+/// Find posterior mode `alpha_hat` and Hessian `H` for a leaf node given fixed outer `eta_outer`
+/// and precomputed flat row-major `zt_lg` (`obs_indices.len() * q`).
+#[allow(clippy::too_many_arguments)]
 fn solve_leaf_mode(
     obs_list: &[GlmmObs],
     obs_indices: &[usize],
     eta_outer: &[f64],
-    eq_idx: usize,
-    lg: &[Vec<f64>],
+    zt_lg: &[f64],
+    q: usize,
     family: MeFamily,
     link: MeLink,
     aux_vals: &[f64],
+    init_alpha: Option<&[f64]>,
 ) -> (Vec<f64>, Vec<Vec<f64>>, f64) {
-    let q = lg.len();
-    let mut alpha = vec![0.0; q];
-
-    // Precompute `zt_lg_i = L_G^T z_i`
-    let mut zt_lg: Vec<Vec<f64>> = Vec::with_capacity(obs_indices.len());
-    for &oi in obs_indices {
-        let zi = &obs_list[oi].z_by_lvl[eq_idx];
-        let mut v = vec![0.0; q];
-        for j in 0..q {
-            let mut s = 0.0;
-            for r in 0..q {
-                s += lg[r][j] * zi[r];
-            }
-            v[j] = s;
-        }
-        zt_lg.push(v);
-    }
+    let mut alpha = match init_alpha {
+        Some(ia) if ia.len() == q => ia.to_vec(),
+        _ => vec![0.0; q],
+    };
 
     let eval_g = |a: &[f64]| -> (f64, Vec<f64>, Vec<Vec<f64>>) {
-        let mut g_val = -0.5 * dot(a, a);
+        let mut g_val = -0.5 * dot_slice(a, a);
         let mut grad = a.iter().map(|&v| -v).collect::<Vec<_>>();
         let mut hess = vec![vec![0.0; q]; q];
         for i in 0..q {
@@ -1114,8 +1443,8 @@ fn solve_leaf_mode(
         }
         for (pos, &oi) in obs_indices.iter().enumerate() {
             let o = &obs_list[oi];
-            let zt = &zt_lg[pos];
-            let eta = eta_outer[oi] + dot(zt, a);
+            let zt = &zt_lg[pos * q..(pos + 1) * q];
+            let eta = eta_outer[oi] + dot_slice(zt, a);
             let (ll, d1, nd2) = obs_ll_d1_nd2(family, link, o, eta, aux_vals);
             let w = o.w1;
             g_val += w * ll;
@@ -1144,7 +1473,7 @@ fn solve_leaf_mode(
             break;
         }
         let step = solve_linear_system(&hess, &grad).unwrap_or_else(|_| grad.clone());
-        let dir_d = dot(&grad, &step);
+        let dir_d = dot_slice(&grad, &step);
         let mut lam = 1.0;
         let mut improved = false;
         while lam > 1e-6 {
@@ -1182,7 +1511,6 @@ fn eval_node_loglik(
     eta_outer: &[f64],
     lg_mats: &[Vec<Vec<f64>>],
     aux_vals: &[f64],
-    grids: &[Vec<(Vec<f64>, f64)>],
     method: IntMethod,
     force_laplace: bool,
 ) -> Option<f64> {
@@ -1191,15 +1519,18 @@ fn eval_node_loglik(
     let lg = &lg_mats[eq];
 
     if node.children.is_empty() {
+        let mut zt_lg = Vec::with_capacity(node.obs.len() * q);
+        fill_zt_lg(&cache.obs, &node.obs, eq, lg, &mut zt_lg);
         let (alpha_hat, hess, g_hat) = solve_leaf_mode(
             &cache.obs,
             &node.obs,
             eta_outer,
-            eq,
-            lg,
+            &zt_lg,
+            q,
             cache.family,
             cache.link,
             aux_vals,
+            None,
         );
         if force_laplace || method.is_laplace() {
             let (_, ld_h) = chol_logdet(&hess)?;
@@ -1236,73 +1567,73 @@ fn eval_node_loglik(
             (alpha_hat, c, ld)
         };
 
-        let grid = &grids[eq];
-        let mut terms = Vec::with_capacity(grid.len());
-        // Precompute `zt_lg`
-        let mut zt_lg: Vec<Vec<f64>> = Vec::with_capacity(node.obs.len());
-        for &oi in &node.obs {
-            let zi = &cache.obs[oi].z_by_lvl[eq];
-            let mut v = vec![0.0; q];
-            for j in 0..q {
-                let mut s = 0.0;
-                for r in 0..q {
-                    s += lg[r][j] * zi[r];
-                }
-                v[j] = s;
-            }
-            zt_lg.push(v);
-        }
+        let grid = &cache.lvl_grids[eq];
+        let n_pts = grid.n_pts;
         let max_mv = if method == IntMethod::Mvaghermite {
-            if q >= 4 { 3 } else { 25 }
+            if q >= 4 { 6 } else { 25 }
         } else {
             1
         };
-        let mv_tol = if q >= 4 { 1e-6 } else { 1e-10 };
+        let mv_tol = if q >= 4 { 1e-7 } else { 1e-10 };
+        let use_gh = method == IntMethod::Ghermite;
+        let mut terms = vec![0.0; n_pts];
+        let mut a_pts = vec![0.0; n_pts * q];
+        let mut ws = if method == IntMethod::Mvaghermite {
+            vec![0.0; n_pts]
+        } else {
+            Vec::new()
+        };
         let mut lse = 0.0;
-        let mut a_pts: Vec<Vec<f64>> = Vec::with_capacity(grid.len());
+        let fam = cache.family;
+        let lnk = cache.link;
+        let n_obs = node.obs.len();
         for mv_iter in 0..max_mv {
-            terms.clear();
-            a_pts.clear();
-            for (zk, lw_plus_half_z2) in grid {
-                let mut ak = mu.clone();
+            for k in 0..n_pts {
+                let zk = &grid.nodes[k * q..(k + 1) * q];
+                let ak = &mut a_pts[k * q..(k + 1) * q];
+                let mut norm2 = 0.0;
                 for i in 0..q {
-                    let mut s = 0.0;
+                    let mut v = mu[i];
+                    let ci = &c_mat[i];
                     for j in 0..q {
-                        s += c_mat[i][j] * zk[j];
+                        v += ci[j] * zk[j];
                     }
-                    ak[i] += s;
+                    ak[i] = v;
+                    norm2 += v * v;
                 }
-                let mut lp = if method == IntMethod::Ghermite {
-                    *lw_plus_half_z2 - 0.5 * dot(zk, zk)
+                let mut lp = if use_gh {
+                    grid.log_w[k]
                 } else {
-                    *lw_plus_half_z2 + ld_c - 0.5 * dot(&ak, &ak)
+                    grid.log_w_adj[k] + ld_c - 0.5 * norm2
                 };
-                for (pos, &oi) in node.obs.iter().enumerate() {
+                for pos in 0..n_obs {
+                    let oi = node.obs[pos];
                     let o = &cache.obs[oi];
-                    let eta = eta_outer[oi] + dot(&zt_lg[pos], &ak);
-                    let (ll, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, eta, aux_vals);
-                    lp += o.w1 * ll;
+                    let eta = eta_outer[oi] + dot_slice(&zt_lg[pos * q..(pos + 1) * q], ak);
+                    lp += o.w1 * obs_ll_only(fam, lnk, o, eta, aux_vals);
                 }
-                terms.push(lp);
-                if method == IntMethod::Mvaghermite {
-                    a_pts.push(ak);
-                }
+                terms[k] = lp;
             }
             lse = logsumexp(&terms);
             if method != IntMethod::Mvaghermite || mv_iter + 1 >= max_mv {
                 break;
             }
             let mut mu_new = vec![0.0; q];
-            let mut ws = Vec::with_capacity(terms.len());
-            for (&lp, ak) in terms.iter().zip(a_pts.iter()) {
-                let wk = (lp - lse).exp();
-                ws.push(wk);
+            for k in 0..n_pts {
+                let wk = (terms[k] - lse).exp();
+                ws[k] = wk;
+                let ak = &a_pts[k * q..(k + 1) * q];
                 for j in 0..q {
                     mu_new[j] += wk * ak[j];
                 }
             }
             let mut cov_new = vec![vec![0.0; q]; q];
-            for (&wk, ak) in ws.iter().zip(a_pts.iter()) {
+            for k in 0..n_pts {
+                let wk = ws[k];
+                if wk < 1e-18 {
+                    continue;
+                }
+                let ak = &a_pts[k * q..(k + 1) * q];
                 for a in 0..q {
                     let da = ak[a] - mu_new[a];
                     for b in a..q {
@@ -1341,7 +1672,7 @@ fn eval_node_loglik(
     } else {
         // Internal node in 3+ level nested hierarchy.
         // Exact mode + conditional-Cholesky adaptive GHQ (Pinheiro & Chao 2006).
-        eval_nested_tree_loglik(cache, node, eta_outer, lg_mats, aux_vals, grids, method)
+        eval_nested_tree_loglik(cache, node, eta_outer, lg_mats, aux_vals, method)
     }
 }
 
@@ -1614,7 +1945,6 @@ fn eval_tree_rec(
     ni: usize,
     eta_outer: &[f64],
     aux_vals: &[f64],
-    grids: &[Vec<(Vec<f64>, f64)>],
     method: IntMethod,
     cur_alpha: &mut [f64],
 ) -> Option<f64> {
@@ -1640,44 +1970,86 @@ fn eval_tree_rec(
     }
     let c_mat = &st.c_mats[ni];
     let ld_c = if use_gh { 0.0 } else { st.ld_c[ni] };
-    let grid = &grids[info.eq_idx];
-    let mut terms = Vec::with_capacity(grid.len());
+    let grid = &cache.lvl_grids[info.eq_idx];
+    let n_pts = grid.n_pts;
+    let mut terms = Vec::with_capacity(n_pts);
 
-    for (zk, lw_plus_half_z2) in grid {
+    if info.children.is_empty() {
+        // Hoist ancestor `eta` dot products out of the quadrature-point loop.
+        let loc_list = &st.node_obs_local[ni];
+        let mut eta_base = Vec::with_capacity(loc_list.len());
+        let mut zt_self = vec![0.0; loc_list.len() * q];
+        for (p_idx, &loc) in loc_list.iter().enumerate() {
+            let (oi, ref entries) = st.obs_data[loc];
+            let mut eb = eta_outer[oi];
+            for (ai, zt) in entries {
+                if *ai == ni {
+                    zt_self[p_idx * q..(p_idx + 1) * q].copy_from_slice(&zt[..q]);
+                } else {
+                    let a_off = st.nodes[*ai].offset;
+                    eb += dot_slice(zt, &cur_alpha[a_off..a_off + zt.len()]);
+                }
+            }
+            eta_base.push((oi, eb));
+        }
+        let fam = cache.family;
+        let lnk = cache.link;
+        let mut a_buf = vec![0.0; q];
+        for k in 0..n_pts {
+            let zk = &grid.nodes[k * q..(k + 1) * q];
+            let mut norm2 = 0.0;
+            for i in 0..q {
+                let mut v = center[i];
+                if use_gh {
+                    v += zk[i];
+                } else {
+                    let ci = &c_mat[i];
+                    for j in i..q {
+                        v += ci[j] * zk[j];
+                    }
+                }
+                a_buf[i] = v;
+                cur_alpha[off + i] = v;
+                norm2 += v * v;
+            }
+            let mut lp = if use_gh {
+                grid.log_w[k]
+            } else {
+                grid.log_w_adj[k] + ld_c - 0.5 * norm2
+            };
+            for (p_idx, &(oi, eb)) in eta_base.iter().enumerate() {
+                let o = &cache.obs[oi];
+                let eta = eb + dot_slice(&zt_self[p_idx * q..(p_idx + 1) * q], &a_buf);
+                lp += o.w1 * obs_ll_only(fam, lnk, o, eta, aux_vals);
+            }
+            terms.push(lp);
+        }
+        return Some(info.w * logsumexp(&terms));
+    }
+
+    for k in 0..n_pts {
+        let zk = &grid.nodes[k * q..(k + 1) * q];
         let mut norm2 = 0.0;
         for i in 0..q {
             let mut v = center[i];
             if use_gh {
                 v += zk[i];
             } else {
+                let ci = &c_mat[i];
                 for j in i..q {
-                    v += c_mat[i][j] * zk[j];
+                    v += ci[j] * zk[j];
                 }
             }
             cur_alpha[off + i] = v;
             norm2 += v * v;
         }
         let mut lp = if use_gh {
-            *lw_plus_half_z2 - 0.5 * dot(zk, zk)
+            grid.log_w[k]
         } else {
-            *lw_plus_half_z2 + ld_c - 0.5 * norm2
+            grid.log_w_adj[k] + ld_c - 0.5 * norm2
         };
-        if info.children.is_empty() {
-            for &loc in &st.node_obs_local[ni] {
-                let (oi, ref entries) = st.obs_data[loc];
-                let o = &cache.obs[oi];
-                let mut eta = eta_outer[oi];
-                for (ai, zt) in entries {
-                    let a_off = st.nodes[*ai].offset;
-                    eta += dot(zt, &cur_alpha[a_off..a_off + zt.len()]);
-                }
-                let (ll, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, eta, aux_vals);
-                lp += o.w1 * ll;
-            }
-        } else {
-            for &ch in &info.children {
-                lp += eval_tree_rec(cache, st, ch, eta_outer, aux_vals, grids, method, cur_alpha)?;
-            }
+        for &ch in &info.children {
+            lp += eval_tree_rec(cache, st, ch, eta_outer, aux_vals, method, cur_alpha)?;
         }
         terms.push(lp);
     }
@@ -1690,7 +2062,6 @@ fn eval_nested_tree_loglik(
     eta_outer: &[f64],
     lg_mats: &[Vec<Vec<f64>>],
     aux_vals: &[f64],
-    grids: &[Vec<(Vec<f64>, f64)>],
     method: IntMethod,
 ) -> Option<f64> {
     let (st, g_hat, ld_h) = solve_nested_tree_cholesky(cache, top_node, eta_outer, lg_mats, aux_vals)?;
@@ -1698,7 +2069,7 @@ fn eval_nested_tree_loglik(
         return Some(top_node.w * (g_hat - 0.5 * ld_h));
     }
     let mut cur_alpha = st.alpha_hat.clone();
-    eval_tree_rec(cache, &st, st.root_idx, eta_outer, aux_vals, grids, method, &mut cur_alpha)
+    eval_tree_rec(cache, &st, st.root_idx, eta_outer, aux_vals, method, &mut cur_alpha)
 }
 
 fn collect_obs_indices(node: &GlmmNode, out: &mut Vec<usize>) {
@@ -1712,6 +2083,8 @@ fn collect_obs_indices(node: &GlmmNode, out: &mut Vec<usize>) {
 }
 
 /// Exact joint Laplace approximation for crossed-effects models (`R.var`).
+/// Exact joint Laplace approximation for crossed-effects models (`R.var`) with arbitrary `q >= 1`
+/// block Cholesky factors `L_G`.
 fn eval_crossed_laplace(
     cache: &GlmmCache,
     beta: &[f64],
@@ -1719,15 +2092,36 @@ fn eval_crossed_laplace(
     lg_mats: &[Vec<Vec<f64>>],
 ) -> Option<(f64, Vec<f64>, Vec<f64>)> {
     let total_q = cache.crossed_total_q;
-    // Map each global crossed column to its SD scale (scalar variance per R.var / group)
-    let mut col_sd = vec![1.0; total_q];
+    // Map each global crossed column `cj` -> `(eq_idx, block_start, block_len, local_idx)`
+    let mut col_meta = vec![(0usize, 0usize, 1usize, 0usize); total_q];
     for lay in &cache.re_layouts {
-        let sd = lg_mats[lay.eq_idx][0][0];
         for &(start, len) in &lay.crossed_ranges {
-            for j in start..(start + len) {
-                col_sd[j] = sd;
+            for j in 0..len {
+                col_meta[start + j] = (lay.eq_idx, start, len, j);
             }
         }
+    }
+
+    // Pre-transform observation design rows by `s_block = L_G^T z_block` so `z^T (L_G a) = s^T a`.
+    let mut obs_s: Vec<Vec<(usize, f64)>> = Vec::with_capacity(cache.obs.len());
+    for o in &cache.obs {
+        let mut s_map: Vec<(usize, f64)> = Vec::new();
+        for &(cj, zv) in &o.crossed_z {
+            let (eq_idx, start, len, loc_k) = col_meta[cj];
+            let lg = &lg_mats[eq_idx];
+            for m in 0..=loc_k.min(len.saturating_sub(1)) {
+                let inc = zv * lg[loc_k][m];
+                if inc != 0.0 {
+                    let g_col = start + m;
+                    if let Some(pos) = s_map.iter().position(|&(c, _)| c == g_col) {
+                        s_map[pos].1 += inc;
+                    } else {
+                        s_map.push((g_col, inc));
+                    }
+                }
+            }
+        }
+        obs_s.push(s_map);
     }
 
     let mut alpha = vec![0.0; total_q];
@@ -1746,20 +2140,19 @@ fn eval_crossed_laplace(
         }
         for (oi, o) in cache.obs.iter().enumerate() {
             let mut eta = eta_fe[oi];
-            for &(cj, zv) in &o.crossed_z {
-                eta += zv * col_sd[cj] * a[cj];
+            let s_row = &obs_s[oi];
+            for &(cj, sc) in s_row {
+                eta += sc * a[cj];
             }
             let (ll, d1, nd2) = obs_ll_d1_nd2(cache.family, cache.link, o, eta, aux_vals);
             let w = o.w1;
             g_val += w * ll;
-            for p_a in 0..o.crossed_z.len() {
-                let (ci, zi) = o.crossed_z[p_a];
-                let si = zi * col_sd[ci];
+            for p_a in 0..s_row.len() {
+                let (ci, si) = s_row[p_a];
                 grad[ci] += w * d1 * si;
                 let wnd2_si = w * nd2 * si;
-                for p_b in p_a..o.crossed_z.len() {
-                    let (cj, zj) = o.crossed_z[p_b];
-                    let sj = zj * col_sd[cj];
+                for p_b in p_a..s_row.len() {
+                    let (cj, sj) = s_row[p_b];
                     let inc = wnd2_si * sj;
                     hess[ci][cj] += inc;
                     if ci != cj {
@@ -1804,15 +2197,33 @@ fn eval_crossed_laplace(
 
     let (lh, ld_h) = chol_logdet(&hess)?;
     let ll = g_val - 0.5 * ld_h;
-    let u_hat: Vec<f64> = alpha.iter().zip(col_sd.iter()).map(|(&a, &s)| a * s).collect();
-    let mut u_se = vec![0.0; total_q];
     let linv = invert_lower(&lh);
-    for i in 0..total_q {
-        let mut v = 0.0;
-        for j in 0..=i {
-            v += linv[i][j] * linv[i][j];
+    let mut u_hat = vec![0.0; total_q];
+    let mut u_se = vec![0.0; total_q];
+    for lay in &cache.re_layouts {
+        let lg = &lg_mats[lay.eq_idx];
+        for &(start, len) in &lay.crossed_ranges {
+            for r in 0..len {
+                let mut ur = 0.0;
+                for c in 0..=r {
+                    ur += lg[r][c] * alpha[start + c];
+                }
+                u_hat[start + r] = ur;
+                // Var(u_r) = \sum_{k >= start} (\sum_{c=0}^r L_{r,c} (L_H^{-1})_{k, start+c})^2
+                let mut v_ur = 0.0;
+                for k in start..total_q {
+                    let mut proj = 0.0;
+                    for c in 0..=r {
+                        let col_c = start + c;
+                        if k >= col_c {
+                            proj += lg[r][c] * linv[k][col_c];
+                        }
+                    }
+                    v_ur += proj * proj;
+                }
+                u_se[start + r] = v_ur.max(0.0).sqrt();
+            }
         }
-        u_se[i] = v.max(0.0).sqrt() * col_sd[i].abs();
     }
     Some((ll, u_hat, u_se))
 }
@@ -1851,37 +2262,78 @@ fn eval_glmm_ll(cache: &GlmmCache, params: &[f64]) -> Option<f64> {
         .map(|o| o.offset + dot(&o.x, beta))
         .collect();
 
-    let grids = build_lvl_grids(cache);
-
     let mut total = 0.0;
     if cache.re_layouts.is_empty() && cache.top_nodes.is_empty() {
         for (oi, o) in cache.obs.iter().enumerate() {
-            let (ll, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, eta_fe[oi], &aux_vals);
-            total += o.w1 * ll;
+            total += o.w1 * obs_ll_only(cache.family, cache.link, o, eta_fe[oi], &aux_vals);
         }
     } else {
-        for node in &cache.top_nodes {
-            if node.children.is_empty() {
-                total += eval_node_loglik(
-                    cache,
-                    node,
-                    &eta_fe,
-                    &lg_mats,
-                    &aux_vals,
-                    &grids,
-                    cache.int_method,
-                    false,
-                )?;
-            } else {
-                total += eval_nested_tree_loglik(
-                    cache,
-                    node,
-                    &eta_fe,
-                    &lg_mats,
-                    &aux_vals,
-                    &grids,
-                    cache.int_method,
-                )?;
+        let n_threads = glmm_n_threads(cache);
+        if n_threads > 1 {
+            let chunk_sz = cache.top_nodes.len().div_ceil(n_threads);
+            let partial: Vec<Option<f64>> = std::thread::scope(|s| {
+                let handles: Vec<_> = cache
+                    .top_nodes
+                    .chunks(chunk_sz)
+                    .map(|chunk| {
+                        let eta_ref = &eta_fe;
+                        let lg_ref = &lg_mats;
+                        let aux_ref = &aux_vals;
+                        s.spawn(move || -> Option<f64> {
+                            let mut acc = 0.0;
+                            for node in chunk {
+                                if node.children.is_empty() {
+                                    acc += eval_node_loglik(
+                                        cache,
+                                        node,
+                                        eta_ref,
+                                        lg_ref,
+                                        aux_ref,
+                                        cache.int_method,
+                                        false,
+                                    )?;
+                                } else {
+                                    acc += eval_nested_tree_loglik(
+                                        cache,
+                                        node,
+                                        eta_ref,
+                                        lg_ref,
+                                        aux_ref,
+                                        cache.int_method,
+                                    )?;
+                                }
+                            }
+                            Some(acc)
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+            });
+            for p in partial {
+                total += p?;
+            }
+        } else {
+            for node in &cache.top_nodes {
+                if node.children.is_empty() {
+                    total += eval_node_loglik(
+                        cache,
+                        node,
+                        &eta_fe,
+                        &lg_mats,
+                        &aux_vals,
+                        cache.int_method,
+                        false,
+                    )?;
+                } else {
+                    total += eval_nested_tree_loglik(
+                        cache,
+                        node,
+                        &eta_fe,
+                        &lg_mats,
+                        &aux_vals,
+                        cache.int_method,
+                    )?;
+                }
             }
         }
     }
@@ -1892,18 +2344,7 @@ fn eval_glmm_ll(cache: &GlmmCache, params: &[f64]) -> Option<f64> {
     }
 }
 
-struct FrozenLeafNode {
-    mu: Vec<f64>,
-    c_mat: Vec<Vec<f64>>,
-    ld_c: f64,
-}
-
-/// Converge `mvaghermite` centers/scales `(mu_j, C_j)` at `params` for a 2-level model
-/// so outer optimization & OIM Hessian hold quadrature nodes fixed (matching Stata).
-fn freeze_leaf_nodes(cache: &GlmmCache, params: &[f64]) -> Option<Vec<FrozenLeafNode>> {
-    if cache.is_crossed || cache.top_nodes.iter().any(|n| !n.children.is_empty()) {
-        return None;
-    }
+fn eval_glmm_ll_laplace(cache: &GlmmCache, params: &[f64]) -> Option<f64> {
     let kf = cache.p_fe;
     let ka = cache.n_aux;
     let beta = &params[..kf];
@@ -1914,91 +2355,158 @@ fn freeze_leaf_nodes(cache: &GlmmCache, params: &[f64]) -> Option<Vec<FrozenLeaf
         .iter()
         .map(|lay| cov_sqrt(&unpack_glmm_re_cov(lay, theta_re)))
         .collect();
+    if cache.is_crossed {
+        let (ll, _, _) = eval_crossed_laplace(cache, beta, &aux_vals, &lg_mats_eq)?;
+        return ll.is_finite().then_some(ll);
+    }
     let lg_mats = build_lvl_lgs(cache, &lg_mats_eq);
     let eta_fe: Vec<f64> = cache
         .obs
         .iter()
-        .map(|o| o.offset + dot(&o.x, beta))
+        .map(|o| o.offset + dot_slice(&o.x, beta))
         .collect();
-    let grids = build_lvl_grids(cache);
-    let mut out = Vec::with_capacity(cache.top_nodes.len());
+    let mut total = 0.0;
     for node in &cache.top_nodes {
-        let eq = node.lvl_idx;
-        let q = node.q;
-        let lg = &lg_mats[eq];
-        let (alpha_hat, hess, _) = solve_leaf_mode(
-            &cache.obs,
-            &node.obs,
-            &eta_fe,
-            eq,
-            lg,
-            cache.family,
-            cache.link,
-            &aux_vals,
-        );
+        if node.children.is_empty() {
+            total += eval_node_loglik(cache, node, &eta_fe, &lg_mats, &aux_vals, IntMethod::Laplace, true)?;
+        } else {
+            total += eval_nested_tree_loglik(cache, node, &eta_fe, &lg_mats, &aux_vals, IntMethod::Laplace)?;
+        }
+    }
+    total.is_finite().then_some(total)
+}
+
+#[derive(Clone)]
+struct FrozenLeafNode {
+    mu: Vec<f64>,
+    #[allow(dead_code)]
+    c_mat: Vec<Vec<f64>>,
+    #[allow(dead_code)]
+    ld_c: f64,
+    /// Flat `n_pts * q` transformed quadrature points `a_{jk} = mu_j + C_j z_k` (or `z_k` for `Ghermite`).
+    a_pts: Vec<f64>,
+    /// Length `n_pts`: `log_w_adj[k] + ld_c - 0.5 * ||a_{jk}||^2` (or `log_w[k]` for `Ghermite`).
+    lp_const: Vec<f64>,
+}
+
+fn freeze_single_leaf(
+    cache: &GlmmCache,
+    node: &GlmmNode,
+    eta_fe: &[f64],
+    lg: &[Vec<f64>],
+    aux_vals: &[f64],
+    init_alpha: Option<&[f64]>,
+) -> Option<FrozenLeafNode> {
+    let eq = node.lvl_idx;
+    let q = node.q;
+    let grid = &cache.lvl_grids[eq];
+    let n_pts = grid.n_pts;
+    let method = cache.int_method;
+
+    if method == IntMethod::Ghermite {
+        let mut id = vec![vec![0.0; q]; q];
+        for i in 0..q {
+            id[i][i] = 1.0;
+        }
+        return Some(FrozenLeafNode {
+            mu: vec![0.0; q],
+            c_mat: id,
+            ld_c: 0.0,
+            a_pts: grid.nodes.clone(),
+            lp_const: grid.log_w.clone(),
+        });
+    }
+
+    let mut zt_lg = Vec::with_capacity(node.obs.len() * q);
+    fill_zt_lg(&cache.obs, &node.obs, eq, lg, &mut zt_lg);
+    let (alpha_hat, hess, _) = solve_leaf_mode(
+        &cache.obs,
+        &node.obs,
+        eta_fe,
+        &zt_lg,
+        q,
+        cache.family,
+        cache.link,
+        aux_vals,
+        init_alpha,
+    );
+
+    let (mut mu, mut c_mat, mut ld_c) = if method == IntMethod::Mcaghermite || method == IntMethod::Pcaghermite {
+        let mut c = vec![vec![0.0; q]; q];
+        let mut ld = 0.0;
+        for i in 0..q {
+            let s = 1.0 / hess[i][i].max(1e-12).sqrt();
+            c[i][i] = s;
+            ld += s.ln();
+        }
+        (alpha_hat, c, ld)
+    } else {
         let (lh, _) = chol_logdet(&hess)?;
         let linv = invert_lower(&lh);
-        let mut c_mat = vec![vec![0.0; q]; q];
-        let mut ld_c = 0.0;
+        let mut c = vec![vec![0.0; q]; q];
+        let mut ld = 0.0;
         for i in 0..q {
-            ld_c += linv[i][i].ln();
+            ld += linv[i][i].ln();
             for j in i..q {
-                c_mat[i][j] = linv[j][i];
+                c[i][j] = linv[j][i];
             }
         }
-        let mut mu = alpha_hat;
-        let grid = &grids[eq];
-        let mut zt_lg = Vec::with_capacity(node.obs.len());
-        for &oi in &node.obs {
-            let zi = &cache.obs[oi].z_by_lvl[eq];
-            let mut v = vec![0.0; q];
-            for j in 0..q {
-                let mut s = 0.0;
-                for r in 0..q {
-                    s += lg[r][j] * zi[r];
-                }
-                v[j] = s;
-            }
-            zt_lg.push(v);
-        }
-        let mut terms = Vec::with_capacity(grid.len());
-        let mut a_pts = Vec::with_capacity(grid.len());
-        let fz_iters = if q >= 4 { 3 } else { 25 };
-        let mv_tol = if q >= 4 { 1e-6 } else { 1e-10 };
+        (alpha_hat, c, ld)
+    };
+
+    let mut a_pts = vec![0.0; n_pts * q];
+    let mut lp_const = vec![0.0; n_pts];
+
+    if method == IntMethod::Mvaghermite {
+        let mut terms = vec![0.0; n_pts];
+        let mut ws = vec![0.0; n_pts];
+        let fz_iters = if q >= 4 { 6 } else { 25 };
+        let mv_tol = if q >= 4 { 1e-7 } else { 1e-10 };
+        let fam = cache.family;
+        let lnk = cache.link;
+        let n_obs = node.obs.len();
         for _ in 0..fz_iters {
-            terms.clear();
-            a_pts.clear();
-            for (zk, lw_plus_half_z2) in grid {
-                let mut ak = mu.clone();
+            for k in 0..n_pts {
+                let zk = &grid.nodes[k * q..(k + 1) * q];
+                let ak = &mut a_pts[k * q..(k + 1) * q];
+                let mut norm2 = 0.0;
                 for i in 0..q {
-                    let mut s = 0.0;
+                    let mut v = mu[i];
+                    let ci = &c_mat[i];
                     for j in 0..q {
-                        s += c_mat[i][j] * zk[j];
+                        v += ci[j] * zk[j];
                     }
-                    ak[i] += s;
+                    ak[i] = v;
+                    norm2 += v * v;
                 }
-                let mut lp = *lw_plus_half_z2 + ld_c - 0.5 * dot(&ak, &ak);
-                for (pos, &oi) in node.obs.iter().enumerate() {
+                let lpc = grid.log_w_adj[k] + ld_c - 0.5 * norm2;
+                lp_const[k] = lpc;
+                let mut lp = lpc;
+                for pos in 0..n_obs {
+                    let oi = node.obs[pos];
                     let o = &cache.obs[oi];
-                    let eta = eta_fe[oi] + dot(&zt_lg[pos], &ak);
-                    let (ll, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, eta, &aux_vals);
-                    lp += o.w1 * ll;
+                    let eta = eta_fe[oi] + dot_slice(&zt_lg[pos * q..(pos + 1) * q], ak);
+                    lp += o.w1 * obs_ll_only(fam, lnk, o, eta, aux_vals);
                 }
-                terms.push(lp);
-                a_pts.push(ak);
+                terms[k] = lp;
             }
             let lse = logsumexp(&terms);
             let mut mu_new = vec![0.0; q];
-            let mut ws = Vec::with_capacity(terms.len());
-            for (&lp, ak) in terms.iter().zip(a_pts.iter()) {
-                let wk = (lp - lse).exp();
-                ws.push(wk);
+            for k in 0..n_pts {
+                let wk = (terms[k] - lse).exp();
+                ws[k] = wk;
+                let ak = &a_pts[k * q..(k + 1) * q];
                 for j in 0..q {
                     mu_new[j] += wk * ak[j];
                 }
             }
             let mut cov_new = vec![vec![0.0; q]; q];
-            for (&wk, ak) in ws.iter().zip(a_pts.iter()) {
+            for k in 0..n_pts {
+                let wk = ws[k];
+                if wk < 1e-18 {
+                    continue;
+                }
+                let ak = &a_pts[k * q..(k + 1) * q];
                 for a in 0..q {
                     let da = ak[a] - mu_new[a];
                     for b in a..q {
@@ -2033,9 +2541,239 @@ fn freeze_leaf_nodes(cache: &GlmmCache, params: &[f64]) -> Option<Vec<FrozenLeaf
                 break;
             }
         }
-        out.push(FrozenLeafNode { mu, c_mat, ld_c });
     }
-    Some(out)
+
+    // Finalize flat `a_pts` and `lp_const` from converged `(mu, c_mat, ld_c)`.
+    for k in 0..n_pts {
+        let zk = &grid.nodes[k * q..(k + 1) * q];
+        let ak = &mut a_pts[k * q..(k + 1) * q];
+        let mut norm2 = 0.0;
+        for i in 0..q {
+            let mut v = mu[i];
+            let ci = &c_mat[i];
+            for j in 0..q {
+                v += ci[j] * zk[j];
+            }
+            ak[i] = v;
+            norm2 += v * v;
+        }
+        lp_const[k] = grid.log_w_adj[k] + ld_c - 0.5 * norm2;
+    }
+
+    Some(FrozenLeafNode {
+        mu,
+        c_mat,
+        ld_c,
+        a_pts,
+        lp_const,
+    })
+}
+
+/// Converge quadrature centers/scales `(mu_j, C_j)` at `params` for a 2-level model
+/// so outer optimization & OIM Hessian hold quadrature nodes fixed (matching Stata).
+fn freeze_leaf_nodes(
+    cache: &GlmmCache,
+    params: &[f64],
+    prev_mus: Option<&[Vec<f64>]>,
+) -> Option<Vec<FrozenLeafNode>> {
+    if cache.is_crossed || cache.top_nodes.iter().any(|n| !n.children.is_empty()) {
+        return None;
+    }
+    let kf = cache.p_fe;
+    let ka = cache.n_aux;
+    let beta = &params[..kf];
+    let aux_vals = unpack_aux(cache, &params[kf..kf + ka]);
+    let theta_re = &params[kf + ka..];
+    let lg_mats_eq: Vec<Vec<Vec<f64>>> = cache
+        .re_layouts
+        .iter()
+        .map(|lay| cov_sqrt(&unpack_glmm_re_cov(lay, theta_re)))
+        .collect();
+    let lg_mats = build_lvl_lgs(cache, &lg_mats_eq);
+    let eta_fe: Vec<f64> = cache
+        .obs
+        .iter()
+        .map(|o| o.offset + dot_slice(&o.x, beta))
+        .collect();
+
+    let n_threads = glmm_n_threads(cache);
+    if n_threads > 1 {
+        let chunk_sz = cache.top_nodes.len().div_ceil(n_threads);
+        let chunks: Vec<Option<Vec<FrozenLeafNode>>> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..n_threads)
+                .filter_map(|t| {
+                    let start = t * chunk_sz;
+                    if start >= cache.top_nodes.len() {
+                        return None;
+                    }
+                    let end = (start + chunk_sz).min(cache.top_nodes.len());
+                    let node_slice = &cache.top_nodes[start..end];
+                    let mu_slice = prev_mus.map(|pm| &pm[start..end]);
+                    let eta_ref = &eta_fe;
+                    let lg_ref = &lg_mats;
+                    let aux_ref = &aux_vals;
+                    Some(s.spawn(move || -> Option<Vec<FrozenLeafNode>> {
+                        let mut local = Vec::with_capacity(node_slice.len());
+                        for (i, node) in node_slice.iter().enumerate() {
+                            let ia = mu_slice.map(|m| m[i].as_slice());
+                            local.push(freeze_single_leaf(
+                                cache,
+                                node,
+                                eta_ref,
+                                &lg_ref[node.lvl_idx],
+                                aux_ref,
+                                ia,
+                            )?);
+                        }
+                        Some(local)
+                    }))
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        let mut out = Vec::with_capacity(cache.top_nodes.len());
+        for ch in chunks {
+            out.extend(ch?);
+        }
+        Some(out)
+    } else {
+        let mut out = Vec::with_capacity(cache.top_nodes.len());
+        for (i, node) in cache.top_nodes.iter().enumerate() {
+            let ia = prev_mus.map(|m| m[i].as_slice());
+            out.push(freeze_single_leaf(
+                cache,
+                node,
+                &eta_fe,
+                &lg_mats[node.lvl_idx],
+                &aux_vals,
+                ia,
+            )?);
+        }
+        Some(out)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_leaf_frozen_ll(
+    cache: &GlmmCache,
+    node: &GlmmNode,
+    fn_st: &FrozenLeafNode,
+    eta_fe: &[f64],
+    lg: &[Vec<f64>],
+    aux_vals: &[f64],
+    zt_lg_buf: &mut Vec<f64>,
+    terms_buf: &mut Vec<f64>,
+) -> f64 {
+    let eq = node.lvl_idx;
+    let q = node.q;
+    let n_pts = fn_st.lp_const.len();
+    let n_obs = node.obs.len();
+    fill_zt_lg(&cache.obs, &node.obs, eq, lg, zt_lg_buf);
+    terms_buf.clear();
+    terms_buf.reserve(n_pts);
+    let fam = cache.family;
+    let lnk = cache.link;
+    for k in 0..n_pts {
+        let a_slice = &fn_st.a_pts[k * q..(k + 1) * q];
+        let mut lp = fn_st.lp_const[k];
+        for pos in 0..n_obs {
+            let oi = node.obs[pos];
+            let o = &cache.obs[oi];
+            let eta = eta_fe[oi] + dot_slice(&zt_lg_buf[pos * q..(pos + 1) * q], a_slice);
+            lp += o.w1 * obs_ll_only(fam, lnk, o, eta, aux_vals);
+        }
+        terms_buf.push(lp);
+    }
+    node.w * logsumexp(terms_buf)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_leaf_frozen_ll_and_grad(
+    cache: &GlmmCache,
+    node: &GlmmNode,
+    fn_st: &FrozenLeafNode,
+    eta_fe: &[f64],
+    lg: &[Vec<f64>],
+    aux_vals: &[f64],
+    zt_lg_buf: &mut Vec<f64>,
+    terms_buf: &mut Vec<f64>,
+    d1_buf: &mut Vec<f64>,
+    s_buf: &mut Vec<f64>,
+    sa_buf: &mut Vec<f64>,
+    grad_beta: &mut [f64],
+    grad_lg: &mut [Vec<f64>],
+) -> f64 {
+    let eq = node.lvl_idx;
+    let q = node.q;
+    let n_pts = fn_st.lp_const.len();
+    let n_obs = node.obs.len();
+    let kf = grad_beta.len();
+    fill_zt_lg(&cache.obs, &node.obs, eq, lg, zt_lg_buf);
+    terms_buf.clear();
+    terms_buf.reserve(n_pts);
+    d1_buf.clear();
+    d1_buf.resize(n_pts * n_obs, 0.0);
+    let fam = cache.family;
+    let lnk = cache.link;
+
+    for k in 0..n_pts {
+        let a_slice = &fn_st.a_pts[k * q..(k + 1) * q];
+        let mut lp = fn_st.lp_const[k];
+        let d1_row = &mut d1_buf[k * n_obs..(k + 1) * n_obs];
+        for pos in 0..n_obs {
+            let oi = node.obs[pos];
+            let o = &cache.obs[oi];
+            let eta = eta_fe[oi] + dot_slice(&zt_lg_buf[pos * q..(pos + 1) * q], a_slice);
+            let (ll, d1) = obs_ll_d1(fam, lnk, o, eta, aux_vals);
+            lp += o.w1 * ll;
+            d1_row[pos] = o.w1 * d1;
+        }
+        terms_buf.push(lp);
+    }
+
+    let lse = logsumexp(terms_buf);
+    s_buf.clear();
+    s_buf.resize(n_obs, 0.0);
+    sa_buf.clear();
+    sa_buf.resize(n_obs * q, 0.0);
+    for k in 0..n_pts {
+        let wk = (terms_buf[k] - lse).exp();
+        if wk < 1e-18 {
+            continue;
+        }
+        let a_slice = &fn_st.a_pts[k * q..(k + 1) * q];
+        let d1_row = &d1_buf[k * n_obs..(k + 1) * n_obs];
+        for pos in 0..n_obs {
+            let wd = wk * d1_row[pos];
+            s_buf[pos] += wd;
+            let sa_row = &mut sa_buf[pos * q..(pos + 1) * q];
+            for m in 0..q {
+                sa_row[m] += wd * a_slice[m];
+            }
+        }
+    }
+
+    let nw = node.w;
+    for pos in 0..n_obs {
+        let oi = node.obs[pos];
+        let o = &cache.obs[oi];
+        let ws = nw * s_buf[pos];
+        for p in 0..kf {
+            grad_beta[p] += ws * o.x[p];
+        }
+        let z_row = &o.z_by_lvl[eq];
+        let sa_row = &sa_buf[pos * q..(pos + 1) * q];
+        for r in 0..q {
+            let wzr = nw * z_row[r];
+            if wzr != 0.0 {
+                let glg_r = &mut grad_lg[r];
+                for m in 0..q {
+                    glg_r[m] += wzr * sa_row[m];
+                }
+            }
+        }
+    }
+    nw * lse
 }
 
 fn eval_glmm_ll_frozen(cache: &GlmmCache, params: &[f64], frozen: &[FrozenLeafNode]) -> Option<f64> {
@@ -2053,50 +2791,252 @@ fn eval_glmm_ll_frozen(cache: &GlmmCache, params: &[f64], frozen: &[FrozenLeafNo
     let eta_fe: Vec<f64> = cache
         .obs
         .iter()
-        .map(|o| o.offset + dot(&o.x, beta))
+        .map(|o| o.offset + dot_slice(&o.x, beta))
         .collect();
-    let grids = build_lvl_grids(cache);
-    let mut total = 0.0;
-    for (node, fn_st) in cache.top_nodes.iter().zip(frozen.iter()) {
-        let eq = node.lvl_idx;
-        let q = node.q;
-        let lg = &lg_mats[eq];
-        let grid = &grids[eq];
-        let mut zt_lg = Vec::with_capacity(node.obs.len());
-        for &oi in &node.obs {
-            let zi = &cache.obs[oi].z_by_lvl[eq];
-            let mut v = vec![0.0; q];
-            for j in 0..q {
-                let mut s = 0.0;
-                for r in 0..q {
-                    s += lg[r][j] * zi[r];
-                }
-                v[j] = s;
-            }
-            zt_lg.push(v);
+
+    let n_threads = glmm_n_threads(cache);
+    let total: f64 = if n_threads > 1 {
+        let chunk_sz = cache.top_nodes.len().div_ceil(n_threads);
+        let parts: Vec<f64> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..n_threads)
+                .filter_map(|t| {
+                    let start = t * chunk_sz;
+                    if start >= cache.top_nodes.len() {
+                        return None;
+                    }
+                    let end = (start + chunk_sz).min(cache.top_nodes.len());
+                    let node_slice = &cache.top_nodes[start..end];
+                    let fn_slice = &frozen[start..end];
+                    let eta_ref = &eta_fe;
+                    let lg_ref = &lg_mats;
+                    let aux_ref = &aux_vals;
+                    Some(s.spawn(move || {
+                        let mut zt_buf = Vec::new();
+                        let mut t_buf = Vec::new();
+                        let mut acc = 0.0;
+                        for (node, fn_st) in node_slice.iter().zip(fn_slice.iter()) {
+                            acc += eval_leaf_frozen_ll(
+                                cache,
+                                node,
+                                fn_st,
+                                eta_ref,
+                                &lg_ref[node.lvl_idx],
+                                aux_ref,
+                                &mut zt_buf,
+                                &mut t_buf,
+                            );
+                        }
+                        acc
+                    }))
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or(f64::NAN)).collect()
+        });
+        parts.into_iter().sum()
+    } else {
+        let mut zt_buf = Vec::new();
+        let mut t_buf = Vec::new();
+        let mut acc = 0.0;
+        for (node, fn_st) in cache.top_nodes.iter().zip(frozen.iter()) {
+            acc += eval_leaf_frozen_ll(
+                cache,
+                node,
+                fn_st,
+                &eta_fe,
+                &lg_mats[node.lvl_idx],
+                &aux_vals,
+                &mut zt_buf,
+                &mut t_buf,
+            );
         }
-        let mut terms = Vec::with_capacity(grid.len());
-        for (zk, lw_plus_half_z2) in grid {
-            let mut ak = fn_st.mu.clone();
-            for i in 0..q {
-                let mut s = 0.0;
-                for j in 0..q {
-                    s += fn_st.c_mat[i][j] * zk[j];
-                }
-                ak[i] += s;
-            }
-            let mut lp = *lw_plus_half_z2 + fn_st.ld_c - 0.5 * dot(&ak, &ak);
-            for (pos, &oi) in node.obs.iter().enumerate() {
-                let o = &cache.obs[oi];
-                let eta = eta_fe[oi] + dot(&zt_lg[pos], &ak);
-                let (ll, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, eta, &aux_vals);
-                lp += o.w1 * ll;
-            }
-            terms.push(lp);
-        }
-        total += node.w * logsumexp(&terms);
-    }
+        acc
+    };
     total.is_finite().then_some(total)
+}
+
+fn eval_glmm_ll_and_grad_frozen(
+    cache: &GlmmCache,
+    params: &[f64],
+    frozen: &[FrozenLeafNode],
+) -> Option<(f64, Vec<f64>)> {
+    let kf = cache.p_fe;
+    let ka = cache.n_aux;
+    let beta = &params[..kf];
+    let aux_vals = unpack_aux(cache, &params[kf..kf + ka]);
+    let theta_re = &params[kf + ka..];
+    let lg_mats_eq: Vec<Vec<Vec<f64>>> = cache
+        .re_layouts
+        .iter()
+        .map(|lay| cov_sqrt(&unpack_glmm_re_cov(lay, theta_re)))
+        .collect();
+    let lg_mats = build_lvl_lgs(cache, &lg_mats_eq);
+    let eta_fe: Vec<f64> = cache
+        .obs
+        .iter()
+        .map(|o| o.offset + dot_slice(&o.x, beta))
+        .collect();
+
+    let n_lvls = lg_mats.len();
+    let make_glg = || -> Vec<Vec<Vec<f64>>> {
+        lg_mats
+            .iter()
+            .map(|m| vec![vec![0.0; m.len()]; m.len()])
+            .collect()
+    };
+
+    let n_threads = glmm_n_threads(cache);
+    let (total, grad_beta, grad_lg) = if n_threads > 1 {
+        let chunk_sz = cache.top_nodes.len().div_ceil(n_threads);
+        let parts: Vec<(f64, Vec<f64>, Vec<Vec<Vec<f64>>>)> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..n_threads)
+                .filter_map(|t| {
+                    let start = t * chunk_sz;
+                    if start >= cache.top_nodes.len() {
+                        return None;
+                    }
+                    let end = (start + chunk_sz).min(cache.top_nodes.len());
+                    let node_slice = &cache.top_nodes[start..end];
+                    let fn_slice = &frozen[start..end];
+                    let eta_ref = &eta_fe;
+                    let lg_ref = &lg_mats;
+                    let aux_ref = &aux_vals;
+                    Some(s.spawn(move || {
+                        let mut zt_buf = Vec::new();
+                        let mut t_buf = Vec::new();
+                        let mut d1_buf = Vec::new();
+                        let mut s_buf = Vec::new();
+                        let mut sa_buf = Vec::new();
+                        let mut gb = vec![0.0; kf];
+                        let mut glg: Vec<Vec<Vec<f64>>> = lg_ref
+                            .iter()
+                            .map(|m| vec![vec![0.0; m.len()]; m.len()])
+                            .collect();
+                        let mut acc = 0.0;
+                        for (node, fn_st) in node_slice.iter().zip(fn_slice.iter()) {
+                            acc += eval_leaf_frozen_ll_and_grad(
+                                cache,
+                                node,
+                                fn_st,
+                                eta_ref,
+                                &lg_ref[node.lvl_idx],
+                                aux_ref,
+                                &mut zt_buf,
+                                &mut t_buf,
+                                &mut d1_buf,
+                                &mut s_buf,
+                                &mut sa_buf,
+                                &mut gb,
+                                &mut glg[node.lvl_idx],
+                            );
+                        }
+                        (acc, gb, glg)
+                    }))
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        let mut tot = 0.0;
+        let mut gb = vec![0.0; kf];
+        let mut glg = make_glg();
+        for (acc, gb_c, glg_c) in parts {
+            tot += acc;
+            for p in 0..kf {
+                gb[p] += gb_c[p];
+            }
+            for lv in 0..n_lvls {
+                for r in 0..glg[lv].len() {
+                    for c in 0..glg[lv][r].len() {
+                        glg[lv][r][c] += glg_c[lv][r][c];
+                    }
+                }
+            }
+        }
+        (tot, gb, glg)
+    } else {
+        let mut zt_buf = Vec::new();
+        let mut t_buf = Vec::new();
+        let mut d1_buf = Vec::new();
+        let mut s_buf = Vec::new();
+        let mut sa_buf = Vec::new();
+        let mut gb = vec![0.0; kf];
+        let mut glg = make_glg();
+        let mut tot = 0.0;
+        for (node, fn_st) in cache.top_nodes.iter().zip(frozen.iter()) {
+            tot += eval_leaf_frozen_ll_and_grad(
+                cache,
+                node,
+                fn_st,
+                &eta_fe,
+                &lg_mats[node.lvl_idx],
+                &aux_vals,
+                &mut zt_buf,
+                &mut t_buf,
+                &mut d1_buf,
+                &mut s_buf,
+                &mut sa_buf,
+                &mut gb,
+                &mut glg[node.lvl_idx],
+            );
+        }
+        (tot, gb, glg)
+    };
+    if !total.is_finite() {
+        return None;
+    }
+
+    let mut grad = vec![0.0; params.len()];
+    grad[..kf].copy_from_slice(&grad_beta);
+
+    // Aux gradient via central differences (skipped completely when n_aux == 0).
+    for a in 0..ka {
+        let h = 1e-5 * (1.0 + params[kf + a].abs());
+        let mut pp = params.to_vec();
+        let mut pm = params.to_vec();
+        pp[kf + a] += h;
+        pm[kf + a] -= h;
+        let fp = eval_glmm_ll_frozen(cache, &pp, frozen)?;
+        let fm = eval_glmm_ll_frozen(cache, &pm, frozen)?;
+        grad[kf + a] = (fp - fm) / (2.0 * h);
+    }
+
+    // Map `d(ll)/d(L_G)` to `d(ll)/d(theta_re)` via central differences on `cov_sqrt(unpack_glmm_re_cov)`.
+    let mut lvl_of_eq = vec![0usize; cache.re_layouts.len()];
+    let mut blk_off_of_eq = vec![0usize; cache.re_layouts.len()];
+    for (lvl_idx, eqs) in cache.lvl_eqs.iter().enumerate() {
+        let mut off = 0usize;
+        for &eq_i in eqs {
+            lvl_of_eq[eq_i] = lvl_idx;
+            blk_off_of_eq[eq_i] = off;
+            off += cache.re_layouts[eq_i].q;
+        }
+    }
+    for lay in &cache.re_layouts {
+        let lvl_idx = lvl_of_eq[lay.eq_idx];
+        let blk_off = blk_off_of_eq[lay.eq_idx];
+        let glg = &grad_lg[lvl_idx];
+        let q = lay.q;
+        for pi in 0..lay.n_params {
+            let idx = lay.offset + pi;
+            let h = 1e-6 * (1.0 + theta_re[idx].abs());
+            let mut th_p = theta_re.to_vec();
+            let mut th_m = theta_re.to_vec();
+            th_p[idx] += h;
+            th_m[idx] -= h;
+            let lg_p = cov_sqrt(&unpack_glmm_re_cov(lay, &th_p));
+            let lg_m = cov_sqrt(&unpack_glmm_re_cov(lay, &th_m));
+            let mut d = 0.0;
+            for r in 0..q {
+                for c in 0..q {
+                    d += glg[blk_off + r][blk_off + c] * (lg_p[r][c] - lg_m[r][c]);
+                }
+            }
+            grad[kf + ka + idx] = d / (2.0 * h);
+        }
+    }
+    if grad.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    Some((total, grad))
 }
 
 // ---------------------------------------------------------------------------
@@ -2146,7 +3086,6 @@ pub fn compute_glmm_eb(
         .iter()
         .map(|o| o.offset + dot(&o.x, beta))
         .collect();
-    let grids = build_lvl_grids(cache);
 
     // Compute EB modes / means recursively for every cluster
     for top in &cache.top_nodes {
@@ -2156,7 +3095,6 @@ pub fn compute_glmm_eb(
             &eta_fe,
             &lg_mats,
             &aux_vals,
-            &grids,
             use_modes,
             &mut u_out,
             &mut se_out,
@@ -2172,7 +3110,6 @@ fn fill_eb_node(
     eta_outer: &[f64],
     lg_mats: &[Vec<Vec<f64>>],
     aux_vals: &[f64],
-    grids: &[Vec<(Vec<f64>, f64)>],
     use_modes: bool,
     u_out: &mut [Vec<Vec<f64>>],
     se_out: &mut [Vec<Vec<f64>>],
@@ -2182,15 +3119,18 @@ fn fill_eb_node(
     let lg = &lg_mats[eq];
 
     if node.children.is_empty() {
+        let mut zt_lg = Vec::with_capacity(node.obs.len() * q);
+        fill_zt_lg(&cache.obs, &node.obs, eq, lg, &mut zt_lg);
         let (alpha_hat, hess, _) = solve_leaf_mode(
             &cache.obs,
             &node.obs,
             eta_outer,
-            eq,
-            lg,
+            &zt_lg,
+            q,
             cache.family,
             cache.link,
             aux_vals,
+            None,
         );
         let Some((lh, _)) = chol_logdet(&hess) else {
             return;
@@ -2219,41 +3159,49 @@ fn fill_eb_node(
             return;
         }
         // Exact EB mean & posterior SD via adaptive GHQ
-        let grid = &grids[eq];
-        let mut zt_lg = Vec::with_capacity(node.obs.len());
-        for &oi in &node.obs {
-            let zi = &cache.obs[oi].z_by_lvl[eq];
-            let mut v = vec![0.0; q];
-            for j in 0..q {
-                v[j] = (0..q).map(|r| lg[r][j] * zi[r]).sum();
-            }
-            zt_lg.push(v);
-        }
-        let mut lps = Vec::with_capacity(grid.len());
-        let mut u_pts = Vec::with_capacity(grid.len());
-        for (zk, lw_h) in grid {
-            let mut ak = alpha_hat.clone();
+        let grid = &cache.lvl_grids[eq];
+        let n_pts = grid.n_pts;
+        let n_obs = node.obs.len();
+        let mut lps = Vec::with_capacity(n_pts);
+        let mut u_pts = vec![0.0; n_pts * q];
+        let mut ak = vec![0.0; q];
+        let fam = cache.family;
+        let lnk = cache.link;
+        for k in 0..n_pts {
+            let zk = &grid.nodes[k * q..(k + 1) * q];
+            let mut norm2 = 0.0;
             for i in 0..q {
-                ak[i] += (0..q).map(|j| c_mat[i][j] * zk[j]).sum::<f64>();
+                let mut v = alpha_hat[i];
+                let ci = &c_mat[i];
+                for j in 0..q {
+                    v += ci[j] * zk[j];
+                }
+                ak[i] = v;
+                norm2 += v * v;
             }
-            let mut lp = *lw_h + ld_c - 0.5 * dot(&ak, &ak);
-            for (pos, &oi) in node.obs.iter().enumerate() {
+            let mut lp = grid.log_w_adj[k] + ld_c - 0.5 * norm2;
+            for pos in 0..n_obs {
+                let oi = node.obs[pos];
                 let o = &cache.obs[oi];
-                let eta = eta_outer[oi] + dot(&zt_lg[pos], &ak);
-                let (ll, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, eta, aux_vals);
-                lp += o.w1 * ll;
+                let eta = eta_outer[oi] + dot_slice(&zt_lg[pos * q..(pos + 1) * q], &ak);
+                lp += o.w1 * obs_ll_only(fam, lnk, o, eta, aux_vals);
             }
             lps.push(lp);
-            u_pts.push(mat_vec(lg, &ak));
+            let u_row = &mut u_pts[k * q..(k + 1) * q];
+            for r in 0..q {
+                u_row[r] = dot_slice(&lg[r], &ak);
+            }
         }
         let lse = logsumexp(&lps);
         let mut mean_u = vec![0.0; q];
         let mut m2_u = vec![0.0; q];
-        for (lp, uv) in lps.iter().zip(u_pts.iter()) {
-            let w = (lp - lse).exp();
+        for k in 0..n_pts {
+            let w = (lps[k] - lse).exp();
+            let u_row = &u_pts[k * q..(k + 1) * q];
             for j in 0..q {
-                mean_u[j] += w * uv[j];
-                m2_u[j] += w * uv[j] * uv[j];
+                let uv = u_row[j];
+                mean_u[j] += w * uv;
+                m2_u[j] += w * uv * uv;
             }
         }
         let se_u: Vec<f64> = (0..q)
@@ -2293,7 +3241,7 @@ fn fill_eb_node(
                     eta_next[oi] += dot(&cache.obs[oi].z_by_lvl[eq], &root_u);
                 }
                 for ch in &node.children {
-                    fill_eb_node(cache, ch, &eta_next, lg_mats, aux_vals, grids, true, u_out, se_out);
+                    fill_eb_node(cache, ch, &eta_next, lg_mats, aux_vals, true, u_out, se_out);
                 }
                 return;
             }
@@ -2310,9 +3258,10 @@ fn fill_eb_node(
         let a_hat = &st.alpha_hat[root_off..root_off + q];
         let c_root = &st.c_mats[st.root_idx];
         let ld_c = st.ld_c[st.root_idx];
-        let grid = &grids[eq];
-        let mut lps = Vec::with_capacity(grid.len());
-        let mut u_pts = Vec::with_capacity(grid.len());
+        let grid = &cache.lvl_grids[eq];
+        let n_pts = grid.n_pts;
+        let mut lps = Vec::with_capacity(n_pts);
+        let mut u_pts = Vec::with_capacity(n_pts);
         // Track per-quadrature-point child (mean, m2) for every descendant
         let n_eq = cache.re_layouts.len();
         let mut ch_mean_acc: Vec<Vec<Vec<f64>>> = (0..n_eq)
@@ -2327,8 +3276,9 @@ fn fill_eb_node(
         }
 
         let mut per_pt_means: Vec<Vec<((usize, usize), Vec<f64>, Vec<f64>)>> =
-            Vec::with_capacity(grid.len());
-        for (zk, lw_h) in grid {
+            Vec::with_capacity(n_pts);
+        for k in 0..n_pts {
+            let zk = &grid.nodes[k * q..(k + 1) * q];
             let mut ak = a_hat.to_vec();
             for i in 0..q {
                 for j in i..q {
@@ -2355,7 +3305,6 @@ fn fill_eb_node(
                     &eta_loc,
                     lg_mats,
                     aux_vals,
-                    grids,
                     cache.int_method,
                     false,
                 ) else {
@@ -2369,7 +3318,6 @@ fn fill_eb_node(
                     &eta_loc,
                     lg_mats,
                     aux_vals,
-                    grids,
                     false,
                     &mut tmp_u,
                     &mut tmp_se,
@@ -2378,7 +3326,7 @@ fn fill_eb_node(
             if !ok {
                 continue;
             }
-            lps.push(*lw_h + ld_c - 0.5 * dot(&ak, &ak) + inner_ll);
+            lps.push(grid.log_w_adj[k] + ld_c - 0.5 * dot(&ak, &ak) + inner_ll);
             u_pts.push(u_k);
             let mut rec = Vec::with_capacity(desc_ids.len());
             for &(de, dg) in &desc_ids {
@@ -2451,9 +3399,10 @@ pub enum GlmmPredictMode {
     Stdp,
     Reffects { use_modes: bool, relevel: Option<String> },
     Reses { use_modes: bool, relevel: Option<String> },
-    Anscombe,
-    Pearson,
-    Deviance,
+    Anscombe { cond: GlmmCondMode },
+    Pearson { cond: GlmmCondMode },
+    Deviance { cond: GlmmCondMode },
+    Residuals { cond: GlmmCondMode },
     Pr { cond: GlmmCondMode, lo: Option<f64>, hi: Option<f64> },
     Expected { cond: GlmmCondMode, lo: Option<f64>, hi: Option<f64> },
     Ystar { cond: GlmmCondMode, lo: Option<f64>, hi: Option<f64> },
@@ -2538,35 +3487,30 @@ pub fn predict_glmm(
 
     let live_eq_key = |row: &[Cell], eq_idx: usize, li: usize| -> String {
         let sp = &m.re_specs[eq_idx];
-        if cache.is_crossed {
-            if let Some(ref rvar) = sp.r_var {
+        let lay = &cache.re_layouts[eq_idx];
+        if let Some(ref rvar) = sp.r_var {
+            if lay.crossed_r_keys.is_empty() {
                 if let Ok(c) = dataset.column_index(rvar) {
                     return cell_key(&row[c]);
                 }
                 return String::new();
             }
-            if let Some(c) = lvl_cols[li] {
-                cell_key(&row[c])
-            } else {
-                "_all".to_string()
-            }
-        } else {
-            if lvl_cols[li].is_none() {
-                return "_all".to_string();
-            }
-            let mut key = String::new();
-            for prev in 0..=li {
-                if prev > 0 {
-                    key.push('\x1f');
-                }
-                if let Some(c) = lvl_cols[prev] {
-                    key.push_str(&cell_key(&row[c]));
-                } else {
-                    key.push_str("_all");
-                }
-            }
-            key
         }
+        if lvl_cols[li].is_none() {
+            return "_all".to_string();
+        }
+        let mut key = String::new();
+        for prev in 0..=li {
+            if prev > 0 {
+                key.push('\x1f');
+            }
+            if let Some(c) = lvl_cols[prev] {
+                key.push_str(&cell_key(&row[c]));
+            } else {
+                key.push_str("_all");
+            }
+        }
+        key
     };
 
     let mut eq_key_maps: Vec<HashMap<String, usize>> = Vec::with_capacity(cache.re_layouts.len());
@@ -2622,9 +3566,18 @@ pub fn predict_glmm(
                 let key = live_eq_key(row, lay.eq_idx, li);
                 if let Some(&gid) = eq_key_maps[ei].get(&key) {
                     if let Some(uv) = u_by_eq.get(lay.eq_idx).and_then(|v| v.get(gid)) {
-                        if sp.r_var.is_some() {
-                            if let Some(&u0) = uv.first() {
-                                z_tot += u0;
+                        if let Some(ref rvar) = sp.r_var {
+                            if lay.crossed_r_keys.is_empty() {
+                                if let Some(&u0) = uv.first() {
+                                    z_tot += u0;
+                                }
+                            } else if let Ok(rc) = dataset.column_index(rvar) {
+                                let rk = cell_key(&row[rc]);
+                                if let Some(rj) = lay.crossed_r_keys.iter().position(|k| k == &rk) {
+                                    if let Some(&u_j) = uv.get(rj) {
+                                        z_tot += u_j;
+                                    }
+                                }
                             }
                         } else {
                             z_tot += dot(&zv, uv);
@@ -2781,29 +3734,50 @@ pub fn predict_glmm(
             let (u_by_eq, se_by_eq) = compute_glmm_eb(cache, *use_modes);
             let target_eqs: Vec<usize> = if let Some(rl) = relevel {
                 let tl = rl.to_ascii_lowercase();
-                m.re_specs
+                let hits: Vec<usize> = m
+                    .re_specs
                     .iter()
                     .enumerate()
                     .filter(|(_, sp)| sp.level_var.to_ascii_lowercase() == tl)
                     .map(|(i, _)| i)
-                    .collect()
+                    .collect();
+                if hits.is_empty() {
+                    return Err(rc_err(198, format!("relevel({rl}) not found in model")));
+                }
+                hits
             } else {
                 (0..m.re_specs.len()).collect()
             };
             let mut out = Vec::new();
             for eq_idx in target_eqs {
-                let q = cache.re_layouts[eq_idx].q;
-                let lvl = &m.re_specs[eq_idx].level_var;
-                let mut cols: Vec<Vec<Option<f64>>> = vec![vec![None; n_total]; q];
+                let lay = &cache.re_layouts[eq_idx];
+                let sp = &m.re_specs[eq_idx];
+                let n_terms = m.re_term_names[eq_idx].len();
+                let lvl = &sp.level_var;
+                let mut cols: Vec<Vec<Option<f64>>> = vec![vec![None; n_total]; n_terms];
                 let src = if is_se { &se_by_eq[eq_idx] } else { &u_by_eq[eq_idx] };
                 let li = eq_lvl_idx[eq_idx];
                 let kmap = &eq_key_maps[eq_idx];
+                let r_col = if !lay.crossed_r_keys.is_empty() {
+                    sp.r_var.as_deref().and_then(|rv| dataset.column_index(rv).ok())
+                } else {
+                    None
+                };
                 for r in 0..n_total {
                     let key = live_eq_key(&dataset.rows[r], eq_idx, li);
                     if let Some(&sg_id) = kmap.get(&key) {
                         if let Some(uv) = src.get(sg_id) {
-                            for (j, &val) in uv.iter().take(q).enumerate() {
-                                cols[j][r] = Some(val);
+                            if let Some(rc) = r_col {
+                                let rk = cell_key(&dataset.rows[r][rc]);
+                                if let Some(rj) = lay.crossed_r_keys.iter().position(|k| k == &rk) {
+                                    if let Some(&val) = uv.get(rj) {
+                                        cols[0][r] = Some(val);
+                                    }
+                                }
+                            } else {
+                                for (j, &val) in uv.iter().take(n_terms).enumerate() {
+                                    cols[j][r] = Some(val);
+                                }
                             }
                         }
                     }
@@ -2819,8 +3793,14 @@ pub fn predict_glmm(
             }
             Ok(out)
         }
-        GlmmPredictMode::Pearson | GlmmPredictMode::Deviance | GlmmPredictMode::Anscombe => {
-            let zu_rows = build_zu_for_rows(false);
+        GlmmPredictMode::Pearson { cond }
+        | GlmmPredictMode::Deviance { cond }
+        | GlmmPredictMode::Anscombe { cond }
+        | GlmmPredictMode::Residuals { cond } => {
+            if matches!(cond, GlmmCondMode::Marginal | GlmmCondMode::FixedOnly) {
+                return Err(rc_err(198, "conditional(ebmeans|ebmodes) required for residual statistics"));
+            }
+            let zu_rows = build_zu_for_rows(*cond == GlmmCondMode::EbModes);
             let mut vals = vec![None; n_total];
             for r in 0..n_total {
                 let (Some(xb), Some(zu)) = (eval_xb(r), zu_rows[r]) else {
@@ -2845,17 +3825,32 @@ pub fn predict_glmm(
                 let eta = xb + zu;
                 let mu = inv_link(cache.link, eta);
                 let v = match mode {
-                    GlmmPredictMode::Pearson => match cache.family {
+                    GlmmPredictMode::Residuals { .. } => y - mu,
+                    GlmmPredictMode::Pearson { .. } => match cache.family {
+                        MeFamily::Gaussian => {
+                            let sigma_e = aux_vals.first().copied().unwrap_or(0.0).clamp(-18.0, 18.0).exp();
+                            (y - mu) / sigma_e.max(1e-12)
+                        }
                         MeFamily::Bernoulli => (y - mu) / (mu * (1.0 - mu)).max(1e-12).sqrt(),
                         MeFamily::Binomial => {
                             let p = mu.clamp(1e-12, 1.0 - 1e-12);
                             (y - n_trials * p) / (n_trials * p * (1.0 - p)).sqrt()
                         }
                         MeFamily::Poisson => (y - mu) / mu.max(1e-12).sqrt(),
+                        MeFamily::NbinomialMean => {
+                            let alpha = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+                            let m_p = mu.max(1e-12);
+                            (y - m_p) / (m_p * (1.0 + alpha * m_p)).sqrt()
+                        }
+                        MeFamily::NbinomialConstant => {
+                            let delta = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+                            let m_p = mu.max(1e-12);
+                            (y - m_p) / (m_p * (1.0 + delta)).sqrt()
+                        }
                         MeFamily::Gamma => (y - mu) / mu.max(1e-12),
                         _ => y - mu,
                     },
-                    GlmmPredictMode::Deviance => {
+                    GlmmPredictMode::Deviance { .. } => {
                         let d2 = match cache.family {
                             MeFamily::Bernoulli => {
                                 let p = mu.clamp(1e-15, 1.0 - 1e-15);
@@ -2876,6 +3871,33 @@ pub fn predict_glmm(
                                 let m_exp = mu.max(1e-15);
                                 if y > 0.0 { 2.0 * (y * (y / m_exp).ln() - (y - m_exp)) } else { 2.0 * m_exp }
                             }
+                            MeFamily::NbinomialMean => {
+                                let alpha = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+                                let inv_a = 1.0 / alpha.max(1e-12);
+                                let m_exp = mu.max(1e-15);
+                                let t1 = if y > 0.0 { y * (y / m_exp).ln() } else { 0.0 };
+                                let t2 = (y + inv_a) * ((1.0 + alpha * y.max(0.0)) / (1.0 + alpha * m_exp)).ln();
+                                2.0 * (t1 - t2)
+                            }
+                            MeFamily::NbinomialConstant => {
+                                let delta = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp().max(1e-12);
+                                let m_exp = mu.max(1e-15);
+                                let ll_fit = {
+                                    let rf = (m_exp / delta).max(1e-12);
+                                    ln_gamma(y + rf) - ln_gamma(rf) - ln_gamma(y + 1.0)
+                                        - rf * (1.0 + delta).ln()
+                                        + y * (delta / (1.0 + delta)).ln()
+                                };
+                                let ll_sat = if y > 0.0 {
+                                    let rs = (y / delta).max(1e-12);
+                                    ln_gamma(y + rs) - ln_gamma(rs) - ln_gamma(y + 1.0)
+                                        - rs * (1.0 + delta).ln()
+                                        + y * (delta / (1.0 + delta)).ln()
+                                } else {
+                                    0.0
+                                };
+                                2.0 * (ll_sat - ll_fit)
+                            }
                             MeFamily::Gamma => {
                                 let m_exp = mu.max(1e-15);
                                 2.0 * ((y - m_exp) / m_exp - (y.max(1e-15) / m_exp).ln())
@@ -2886,7 +3908,7 @@ pub fn predict_glmm(
                         let sgn = if y >= m_cmp { 1.0 } else { -1.0 };
                         sgn * d2.max(0.0).sqrt()
                     }
-                    GlmmPredictMode::Anscombe => match cache.family {
+                    GlmmPredictMode::Anscombe { .. } => match cache.family {
                         MeFamily::Bernoulli => {
                             let p = mu.clamp(1e-12, 1.0 - 1e-12);
                             (beta_2_3_inc(y) - beta_2_3_inc(p)) / (p * (1.0 - p)).powf(1.0 / 6.0)
@@ -2900,6 +3922,18 @@ pub fn predict_glmm(
                         MeFamily::Poisson => {
                             1.5 * (y.powf(2.0 / 3.0) - mu.max(1e-12).powf(2.0 / 3.0))
                                 / mu.max(1e-12).powf(1.0 / 6.0)
+                        }
+                        MeFamily::NbinomialMean => {
+                            let alpha = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+                            let m_p = mu.max(1e-12);
+                            (nb_anscombe_int(y.max(0.0), alpha) - nb_anscombe_int(m_p, alpha))
+                                / (m_p * (1.0 + alpha * m_p)).powf(1.0 / 6.0)
+                        }
+                        MeFamily::NbinomialConstant => {
+                            let delta = aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0).exp();
+                            let m_p = mu.max(1e-12);
+                            1.5 * (y.max(0.0).powf(2.0 / 3.0) - m_p.powf(2.0 / 3.0))
+                                / (m_p.powf(1.0 / 6.0) * (1.0 + delta).sqrt())
                         }
                         MeFamily::Gamma => {
                             let m_c = mu.max(1e-12).cbrt();
@@ -3382,6 +4416,111 @@ where
     (x, fx, iters)
 }
 
+fn bfgs_max_grad<F, G>(
+    x0: &[f64],
+    max_iter: usize,
+    tol: f64,
+    f_and_g: &F,
+    f_only: &G,
+) -> (Vec<f64>, f64, usize)
+where
+    F: Fn(&[f64]) -> Option<(f64, Vec<f64>)>,
+    G: Fn(&[f64]) -> Option<f64>,
+{
+    let k = x0.len();
+    let mut x = x0.to_vec();
+    if k == 0 {
+        return (x, f_only(x0).unwrap_or(-1e300), 0);
+    }
+    let (mut fx, mut g) = match f_and_g(&x) {
+        Some(v) => v,
+        None => return (x, -1e300, 0),
+    };
+    let mut h_inv = vec![vec![0.0; k]; k];
+    for i in 0..k {
+        h_inv[i][i] = 1.0;
+    }
+
+    let mut iters = 0usize;
+    for iter in 0..max_iter {
+        iters = iter + 1;
+        let gnorm = g.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if gnorm < tol {
+            break;
+        }
+        let mut d = mat_vec(&h_inv, &g);
+        let mut gd = dot_slice(&g, &d);
+        if gd <= 0.0 || !gd.is_finite() {
+            d = g.clone();
+            h_inv = vec![vec![0.0; k]; k];
+            for i in 0..k {
+                h_inv[i][i] = 1.0;
+            }
+            gd = dot_slice(&g, &d);
+        }
+        let dnorm = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if dnorm > 5.0 {
+            let sc = 5.0 / dnorm;
+            for v in &mut d {
+                *v *= sc;
+            }
+            gd *= sc;
+        }
+
+        let mut alpha = 1.0;
+        let mut accepted = false;
+        let mut x_new = x.clone();
+        let mut f_new = fx;
+        for _ in 0..30 {
+            let cand: Vec<f64> = x
+                .iter()
+                .zip(d.iter())
+                .map(|(xi, di)| xi + alpha * di)
+                .collect();
+            if let Some(fc) = f_only(&cand) {
+                if fc >= fx + 1e-4 * alpha * gd {
+                    x_new = cand;
+                    f_new = fc;
+                    accepted = true;
+                    break;
+                }
+            }
+            alpha *= 0.5;
+        }
+        if !accepted {
+            break;
+        }
+        let s: Vec<f64> = x_new.iter().zip(x.iter()).map(|(a, b)| a - b).collect();
+        let f_diff = (f_new - fx).abs();
+        x = x_new;
+        fx = f_new;
+        if f_diff < 1e-11 && s.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-8 {
+            break;
+        }
+        let (fg_val, g_new) = match f_and_g(&x) {
+            Some(v) => v,
+            None => break,
+        };
+        fx = fg_val;
+        let y: Vec<f64> = g.iter().zip(g_new.iter()).map(|(a, b)| a - b).collect();
+        let sy = dot_slice(&s, &y);
+        if sy > 1e-12 {
+            let rho = 1.0 / sy;
+            let hy = mat_vec(&h_inv, &y);
+            let yhy = dot_slice(&y, &hy);
+            let fac = (1.0 + rho * yhy) * rho;
+            for i in 0..k {
+                for j in 0..k {
+                    h_inv[i][j] += fac * s[i] * s[j] - rho * (hy[i] * s[j] + s[i] * hy[j]);
+                }
+            }
+            symmetrize(&mut h_inv);
+        }
+        g = g_new;
+    }
+    (x, fx, iters)
+}
+
 // ---------------------------------------------------------------------------
 // Conversion between log-Cholesky opt params and Stata estimation metric
 // ---------------------------------------------------------------------------
@@ -3829,7 +4968,10 @@ pub fn fit_glmm_model(
                 }
                 if let (Some(a), Some(b)) = (y1, y2) {
                     if a > b {
-                        continue;
+                        return Err(rc_err(
+                            459,
+                            "invalid interval observation: lower bound greater than upper bound",
+                        ));
                     }
                 }
             }
@@ -3891,22 +5033,6 @@ pub fn fit_glmm_model(
     if prelim_rows.is_empty() {
         return Err(rc_err(2000, "no observations"));
     }
-    let ll_const = if ll_is_min {
-        prelim_rows
-            .iter()
-            .filter_map(|&r| dataset.rows[r][depvar_col].as_number())
-            .reduce(f64::min)
-    } else {
-        ll_const_raw
-    };
-    let ul_const = if ul_is_max {
-        prelim_rows
-            .iter()
-            .filter_map(|&r| dataset.rows[r][depvar_col].as_number())
-            .reduce(f64::max)
-    } else {
-        ul_const_raw
-    };
 
     // Ordinal models have no intercept
     let has_intercept = !parsed.fe_noconstant && family != MeFamily::Ordinal;
@@ -3989,6 +5115,33 @@ pub fn fit_glmm_model(
     let n_obs = sample_rows.len();
     if n_obs == 0 {
         return Err(rc_err(2000, "no observations"));
+    }
+    let ll_const = if ll_is_min {
+        sample_rows
+            .iter()
+            .filter_map(|&r| dataset.rows[r][depvar_col].as_number())
+            .reduce(f64::min)
+    } else {
+        ll_const_raw
+    };
+    let ul_const = if ul_is_max {
+        sample_rows
+            .iter()
+            .filter_map(|&r| dataset.rows[r][depvar_col].as_number())
+            .reduce(f64::max)
+    } else {
+        ul_const_raw
+    };
+    if family == MeFamily::Tobit {
+        for &r in &sample_rows {
+            let lo = ll_col.and_then(|c| dataset.rows[r][c].as_number()).or(ll_const);
+            let hi = ul_col.and_then(|c| dataset.rows[r][c].as_number()).or(ul_const);
+            if let (Some(l), Some(u)) = (lo, hi) {
+                if l > u {
+                    return Err(rc_err(198, "lower limit greater than upper limit"));
+                }
+            }
+        }
     }
     let mut final_mask = vec![false; dataset.row_count()];
     for &r in &sample_rows {
@@ -4300,6 +5453,16 @@ pub fn fit_glmm_model(
                 z_by_eq.push(zv);
             }
         }
+        let log_const = match family {
+            MeFamily::Binomial if n_trials > 1.0 => {
+                ln_gamma(n_trials + 1.0) - ln_gamma(y + 1.0) - ln_gamma(n_trials - y + 1.0)
+            }
+            MeFamily::Poisson | MeFamily::NbinomialMean | MeFamily::NbinomialConstant => {
+                -ln_gamma(y + 1.0)
+            }
+            MeFamily::Gamma => -y.max(1e-12).ln(),
+            _ => 0.0,
+        };
         obs.push(GlmmObs {
             row: r,
             y,
@@ -4312,6 +5475,7 @@ pub fn fit_glmm_model(
             cat_idx,
             n_trials,
             offset,
+            log_const,
             x,
             w1,
             z_by_eq,
@@ -4328,49 +5492,93 @@ pub fn fit_glmm_model(
             .unwrap_or(0);
         if let Some(ref rvar) = sp.r_var {
             let rv_col = dataset.column_index(rvar)?;
-            let mut key_map: BTreeMap<String, usize> = BTreeMap::new();
-            let mut ranges = Vec::new();
-            let mut ckeys = Vec::new();
-            for (i, &r) in sample_rows.iter().enumerate() {
-                let k = cell_key(&dataset.rows[r][rv_col]);
-                let sg_id = if let Some(&id) = key_map.get(&k) {
-                    id
-                } else {
-                    let id = ranges.len();
-                    key_map.insert(k.clone(), id);
-                    ckeys.push(k);
-                    ranges.push((crossed_total_q, 1));
-                    crossed_total_q += 1;
-                    id
-                };
-                obs_eq_sg_ids[eq_idx][i] = sg_id;
-                let gcol = ranges[sg_id].0;
-                obs[i].crossed_z.push((gcol, 1.0));
+            let mut r_cats: Vec<String> = Vec::new();
+            for &r in &sample_rows {
+                let rk = cell_key(&dataset.rows[r][rv_col]);
+                if !r_cats.contains(&rk) {
+                    r_cats.push(rk);
+                }
             }
-            total_sg_per_eq[eq_idx] = ranges.len();
-            re_layouts.push(GlmmReLayout {
-                eq_idx,
-                q: 1,
-                cov_type: ReCovType::Identity,
-                is_r_factor: true,
-                offset: re_off,
-                n_params: 1,
-                fixed_cov: None,
-                crossed_ranges: ranges,
-                crossed_keys: ckeys,
-            });
-            re_off += 1;
+            r_cats.sort();
+            let q_r = r_cats.len();
+            if sp.cov_type == ReCovType::Exchangeable && q_r > 1 {
+                let mut key_map: BTreeMap<String, usize> = BTreeMap::new();
+                let mut ranges = Vec::new();
+                let mut ckeys = Vec::new();
+                for (i, &r) in sample_rows.iter().enumerate() {
+                    let ck = group_keys[lvl_idx][row_group_ids[lvl_idx][i]].clone();
+                    let sg_id = if let Some(&id) = key_map.get(&ck) {
+                        id
+                    } else {
+                        let id = ranges.len();
+                        key_map.insert(ck.clone(), id);
+                        ckeys.push(ck);
+                        ranges.push((crossed_total_q, q_r));
+                        crossed_total_q += q_r;
+                        id
+                    };
+                    obs_eq_sg_ids[eq_idx][i] = sg_id;
+                    let rk = cell_key(&dataset.rows[r][rv_col]);
+                    if let Some(rj) = r_cats.iter().position(|x| x == &rk) {
+                        obs[i].crossed_z.push((ranges[sg_id].0 + rj, 1.0));
+                    }
+                }
+                total_sg_per_eq[eq_idx] = ranges.len();
+                re_layouts.push(GlmmReLayout {
+                    eq_idx,
+                    q: q_r,
+                    cov_type: ReCovType::Exchangeable,
+                    is_r_factor: true,
+                    offset: re_off,
+                    n_params: 2,
+                    fixed_cov: None,
+                    crossed_ranges: ranges,
+                    crossed_keys: ckeys,
+                    crossed_r_keys: r_cats,
+                });
+                re_off += 2;
+            } else {
+                let mut key_map: BTreeMap<String, usize> = BTreeMap::new();
+                let mut ranges = Vec::new();
+                let mut ckeys = Vec::new();
+                for (i, &r) in sample_rows.iter().enumerate() {
+                    let k = cell_key(&dataset.rows[r][rv_col]);
+                    let sg_id = if let Some(&id) = key_map.get(&k) {
+                        id
+                    } else {
+                        let id = ranges.len();
+                        key_map.insert(k.clone(), id);
+                        ckeys.push(k);
+                        ranges.push((crossed_total_q, 1));
+                        crossed_total_q += 1;
+                        id
+                    };
+                    obs_eq_sg_ids[eq_idx][i] = sg_id;
+                    let gcol = ranges[sg_id].0;
+                    obs[i].crossed_z.push((gcol, 1.0));
+                }
+                total_sg_per_eq[eq_idx] = ranges.len();
+                re_layouts.push(GlmmReLayout {
+                    eq_idx,
+                    q: 1,
+                    cov_type: ReCovType::Identity,
+                    is_r_factor: true,
+                    offset: re_off,
+                    n_params: 1,
+                    fixed_cov: None,
+                    crossed_ranges: ranges,
+                    crossed_keys: ckeys,
+                    crossed_r_keys: Vec::new(),
+                });
+                re_off += 1;
+            }
         } else if is_crossed {
             let q = re_term_names[eq_idx].len();
             let mut key_map: BTreeMap<String, usize> = BTreeMap::new();
             let mut ranges = Vec::new();
             let mut ckeys = Vec::new();
-            for (i, &r) in sample_rows.iter().enumerate() {
-                let k = if let Some(c) = ivar_cols[lvl_idx] {
-                    cell_key(&dataset.rows[r][c])
-                } else {
-                    "_all".to_string()
-                };
+            for (i, _) in sample_rows.iter().enumerate() {
+                let k = group_keys[lvl_idx][row_group_ids[lvl_idx][i]].clone();
                 let sg_id = if let Some(&id) = key_map.get(&k) {
                     id
                 } else {
@@ -4430,6 +5638,7 @@ pub fn fit_glmm_model(
                 fixed_cov,
                 crossed_ranges: ranges,
                 crossed_keys: ckeys,
+                crossed_r_keys: Vec::new(),
             });
             re_off += n_p;
         } else {
@@ -4490,6 +5699,7 @@ pub fn fit_glmm_model(
                 fixed_cov,
                 crossed_ranges: Vec::new(),
                 crossed_keys: Vec::new(),
+                crossed_r_keys: Vec::new(),
             });
             re_off += n_p;
         }
@@ -4628,6 +5838,11 @@ pub fn fit_glmm_model(
         _ => 0,
     };
 
+    let lvl_grids = if is_crossed || n_eq == 0 {
+        Vec::new()
+    } else {
+        build_lvl_flat_grids(&re_layouts, &lvl_eqs, &gh_nodes, &gh_weights)
+    };
     let mut cache = GlmmCache {
         family,
         link,
@@ -4649,6 +5864,7 @@ pub fn fit_glmm_model(
         n_obs_eff,
         gh_nodes,
         gh_weights,
+        lvl_grids,
         has_weights,
         is_pweight,
         top_level_var: ivars.first().cloned().unwrap_or_else(|| "_all".to_string()),
@@ -4867,44 +6083,117 @@ pub fn fit_glmm_model(
         .or(parsed.ltolerance)
         .unwrap_or(1e-7);
     let free_init: Vec<f64> = free_opt_idxs.iter().map(|&i| init_p[i]).collect();
-    let (free_hat, mut ll, iters) = bfgs_max(&free_init, max_iter, opt_tol, &|fp: &[f64]| {
-        let full = expand_opt(fp);
-        eval_glmm_ll(&cache, &full)
-    });
-    let mut opt_p = expand_opt(&free_hat);
     let use_frozen = !is_crossed
         && !cache.top_nodes.is_empty()
-        && fixed_opt_map.is_empty()
-        && cache.int_method == IntMethod::Mvaghermite
-        && cache.top_nodes.iter().all(|n| n.children.is_empty())
-        && cache.top_nodes.first().is_none_or(|n| n.q <= 3);
-    if use_frozen {
-        for _ in 0..3 {
-            let Some(frozen) = freeze_leaf_nodes(&cache, &opt_p) else {
-                break;
-            };
-            let frozen_obj = |p: &[f64]| -> Option<f64> { eval_glmm_ll_frozen(&cache, p, &frozen) };
-            let (p_new, ll_new, _) = bfgs_max(&opt_p, 40, opt_tol, &frozen_obj);
-            let max_d = opt_p
-                .iter()
-                .zip(p_new.iter())
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0_f64, f64::max);
-            opt_p = p_new;
-            ll = ll_new;
-            if max_d < 1e-7 {
-                break;
+        && !cache.int_method.is_laplace()
+        && cache.top_nodes.iter().all(|n| n.children.is_empty());
+
+    let (mut opt_p, mut ll, iters, frozen_final) = if max_iter == 0 {
+        let l0 = eval_glmm_ll(&cache, &init_p).unwrap_or(-1e300);
+        let fz = if use_frozen {
+            freeze_leaf_nodes(&cache, &init_p, None)
+        } else {
+            None
+        };
+        (init_p.clone(), l0, 0usize, fz)
+    } else {
+        // Stage 1: Laplace warm-start for non-Laplace nested models (0 quadrature work).
+        let mut free_start = free_init.clone();
+        if !is_crossed && !cache.top_nodes.is_empty() && !cache.int_method.is_laplace() {
+            let lap_init = eval_glmm_ll_laplace(&cache, &expand_opt(&free_init));
+            let (free_lap, ll_lap, _) = bfgs_max(&free_init, max_iter.min(40), 1e-4, &|fp: &[f64]| {
+                eval_glmm_ll_laplace(&cache, &expand_opt(fp))
+            });
+            if ll_lap.is_finite() && lap_init.is_none_or(|l0| ll_lap >= l0) {
+                free_start = free_lap;
             }
         }
-        if let Some(l) = eval_glmm_ll(&cache, &opt_p) {
-            ll = l;
+
+        // Stage 2: Outer-adapted 2-level quadrature with exact analytical gradients.
+        if use_frozen {
+            let mut cur_p = expand_opt(&free_start);
+            let mut cur_ll = -1e300;
+            let mut total_it = 0usize;
+            let mut prev_mus: Option<Vec<Vec<f64>>> = None;
+            let max_outer = if cache.int_method == IntMethod::Ghermite {
+                1
+            } else {
+                15
+            };
+            let mut fz_last: Option<Vec<FrozenLeafNode>> = None;
+            let mut fell_back = false;
+            for outer in 0..max_outer {
+                let Some(frozen) = freeze_leaf_nodes(&cache, &cur_p, prev_mus.as_deref()) else {
+                    fell_back = outer == 0;
+                    break;
+                };
+                prev_mus = Some(frozen.iter().map(|n| n.mu.clone()).collect());
+                let free_cur: Vec<f64> = free_opt_idxs.iter().map(|&i| cur_p[i]).collect();
+                let inner_max = if outer == 0 {
+                    max_iter.min(60)
+                } else {
+                    max_iter.min(30)
+                };
+                let (free_new, ll_new, it) = bfgs_max_grad(
+                    &free_cur,
+                    inner_max,
+                    opt_tol,
+                    &|fp: &[f64]| {
+                        let full = expand_opt(fp);
+                        let (val, g_full) = eval_glmm_ll_and_grad_frozen(&cache, &full, &frozen)?;
+                        let g_free: Vec<f64> = free_opt_idxs.iter().map(|&i| g_full[i]).collect();
+                        Some((val, g_free))
+                    },
+                    &|fp: &[f64]| {
+                        let full = expand_opt(fp);
+                        eval_glmm_ll_frozen(&cache, &full, &frozen)
+                    },
+                );
+                let p_new = expand_opt(&free_new);
+                let max_d = cur_p
+                    .iter()
+                    .zip(p_new.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f64, f64::max);
+                let ll_diff = (ll_new - cur_ll).abs();
+                cur_p = p_new;
+                cur_ll = ll_new;
+                total_it += it;
+                fz_last = Some(frozen);
+                if max_outer == 1
+                    || (outer >= 1 && max_d < opt_tol.max(1e-7))
+                    || (outer >= 2 && max_d < 1e-6 && ll_diff < 1e-9)
+                {
+                    break;
+                }
+            }
+            if fell_back {
+                let (fh, l_out, it) = bfgs_max(&free_start, max_iter, opt_tol, &|fp: &[f64]| {
+                    let full = expand_opt(fp);
+                    eval_glmm_ll(&cache, &full)
+                });
+                (expand_opt(&fh), l_out, it, None)
+            } else {
+                let fz_fin = freeze_leaf_nodes(&cache, &cur_p, prev_mus.as_deref()).or(fz_last);
+                if let Some(ref fz) = fz_fin {
+                    if let Some(l) = eval_glmm_ll_frozen(&cache, &cur_p, fz) {
+                        cur_ll = l;
+                    }
+                } else if let Some(l) = eval_glmm_ll(&cache, &cur_p) {
+                    cur_ll = l;
+                }
+                (cur_p, cur_ll, total_it, fz_fin)
+            }
+        } else {
+            let (free_hat, l_out, it) = bfgs_max(&free_start, max_iter, opt_tol, &|fp: &[f64]| {
+                let full = expand_opt(fp);
+                eval_glmm_ll(&cache, &full)
+            });
+            (expand_opt(&free_hat), l_out, it, None)
         }
-    }
-    let frozen_final = if use_frozen {
-        freeze_leaf_nodes(&cache, &opt_p)
-    } else {
-        None
     };
+    let _ = &mut opt_p;
+    let _ = &mut ll;
     cache.opt_params = opt_p.clone();
 
     // Map to Stata estimation metric & compute OIM VCE
@@ -4959,31 +6248,78 @@ pub fn fit_glmm_model(
     } else {
         b_est.iter().map(|&v| 2e-4 * (1.0 + v.abs())).collect()
     };
-    for (si, &i) in free_est_idxs.iter().enumerate() {
-        let hi = h_vec[i];
-        let mut pp = b_est.clone();
-        let mut pm = b_est.clone();
-        pp[i] += hi;
-        pm[i] -= hi;
-        if let (Some(fp), Some(fm)) = (eval_est(&pp), eval_est(&pm)) {
-            info_sub[si][si] = (-(fp - 2.0 * f0 + fm) / (hi * hi)).max(0.0);
+    // Stage 3: Fast OIM Hessian via central differences of analytical gradient when frozen.
+    let mut used_grad_hess = false;
+    if let Some(ref fz) = frozen_final {
+        let grad_est = |ep: &[f64]| -> Option<Vec<f64>> {
+            let op = stata_est_to_opt(&cache, ep, &re_b_idxs, &aux_b_idxs)?;
+            let (_, g_opt) = eval_glmm_ll_and_grad_frozen(&cache, &op, fz)?;
+            let mut g_est = vec![0.0; k_tot];
+            for m in 0..k_tot {
+                let hm = 1e-6 * (1.0 + ep[m].abs());
+                let mut epp = ep.to_vec();
+                let mut epm = ep.to_vec();
+                epp[m] += hm;
+                epm[m] -= hm;
+                let opp = stata_est_to_opt(&cache, &epp, &re_b_idxs, &aux_b_idxs)?;
+                let opm = stata_est_to_opt(&cache, &epm, &re_b_idxs, &aux_b_idxs)?;
+                let mut d = 0.0;
+                for r in 0..g_opt.len() {
+                    d += g_opt[r] * (opp[r] - opm[r]);
+                }
+                g_est[m] = d / (2.0 * hm);
+            }
+            Some(g_est)
+        };
+        let mut ok_all = true;
+        let mut info_grad = vec![vec![0.0; kf_est]; kf_est];
+        for (si, &i) in free_est_idxs.iter().enumerate() {
+            let hi = h_vec[i];
+            let mut pp = b_est.clone();
+            let mut pm = b_est.clone();
+            pp[i] += hi;
+            pm[i] -= hi;
+            if let (Some(gp), Some(gm)) = (grad_est(&pp), grad_est(&pm)) {
+                for (sj, &j) in free_est_idxs.iter().enumerate() {
+                    info_grad[si][sj] = -(gp[j] - gm[j]) / (2.0 * hi);
+                }
+            } else {
+                ok_all = false;
+                break;
+            }
         }
-        for (sj, &j) in free_est_idxs.iter().enumerate().skip(si + 1) {
-            let hj = h_vec[j];
-            let mut ppp = b_est.clone();
-            let mut ppm = b_est.clone();
-            let mut pmp = b_est.clone();
-            let mut pmm = b_est.clone();
-            ppp[i] += hi; ppp[j] += hj;
-            ppm[i] += hi; ppm[j] -= hj;
-            pmp[i] -= hi; pmp[j] += hj;
-            pmm[i] -= hi; pmm[j] -= hj;
-            if let (Some(fpp), Some(fpm), Some(fmp), Some(fmm)) =
-                (eval_est(&ppp), eval_est(&ppm), eval_est(&pmp), eval_est(&pmm))
-            {
-                let d2 = (fpp - fpm - fmp + fmm) / (4.0 * hi * hj);
-                info_sub[si][sj] = -d2;
-                info_sub[sj][si] = -d2;
+        if ok_all {
+            info_sub = info_grad;
+            used_grad_hess = true;
+        }
+    }
+    if !used_grad_hess {
+        for (si, &i) in free_est_idxs.iter().enumerate() {
+            let hi = h_vec[i];
+            let mut pp = b_est.clone();
+            let mut pm = b_est.clone();
+            pp[i] += hi;
+            pm[i] -= hi;
+            if let (Some(fp), Some(fm)) = (eval_est(&pp), eval_est(&pm)) {
+                info_sub[si][si] = (-(fp - 2.0 * f0 + fm) / (hi * hi)).max(0.0);
+            }
+            for (sj, &j) in free_est_idxs.iter().enumerate().skip(si + 1) {
+                let hj = h_vec[j];
+                let mut ppp = b_est.clone();
+                let mut ppm = b_est.clone();
+                let mut pmp = b_est.clone();
+                let mut pmm = b_est.clone();
+                ppp[i] += hi; ppp[j] += hj;
+                ppm[i] += hi; ppm[j] -= hj;
+                pmp[i] -= hi; pmp[j] += hj;
+                pmm[i] -= hi; pmm[j] -= hj;
+                if let (Some(fpp), Some(fpm), Some(fmp), Some(fmm)) =
+                    (eval_est(&ppp), eval_est(&ppm), eval_est(&pmp), eval_est(&pmm))
+                {
+                    let d2 = (fpp - fpm - fmp + fmm) / (4.0 * hi * hj);
+                    info_sub[si][sj] = -d2;
+                    info_sub[sj][si] = -d2;
+                }
             }
         }
     }
@@ -5007,7 +6343,6 @@ pub fn fit_glmm_model(
         }
         if !cache.top_nodes.is_empty() || !is_crossed {
             let h1: Vec<f64> = b_est.iter().map(|&v| 1e-5 * (1.0 + v.abs())).collect();
-            let grids = build_lvl_grids(&cache);
             // Precompute perturbed `(eta_fe, lgs, aux_v)` once per parameter instead of per node
             type PerturbState = (Vec<f64>, Vec<Vec<Vec<f64>>>, Vec<f64>);
             let build_state = |ep: &[f64]| -> Option<PerturbState> {
@@ -5024,15 +6359,6 @@ pub fn fit_glmm_model(
                 let eta_fe: Vec<f64> = cache.obs.iter().map(|o| o.offset + dot(&o.x, beta)).collect();
                 Some((eta_fe, lgs, aux_v))
             };
-            let pert_pairs: Vec<Option<(PerturbState, PerturbState)>> = (0..k_tot)
-                .map(|i| {
-                    let mut pp = b_est.clone();
-                    let mut pm = b_est.clone();
-                    pp[i] += h1[i];
-                    pm[i] -= h1[i];
-                    Some((build_state(&pp)?, build_state(&pm)?))
-                })
-                .collect();
 
             let is_single_level = cache.top_nodes.is_empty();
             let mut unit_scores: Vec<Vec<f64>> = Vec::with_capacity(if is_single_level {
@@ -5046,27 +6372,242 @@ pub fn fit_glmm_model(
                 cache.top_nodes.len()
             });
             if is_single_level {
+                let pert_pairs: Vec<Option<(PerturbState, PerturbState)>> = (0..k_tot)
+                    .map(|i| {
+                        let mut pp = b_est.clone();
+                        let mut pm = b_est.clone();
+                        pp[i] += h1[i];
+                        pm[i] -= h1[i];
+                        Some((build_state(&pp)?, build_state(&pm)?))
+                    })
+                    .collect();
                 for (oi, o) in cache.obs.iter().enumerate() {
                     let mut sc = vec![0.0; k_tot];
                     for i in 0..k_tot {
                         if let Some((ref sp_p, ref sp_m)) = pert_pairs[i] {
-                            let (fp, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, sp_p.0[oi], &sp_p.2);
-                            let (fm, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, sp_m.0[oi], &sp_m.2);
+                            let fp = obs_ll_only(cache.family, cache.link, o, sp_p.0[oi], &sp_p.2);
+                            let fm = obs_ll_only(cache.family, cache.link, o, sp_m.0[oi], &sp_m.2);
                             sc[i] = o.w1 * (fp - fm) / (2.0 * h1[i]);
                         }
                     }
                     unit_scores.push(sc);
                     unit_rows.push(o.row);
                 }
+            } else if let Some(ref fz) = frozen_final {
+                // Stage 4: Fast per-cluster scores via one frozen analytical-gradient pass per cluster.
+                let op_len = opt_p.len();
+                let beta_hat = &opt_p[..p_fe];
+                let aux_hat = unpack_aux(&cache, &opt_p[p_fe..p_fe + n_aux]);
+                let th_hat = &opt_p[p_fe + n_aux..];
+                let lgs_eq_hat: Vec<Vec<Vec<f64>>> = cache
+                    .re_layouts
+                    .iter()
+                    .map(|lay| cov_sqrt(&unpack_glmm_re_cov(lay, th_hat)))
+                    .collect();
+                let lgs_hat = build_lvl_lgs(&cache, &lgs_eq_hat);
+                let eta_fe_hat: Vec<f64> = cache
+                    .obs
+                    .iter()
+                    .map(|o| o.offset + dot_slice(&o.x, beta_hat))
+                    .collect();
+
+                // Precompute `d(op)/d(b_est)` Jacobian once at `b_est`.
+                let mut j_est = vec![vec![0.0; op_len]; k_tot];
+                let mut j_ok = true;
+                for m in 0..k_tot {
+                    let hm = 1e-6 * (1.0 + b_est[m].abs());
+                    let mut epp = b_est.clone();
+                    let mut epm = b_est.clone();
+                    epp[m] += hm;
+                    epm[m] -= hm;
+                    if let (Some(opp), Some(opm)) = (
+                        stata_est_to_opt(&cache, &epp, &re_b_idxs, &aux_b_idxs),
+                        stata_est_to_opt(&cache, &epm, &re_b_idxs, &aux_b_idxs),
+                    ) {
+                        for r in 0..op_len {
+                            j_est[m][r] = (opp[r] - opm[r]) / (2.0 * hm);
+                        }
+                    } else {
+                        j_ok = false;
+                        break;
+                    }
+                }
+
+                // Precompute `d(L_G)/d(theta_re)` once.
+                let mut lvl_of_eq = vec![0usize; cache.re_layouts.len()];
+                let mut blk_off_of_eq = vec![0usize; cache.re_layouts.len()];
+                for (lvl_idx, eqs) in cache.lvl_eqs.iter().enumerate() {
+                    let mut off = 0usize;
+                    for &eq_i in eqs {
+                        lvl_of_eq[eq_i] = lvl_idx;
+                        blk_off_of_eq[eq_i] = off;
+                        off += cache.re_layouts[eq_i].q;
+                    }
+                }
+                let mut lg_derivs: Vec<(usize, usize, usize, usize, Vec<Vec<f64>>)> = Vec::new();
+                for lay in &cache.re_layouts {
+                    let lvl_idx = lvl_of_eq[lay.eq_idx];
+                    let blk_off = blk_off_of_eq[lay.eq_idx];
+                    let q = lay.q;
+                    for pi in 0..lay.n_params {
+                        let idx = lay.offset + pi;
+                        let h = 1e-6 * (1.0 + th_hat[idx].abs());
+                        let mut th_p = th_hat.to_vec();
+                        let mut th_m = th_hat.to_vec();
+                        th_p[idx] += h;
+                        th_m[idx] -= h;
+                        let lg_p = cov_sqrt(&unpack_glmm_re_cov(lay, &th_p));
+                        let lg_m = cov_sqrt(&unpack_glmm_re_cov(lay, &th_m));
+                        let mut dmat = vec![vec![0.0; q]; q];
+                        for r in 0..q {
+                            for c in 0..q {
+                                dmat[r][c] = (lg_p[r][c] - lg_m[r][c]) / (2.0 * h);
+                            }
+                        }
+                        lg_derivs.push((idx, lvl_idx, blk_off, q, dmat));
+                    }
+                }
+                let aux_pairs: Vec<(Vec<f64>, Vec<f64>, f64)> = (0..n_aux)
+                    .map(|a| {
+                        let h = 1e-5 * (1.0 + opt_p[p_fe + a].abs());
+                        let mut ap = opt_p[p_fe..p_fe + n_aux].to_vec();
+                        let mut am = opt_p[p_fe..p_fe + n_aux].to_vec();
+                        ap[a] += h;
+                        am[a] -= h;
+                        (unpack_aux(&cache, &ap), unpack_aux(&cache, &am), h)
+                    })
+                    .collect();
+
+                if j_ok {
+                    let n_threads = glmm_n_threads(&cache);
+                    let compute_chunk = |node_slice: &[GlmmNode], fn_slice: &[FrozenLeafNode]| -> Vec<(Vec<f64>, usize)> {
+                        let mut zt_buf = Vec::new();
+                        let mut t_buf = Vec::new();
+                        let mut d1_buf = Vec::new();
+                        let mut s_buf = Vec::new();
+                        let mut sa_buf = Vec::new();
+                        let mut first_obs_buf = Vec::new();
+                        let mut out_chunk = Vec::with_capacity(node_slice.len());
+                        for (node, fn_st) in node_slice.iter().zip(fn_slice.iter()) {
+                            let lv = node.lvl_idx;
+                            let q_lv = lgs_hat[lv].len();
+                            let mut gb = vec![0.0; p_fe];
+                            let mut glg = vec![vec![0.0; q_lv]; q_lv];
+                            eval_leaf_frozen_ll_and_grad(
+                                &cache,
+                                node,
+                                fn_st,
+                                &eta_fe_hat,
+                                &lgs_hat[lv],
+                                &aux_hat,
+                                &mut zt_buf,
+                                &mut t_buf,
+                                &mut d1_buf,
+                                &mut s_buf,
+                                &mut sa_buf,
+                                &mut gb,
+                                &mut glg,
+                            );
+                            let mut g_opt = vec![0.0; op_len];
+                            g_opt[..p_fe].copy_from_slice(&gb);
+                            for (a, (ap_v, am_v, ha)) in aux_pairs.iter().enumerate() {
+                                let fp = eval_leaf_frozen_ll(&cache, node, fn_st, &eta_fe_hat, &lgs_hat[lv], ap_v, &mut zt_buf, &mut t_buf);
+                                let fm = eval_leaf_frozen_ll(&cache, node, fn_st, &eta_fe_hat, &lgs_hat[lv], am_v, &mut zt_buf, &mut t_buf);
+                                g_opt[p_fe + a] = (fp - fm) / (2.0 * ha);
+                            }
+                            for &(idx, lvl_i, blk_off, q_b, ref dmat) in &lg_derivs {
+                                if lvl_i != lv {
+                                    continue;
+                                }
+                                let mut d = 0.0;
+                                for r in 0..q_b {
+                                    for c in 0..q_b {
+                                        d += glg[blk_off + r][blk_off + c] * dmat[r][c];
+                                    }
+                                }
+                                g_opt[p_fe + n_aux + idx] = d;
+                            }
+                            let sc: Vec<f64> = (0..k_tot).map(|m| dot_slice(&j_est[m], &g_opt)).collect();
+                            first_obs_buf.clear();
+                            collect_obs_indices(node, &mut first_obs_buf);
+                            let r0 = first_obs_buf.first().map(|&oi| cache.obs[oi].row).unwrap_or(0);
+                            out_chunk.push((sc, r0));
+                        }
+                        out_chunk
+                    };
+                    let results = if n_threads > 1 {
+                        let chunk_sz = cache.top_nodes.len().div_ceil(n_threads);
+                        let chunks: Vec<Vec<(Vec<f64>, usize)>> = std::thread::scope(|s| {
+                            let handles: Vec<_> = (0..n_threads)
+                                .filter_map(|t| {
+                                    let start = t * chunk_sz;
+                                    if start >= cache.top_nodes.len() {
+                                        return None;
+                                    }
+                                    let end = (start + chunk_sz).min(cache.top_nodes.len());
+                                    let ns = &cache.top_nodes[start..end];
+                                    let fs = &fz[start..end];
+                                    Some(s.spawn(move || compute_chunk(ns, fs)))
+                                })
+                                .collect();
+                            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                        });
+                        chunks.into_iter().flatten().collect::<Vec<_>>()
+                    } else {
+                        compute_chunk(&cache.top_nodes, fz)
+                    };
+                    for (sc, r0) in results {
+                        unit_scores.push(sc);
+                        unit_rows.push(r0);
+                    }
+                } else {
+                    let pert_pairs: Vec<Option<(PerturbState, PerturbState)>> = (0..k_tot)
+                        .map(|i| {
+                            let mut pp = b_est.clone();
+                            let mut pm = b_est.clone();
+                            pp[i] += h1[i];
+                            pm[i] -= h1[i];
+                            Some((build_state(&pp)?, build_state(&pm)?))
+                        })
+                        .collect();
+                    let mut first_obs_buf = Vec::new();
+                    for node in &cache.top_nodes {
+                        let mut sc = vec![0.0; k_tot];
+                        for i in 0..k_tot {
+                            if let Some((ref sp_p, ref sp_m)) = pert_pairs[i] {
+                                if let (Some(fp), Some(fm)) = (
+                                    eval_node_loglik(&cache, node, &sp_p.0, &sp_p.1, &sp_p.2, cache.int_method, false),
+                                    eval_node_loglik(&cache, node, &sp_m.0, &sp_m.1, &sp_m.2, cache.int_method, false),
+                                ) {
+                                    sc[i] = (fp - fm) / (2.0 * h1[i]);
+                                }
+                            }
+                        }
+                        first_obs_buf.clear();
+                        collect_obs_indices(node, &mut first_obs_buf);
+                        let r0 = first_obs_buf.first().map(|&oi| cache.obs[oi].row).unwrap_or(0);
+                        unit_scores.push(sc);
+                        unit_rows.push(r0);
+                    }
+                }
             } else {
+                let pert_pairs: Vec<Option<(PerturbState, PerturbState)>> = (0..k_tot)
+                    .map(|i| {
+                        let mut pp = b_est.clone();
+                        let mut pm = b_est.clone();
+                        pp[i] += h1[i];
+                        pm[i] -= h1[i];
+                        Some((build_state(&pp)?, build_state(&pm)?))
+                    })
+                    .collect();
                 let mut first_obs_buf = Vec::new();
                 for node in &cache.top_nodes {
                     let mut sc = vec![0.0; k_tot];
                     for i in 0..k_tot {
                         if let Some((ref sp_p, ref sp_m)) = pert_pairs[i] {
                             if let (Some(fp), Some(fm)) = (
-                                eval_node_loglik(&cache, node, &sp_p.0, &sp_p.1, &sp_p.2, &grids, cache.int_method, false),
-                                eval_node_loglik(&cache, node, &sp_m.0, &sp_m.1, &sp_m.2, &grids, cache.int_method, false),
+                                eval_node_loglik(&cache, node, &sp_p.0, &sp_p.1, &sp_p.2, cache.int_method, false),
+                                eval_node_loglik(&cache, node, &sp_m.0, &sp_m.1, &sp_m.2, cache.int_method, false),
                             ) {
                                 sc[i] = (fp - fm) / (2.0 * h1[i]);
                             }
@@ -5349,13 +6890,21 @@ pub fn fit_glmm_model(
                     + 2.0 * grad[0] * grad[1] * vcov[bi_l][bi_r]
                     + grad[1] * grad[1] * vcov[bi_r][bi_r];
                 let se_c = vc.max(0.0).sqrt();
-                for i in 0..tnames.len() {
-                    for j in (i + 1)..tnames.len() {
-                        p_labels.push(format!("cov({},{})", tnames[i], tnames[j]));
-                        p_ests.push(cval);
-                        p_ses.push(se_c);
-                        p_lo.push(cval - z_crit * se_c);
-                        p_hi.push(cval + z_crit * se_c);
+                if lay.is_r_factor {
+                    p_labels.push(format!("cov({})", tnames[0]));
+                    p_ests.push(cval);
+                    p_ses.push(se_c);
+                    p_lo.push(cval - z_crit * se_c);
+                    p_hi.push(cval + z_crit * se_c);
+                } else {
+                    for i in 0..tnames.len() {
+                        for j in (i + 1)..tnames.len() {
+                            p_labels.push(format!("cov({},{})", tnames[i], tnames[j]));
+                            p_ests.push(cval);
+                            p_ses.push(se_c);
+                            p_lo.push(cval - z_crit * se_c);
+                            p_hi.push(cval + z_crit * se_c);
+                        }
                     }
                 }
             }

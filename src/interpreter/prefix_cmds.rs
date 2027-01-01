@@ -6244,9 +6244,14 @@ impl Interpreter {
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
         let me_small_model: Option<crate::me::MeFittedModel> = if small_opt {
-            self.active_me()
-                .filter(|m| m.df_method.is_some())
-                .cloned()
+            if let Some(m) = self.active_me() {
+                if m.df_method.is_none() {
+                    return Err(rc_err(198, "option small requires dfmethod()"));
+                }
+                Some(m.clone())
+            } else {
+                None
+            }
         } else {
             None
         };

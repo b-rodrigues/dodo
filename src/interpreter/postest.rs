@@ -8870,9 +8870,14 @@ impl Interpreter {
         let mut stored_contrast_vecs: Vec<Vec<f64>> = Vec::new();
         let mut stored_contrast_errors: Vec<f64> = Vec::new();
         let me_small_model: Option<crate::me::MeFittedModel> = if small_opt {
-            self.active_me()
-                .filter(|m| m.df_method.is_some())
-                .cloned()
+            if let Some(m) = self.active_me() {
+                if m.df_method.is_none() {
+                    return Err(rc_err(198, "option small requires dfmethod()"));
+                }
+                Some(m.clone())
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -12396,7 +12401,10 @@ impl Interpreter {
             .collect();
         let (weights, constant) = parse_linear_combination(main.trim(), &param_names)?;
         let (mut res, me_small_df) = if small_opt {
-            if let Some(me_m) = self.active_me().cloned().filter(|m| m.df_method.is_some()) {
+            if let Some(me_m) = self.active_me().cloned() {
+                if me_m.df_method.is_none() {
+                    return Err(rc_err(198, "option small requires dfmethod()"));
+                }
                 let fe_only = weights.len() >= me_m.k_f
                     && weights[me_m.k_f..].iter().all(|&v| v == 0.0);
                 if fe_only {
@@ -13225,6 +13233,9 @@ impl Interpreter {
         }
 
         if small_opt {
+            if self.active_me().is_some_and(|m| m.df_method.is_none()) {
+                return Err(rc_err(198, "option small requires dfmethod()"));
+            }
             if let Some((f_val, df_num, df_den, p_val)) = self.exec_me_small_wald(&kept_r, &kept_q, quiet)? {
                 let mut r_map = HashMap::new();
                 r_map.insert("df".to_string(), Cell::Number(df_num));
@@ -13639,6 +13650,9 @@ impl Interpreter {
         }
         self.last_test_rq = Some((r_mat.clone(), q_vec.clone()));
         if small_opt {
+            if self.active_me().is_some_and(|m| m.df_method.is_none()) {
+                return Err(rc_err(198, "option small requires dfmethod()"));
+            }
             if let Some((f_val, df_num, df_den, p_val)) = self.exec_me_small_wald(&r_mat, &q_vec, quiet)? {
                 if !quiet {
                     for (ri, lbl) in labels.iter().enumerate() {
