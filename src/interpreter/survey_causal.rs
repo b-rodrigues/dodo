@@ -898,6 +898,31 @@ impl Interpreter {
     }
 
     pub(super) fn exec_svy(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let design = self.svy_design.clone();
+        self.exec_svy_inner(rest, quiet)?;
+        // The svy prefix stores the weight metadata of the declared survey design.
+        // Downstream programs, such as DASP's clorenz, read e(wvar) after svy: total.
+        if let Some(design) = design {
+            self.e_results.remove("wvar");
+            if let Some(weight) = design.pweight {
+                let canonical = self
+                    .dataset
+                    .as_ref()
+                    .and_then(|ds| ds.column_index(&weight).ok().map(|c| ds.variables[c].name.clone()))
+                    .unwrap_or(weight);
+                self.e_results
+                    .insert("wvar".to_string(), Cell::String(canonical.clone()));
+                let wtype = design.wtype.unwrap_or_else(|| "pweight".to_string());
+                self.e_results
+                    .insert("wtype".to_string(), Cell::String(wtype));
+                self.e_results
+                    .insert("wexp".to_string(), Cell::String(format!("= {canonical}")));
+            }
+        }
+        Ok(())
+    }
+
+    fn exec_svy_inner(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let design = self
             .svy_design
             .clone()

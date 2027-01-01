@@ -459,6 +459,37 @@ fn runs_intro_cleaning_script_and_preserves_cleaning_rules() {
     fs::remove_dir_all(&target).ok();
 }
 
+#[test]
+fn svy_total_stores_survey_weight_variable() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_total_wvar_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 40
+generate psu = ceil(_n/4)
+generate w = 1 + mod(_n, 5)
+generate y = _n
+svyset psu [pweight = w]
+svy: total y
+assert "`e(wvar)'" == "w"
+assert "`e(wtype)'" == "pweight"
+assert "`e(wexp)'" == "= w"
+assert abs(e(b)[1,1] - 2460) < 1e-10
+
+rename w survey_weight
+svyset psu [pweight=survey_weight]
+svy, subpop(if y <= 20): total y
+assert "`e(wvar)'" == "survey_weight"
+
+svyset psu
+svy: total y
+assert "`e(wvar)'" == ""
+assert abs(e(b)[1,1] - 820) < 1e-10
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
 fn classroom_interpreter(workdir: PathBuf) -> Interpreter {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("corpus/projects/intro-to-stata/files/classroom/wage_survey.dta");
