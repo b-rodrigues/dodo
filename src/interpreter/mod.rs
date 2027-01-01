@@ -5456,6 +5456,7 @@ impl Interpreter {
             "histogram" | "hist" => {
                 if let Err(err) = self.exec_histogram(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5468,6 +5469,7 @@ impl Interpreter {
             "scatter" | "sc" => {
                 if let Err(err) = self.exec_twoway(&format!("scatter {rest}"), quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5480,6 +5482,7 @@ impl Interpreter {
             "line" => {
                 if let Err(err) = self.exec_twoway(&format!("line {rest}"), quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5492,6 +5495,7 @@ impl Interpreter {
             "tsline" => {
                 if let Err(err) = self.exec_tsline(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5504,6 +5508,7 @@ impl Interpreter {
             "twoway" | "tw" => {
                 if let Err(err) = self.exec_twoway(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5902,6 +5907,7 @@ impl Interpreter {
             }
             "browse" | "br" | "edit" | "ed" | "qqplot" | "varmanage" => {
                 if self.options.allow_gui_noop {
+                    self.register_noop_graph_name(rest);
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
                     }

@@ -2988,6 +2988,53 @@ twoway (rcap y x x)
 }
 
 #[test]
+fn gui_noop_graph_combine_registers_placeholders_and_skips_missing() {
+    let dir = std::env::temp_dir().join(format!("dodo_gui_noop_gc_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut noop_interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: true,
+        username: "tester".to_string(),
+        quiet: false,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: true,
+        sandbox: false,
+        max_obs: 100_000,
+        max_loop_iters: 100_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+        no_profile: true,
+    });
+    noop_interp
+        .exec_snippet(
+            r#"
+clear
+set obs 20
+gen x = _n
+gen y = mod(_n, 7)
+foreach v in x y {
+  twoway (rcap y x x) (connected y x), title("`v'") name(`v', replace)
+}
+graph combine x y
+twoway (pcarrow y x y x), name(g1, replace)
+graph combine g1
+graph combine nonexistent
+"#,
+        )
+        .unwrap();
+    assert!(noop_interp.named_graphs.contains_key("x"));
+    assert!(noop_interp.named_graphs.contains_key("y"));
+    assert!(noop_interp.named_graphs.contains_key("g1"));
+
+    let mut strict_interp = classroom_interpreter(dir.clone());
+    let err = strict_interp
+        .exec_snippet("graph combine nonexistent")
+        .unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 111, "unexpected error: {err}");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",

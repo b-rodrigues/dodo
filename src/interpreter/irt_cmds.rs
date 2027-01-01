@@ -3428,6 +3428,11 @@ impl Interpreter {
                 if p.exists() {
                     let s = fs::read_to_string(&p).map_err(|e| format!("could not read {}: {e}", p.display()))?;
                     panels.push(s);
+                } else if self.options.allow_gui_noop {
+                    if !quiet {
+                        println!("[dodo] skipping missing graph in graph combine: {nm}");
+                    }
+                    panels.push(Self::placeholder_svg());
                 } else {
                     return Err(rc_err(111, format!("graph '{nm}' not found")));
                 }
@@ -3785,7 +3790,7 @@ impl Interpreter {
 // Internal helpers for irtgraph, DIF display, and parsing
 // ---------------------------------------------------------------------------
 
-fn split_comma_outside_parens(s: &str) -> (&str, &str) {
+pub(super) fn split_comma_outside_parens(s: &str) -> (&str, &str) {
     let mut depth = 0usize;
     let mut in_q = false;
     for (i, ch) in s.char_indices() {
