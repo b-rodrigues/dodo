@@ -2975,12 +2975,14 @@ impl Interpreter {
                     let base = self.eval_matrix_expr(base_str)?;
                     let r_spec = inside[..comma].trim();
                     let c_spec = inside[comma + 1..].trim();
-                    let r_parts: Vec<&str> = r_spec.split("..").map(str::trim).collect();
-                    let c_parts: Vec<&str> = c_spec.split("..").map(str::trim).collect();
-                    if r_parts.len() > 2 || c_parts.len() > 2 {
-                        let r_idxs: Vec<usize> = if r_parts.len() > 2 {
-                            r_parts
-                                .iter()
+                    let is_all_dots = |s: &str| !s.is_empty() && s.bytes().all(|b| b == b'.');
+                    let r_multi = !is_all_dots(r_spec) && r_spec.split("..").count() > 2;
+                    let c_multi = !is_all_dots(c_spec) && c_spec.split("..").count() > 2;
+                    if r_multi || c_multi {
+                        let r_idxs: Vec<usize> = if r_multi {
+                            r_spec
+                                .split("..")
+                                .map(str::trim)
                                 .filter(|p| !p.is_empty())
                                 .map(|p| self.resolve_single_mat_idx(p, base.rows, &base, true))
                                 .collect::<Result<_, _>>()?
@@ -2988,9 +2990,10 @@ impl Interpreter {
                             let (r1, r2) = self.eval_matrix_slice_bound(r_spec, base.rows, &base, true)?;
                             (r1..=r2).collect()
                         };
-                        let c_idxs: Vec<usize> = if c_parts.len() > 2 {
-                            c_parts
-                                .iter()
+                        let c_idxs: Vec<usize> = if c_multi {
+                            c_spec
+                                .split("..")
+                                .map(str::trim)
                                 .filter(|p| !p.is_empty())
                                 .map(|p| self.resolve_single_mat_idx(p, base.cols, &base, false))
                                 .collect::<Result<_, _>>()?
@@ -3499,7 +3502,7 @@ impl Interpreter {
         is_row: bool,
     ) -> Result<(usize, usize), String> {
         let s = spec.trim();
-        if s == "." || s == "..." {
+        if !s.is_empty() && s.bytes().all(|b| b == b'.') {
             return Ok((0, dim.saturating_sub(1)));
         }
         // Equation slice: `"eq:"` selects all contiguous rows/columns belonging to `eq`.

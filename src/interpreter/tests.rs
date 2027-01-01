@@ -8701,3 +8701,103 @@ assert e(N_over) == 6
 "#).unwrap();
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn matrix_all_dots_slice_and_diag_empty_guard() {
+    assert!(StataMatrix::new(1, 0, vec![]).diag().is_err());
+    assert!(StataMatrix::new(0, 1, vec![]).diag().is_err());
+    assert!(StataMatrix::new(0, 0, vec![]).diag().is_err());
+
+    let dir = std::env::temp_dir().join(format!("dodo_mat_dots_diag_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+matrix M = (1, 2, 3 \ 4, 5, 6)
+matrix a = M[2,....]
+assert rowsof(a) == 1
+assert colsof(a) == 3
+assert a[1,1] == 4
+assert a[1,2] == 5
+assert a[1,3] == 6
+matrix d = diag(M[2,....])
+assert rowsof(d) == 3
+assert colsof(d) == 3
+assert d[1,1] == 4
+assert d[2,2] == 5
+assert d[3,3] == 6
+assert d[1,2] == 0
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn parser_allows_comment_lines_before_else() {
+    let dir = std::env::temp_dir().join(format!("dodo_comment_else_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+local out = 0
+if 0 == 1 {
+    local out = 1
+}
+* comment between closing brace and else
+// another comment line
+else {
+    local out = 2
+}
+assert `out' == 2
+
+local out2 = 0
+if 1 == 1 {
+    local out2 = 10
+}
+* comment after if block with no else
+local out2 = `out2' + 5
+assert `out2' == 15
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn regress_ts_depvar_beta_and_replay() {
+    let dir = std::env::temp_dir().join(format!("dodo_reg_ts_beta_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 12
+generate t = _n
+generate double x = _n + mod(_n, 3)
+generate double y = 2 * x + mod(_n, 5)
+tsset t
+regress F1.y L1.x
+assert e(N) == 10
+matrix B = e(beta)
+assert rowsof(B) == 1
+assert colsof(B) == 1
+assert abs(B[1,1]) > 0
+regress, beta
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn xtreg_fe_stores_adjusted_r2() {
+    let dir = std::env::temp_dir().join(format!("dodo_xtreg_r2a_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 20
+generate id = ceil(_n / 5)
+generate t = mod(_n - 1, 5) + 1
+generate double x = _n + mod(_n * 3, 7)
+generate double y = 2 * x + id * 3 + mod(_n, 4)
+xtset id t
+xtreg y x, fe
+assert e(r2_a) < e(r2)
+scalar expected = 1 - (1 - e(r2)) * (e(N) - 1) / (e(N) - e(df_m) - 1)
+assert abs(e(r2_a) - expected) < 1e-12
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}

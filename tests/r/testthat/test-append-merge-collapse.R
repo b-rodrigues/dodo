@@ -143,8 +143,8 @@ test_that("merge m:1 and 1:1 join columns, populate _merge, and enforce key uniq
       "Master only (1)" = 1,
       "Using only (2)" = 2,
       "Matched (3)" = 3,
-      "Matched (update) (4)" = 4,
-      "Matched (conflict) (5)" = 5
+      "Missing updated (4)" = 4,
+      "Nonmissing conflict (5)" = 5
     )
   )
 

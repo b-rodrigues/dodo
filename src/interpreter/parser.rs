@@ -810,8 +810,12 @@ pub(super) fn parse_else_chain(
     index: &mut usize,
     depth: usize,
 ) -> Result<Vec<Stmt>, String> {
+    let is_blank_or_comment = |l: &str| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with('*') || t.starts_with("//")
+    };
     let mut scan = *index;
-    while scan < lines.len() && lines[scan].trim().is_empty() {
+    while scan < lines.len() && is_blank_or_comment(&lines[scan]) {
         scan += 1;
     }
     if scan >= lines.len() {
@@ -854,7 +858,7 @@ pub(super) fn parse_else_chain(
         // Bare `else` followed by a command or `{` block on the next non-empty line
         // (e.g. `if cond /// \n cmd1 \n else \n cmd2`).
         let mut scan2 = scan + 1;
-        while scan2 < lines.len() && lines[scan2].trim().is_empty() {
+        while scan2 < lines.len() && is_blank_or_comment(&lines[scan2]) {
             scan2 += 1;
         }
         if scan2 >= lines.len() {

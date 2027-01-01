@@ -1811,7 +1811,14 @@ impl Interpreter {
             mss: 0.0,
             rss: 0.0,
             r2: out.r2,
-            r2_a: out.r2,
+            r2_a: if is_fe {
+                let df_w = out.n_obs.saturating_sub(out.df_m + 1).max(1) as f64;
+                1.0 - (1.0 - out.r2) * (out.n_obs.saturating_sub(1) as f64) / df_w
+            } else if is_be && out.df_r > 0 && out.n_g > 1 {
+                1.0 - (1.0 - out.r2) * ((out.n_g - 1) as f64) / (out.df_r as f64)
+            } else {
+                out.r2
+            },
             rmse: out.rmse,
             f_stat: out.f_stat,
             ll: out.ll,
