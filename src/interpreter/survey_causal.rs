@@ -854,11 +854,13 @@ impl Interpreter {
                     | "fmm,"
                     | "meglm"
                     | "melogit"
+                    | "meqrlogit"
                     | "meprobit"
                     | "mecloglog"
                     | "meologit"
                     | "meoprobit"
                     | "mepoisson"
+                    | "meqrpoisson"
                     | "menbreg"
                     | "metobit"
                     | "meintreg"
@@ -954,7 +956,11 @@ impl Interpreter {
 
         let (subcmd, subrest) = split_word(after_colon);
         let low = subcmd.to_ascii_lowercase();
+        if low == "menl" {
+            return Err(rc_err(119, "menl is not supported by svy"));
+        }
         if let Some(me_cmd) = match low.as_str() {
+            "mixed" | "xtmixed" => Some(crate::me::MeCommand::Mixed),
             "meglm" => Some(crate::me::MeCommand::Meglm),
             "melogit" | "meqrlogit" => Some(crate::me::MeCommand::Melogit),
             "meprobit" => Some(crate::me::MeCommand::Meprobit),
@@ -968,6 +974,14 @@ impl Interpreter {
             "mestreg" => Some(crate::me::MeCommand::Mestreg),
             _ => None,
         } {
+            let sm = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut mask = vec![true; ds.row_count()];
+                compute_subpop(self, ds, &mut mask)?
+            };
             return self.exec_me_svy(
                 me_cmd,
                 subrest,
@@ -975,6 +989,7 @@ impl Interpreter {
                 design.strata.as_deref(),
                 design.pweight.as_deref(),
                 design.stage2_weight.as_deref(),
+                sm.as_deref(),
                 quiet,
             );
         }

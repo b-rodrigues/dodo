@@ -762,3 +762,318 @@ test_that("Audit2 2.1-2.4 & 3.1-3.2: dftable df col, dfmethod validation, post-d
   expect_identical(res_un$status, 0L, info = res_un$output)
   expect_manual_output_match(res_un, "cov\\(e")
 })
+
+test_that("Audit3 1.1-1.3: full companion params (nlcom/lincom/test on ancillary & RE), panic guards, q==1 exchangeable", {
+  # 1.1: nlcom/lincom/test on ancillary & RE parameters
+  res_st <- run_manual_example(
+    c(
+      'use "catheter.dta", clear',
+      'stset time, failure(infect)',
+      'mestreg age female || patient:, distribution(weibull) nolog',
+      'display "NL_P"',
+      'nlcom (p: exp(_b[/ln_p]))',
+      'display "SE_P=" r(V)[1,1]'
+    ),
+    data = "catheter"
+  )
+  expect_identical(res_st$status, 0L, info = res_st$output)
+  se_p_m <- regexpr("SE_P=([0-9.eE+-]+)", res_st$output, perl = TRUE)
+  expect_true(se_p_m > 0)
+  v_p <- as.numeric(sub("SE_P=", "", regmatches(res_st$output, se_p_m)))
+  expect_true(is.finite(v_p) && v_p > 1e-8)
+
+  res_nb <- run_manual_example(
+    c(
+      'use "ships.dta", clear',
+      'menbreg accident op_75_79 co_65_69 || ship:, exposure(service) nolog',
+      'nlcom (alpha: exp(_b[/lnalpha]))',
+      'display "V_ALPHA=" r(V)[1,1]'
+    ),
+    data = "ships"
+  )
+  expect_identical(res_nb$status, 0L, info = res_nb$output)
+  va_m <- regexpr("V_ALPHA=([0-9.eE+-]+)", res_nb$output, perl = TRUE)
+  expect_true(va_m > 0)
+  expect_true(as.numeric(sub("V_ALPHA=", "", regmatches(res_nb$output, va_m))) > 1e-8)
+
+  res_ol <- run_manual_example(
+    c(
+      'use "tvsfpors.dta", clear',
+      'meologit thk prethk i.cc || school:, nolog',
+      'lincom /cut2 - /cut1',
+      'display "CUT_EST=" r(estimate) " CUT_SE=" r(se)'
+    ),
+    data = "tvsfpors"
+  )
+  expect_identical(res_ol$status, 0L, info = res_ol$output)
+  expect_manual_output_match(res_ol, "CUT_SE=[0-9]")
+
+  res_t <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id:, nolog',
+      'test [lns1_1_1]_cons = 0',
+      'display "TEST_CHI2=" r(chi2)'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_t$status, 0L, info = res_t$output)
+  expect_manual_output_match(res_t, "TEST_CHI2=[0-9]")
+
+  # 1.2: panic guards return r(198)
+  res_pg <- run_manual_example(
+    c(
+      'use "ovary.dta", clear',
+      'capture noisily mixed follicles sin1 cos1 || mare:, residuals(unstructured)',
+      'display "UN_RC=" _rc',
+      'capture noisily mixed follicles sin1 cos1 || mare:, residuals(spexponential)',
+      'display "SP_RC=" _rc',
+      'capture noisily mixed follicles sin1 cos1 || mare:, noconstant',
+      'display "NC_RC=" _rc'
+    ),
+    data = "ovary"
+  )
+  expect_identical(res_pg$status, 0L, info = res_pg$output)
+  expect_manual_output_match(res_pg, "UN_RC=198")
+  expect_manual_output_match(res_pg, "SP_RC=198")
+  expect_manual_output_match(res_pg, "NC_RC=198")
+
+  # 1.3: q==1 cov(exchangeable) reduces to independent (no phantom atr1_1_1_2)
+  res_ex1 <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id:, cov(exchangeable) nolog',
+      'display "MX_DFC=" e(df_c) " MX_K=" e(k)',
+      'use "bangladesh.dta", clear',
+      'melogit c_use urban age || district:, cov(exchangeable) nolog',
+      'display "GL_DFC=" e(df_c) " GL_K=" e(k)'
+    ),
+    data = c("pig", "bangladesh")
+  )
+  expect_identical(res_ex1$status, 0L, info = res_ex1$output)
+  expect_manual_output_match(res_ex1, "MX_DFC=1 MX_K=4")
+  expect_manual_output_match(res_ex1, "GL_DFC=1 GL_K=4")
+  expect_false(any(grepl("atr1_1_1_2", res_ex1$lines)))
+})
+
+test_that("Audit3 1.4-1.5: weights, fweight, 2nd-eq weights, weighted margins, svy subpop/mixed, LR suppression, menl opts & predict", {
+  # 1.4: aweight r(101), negative r(402), zero excluded, fweight N, vce(robust) suppresses LR test
+  res_w <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'gen w = 1',
+      'capture noisily mixed weight week [aw=w] || id:',
+      'display "AW_RC=" _rc',
+      'gen wn = -1',
+      'capture noisily mixed weight week [fw=wn] || id:',
+      'display "NW_RC=" _rc',
+      'gen wz = cond(_n <= 9, 0, 1)',
+      'mixed weight week [fw=wz] || id:, nolog',
+      'display "ZW_N=" e(N)',
+      'gen wf = cond(week <= 3, 2, 1)',
+      'mixed weight week [fw=wf] || id:, nolog',
+      'display "FW_N=" e(N)',
+      'display "FW_MARG"',
+      'margins',
+      'mixed weight week || id:, nolog',
+      'display "UW_MARG"',
+      'margins',
+      'display "ROB_BEGIN"',
+      'mixed weight week || id:, vce(robust) nolog',
+      'display "ROB_CHIC=" e(chi2_c)'
+    ),
+    data = "pig"
+  )
+  expect_identical(res_w$status, 0L, info = res_w$output)
+  expect_manual_output_match(res_w, "AW_RC=101")
+  expect_manual_output_match(res_w, "NW_RC=402")
+  expect_manual_output_match(res_w, "ZW_N=423")
+  expect_manual_output_match(res_w, "FW_N=576")
+  expect_manual_output_match(res_w, "ROB_CHIC=\\.")
+  rob_sec <- manual_section(res_w, "ROB_BEGIN")
+  expect_false(any(grepl("LR test vs\\. linear model", rob_sec$lines)))
+  fw_m <- manual_section(res_w, "FW_MARG", "UW_MARG")
+  uw_m <- manual_section(res_w, "UW_MARG")
+  m_fw <- as.numeric(strsplit(trimws(sub(".*\\|", "", fw_m$lines[grep("_cons", fw_m$lines)[1]])), "\\s+")[[1]][1])
+  m_uw <- as.numeric(strsplit(trimws(sub(".*\\|", "", uw_m$lines[grep("_cons", uw_m$lines)[1]])), "\\s+")[[1]][1])
+  expect_true(is.finite(m_fw) && is.finite(m_uw) && abs(m_fw - m_uw) > 1.0)
+
+  # 1.4: svy subpop, svy: mixed, svy: meqrlogit
+  res_sv <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'gen sub = (district <= 30)',
+      'svyset district',
+      'svy, subpop(sub): melogit c_use urban age || district:',
+      'display "SUB_NPSU=" e(N_psu) " SUB_NSUB=" e(N_sub)',
+      'svy: meqrlogit c_use urban age || district:',
+      'display "QR_CMD=" e(cmd2)',
+      'use "pig.dta", clear',
+      'svyset id',
+      'svy: mixed weight week || id:',
+      'display "SVYMX_TITLE=" e(title)'
+    ),
+    data = c("bangladesh", "pig")
+  )
+  expect_identical(res_sv$status, 0L, info = res_sv$output)
+  expect_manual_output_match(res_sv, "SUB_NPSU=60")
+  expect_manual_output_match(res_sv, "QR_CMD=melogit")
+  expect_manual_output_match(res_sv, "SVYMX_TITLE=Survey: Mixed-effects ML regression")
+
+  # 1.5: menl rejects unknown option, nostderr doesn't flip show_variance, predict rejects cross-cmd opts
+  res_mn <- run_manual_example(
+    c(
+      'use "orange.dta", clear',
+      'capture noisily menl circumf = {b1}/(1+exp(-(age-{b2})/{b3})), bogusopt',
+      'display "MN_BAD=" _rc',
+      'menl circumf = ({b1}+{U1[tree]})/(1+exp(-(age-{b2})/{b3}))',
+      'display "REP_BEGIN"',
+      'menl, nostderr',
+      'capture noisily predict bad_sp, stdp',
+      'display "MN_STDP=" _rc',
+      'predict yf_fix, yhat fixedonly',
+      'predict yf_cond, yhat',
+      'gen dfx = abs(yf_fix - yf_cond)',
+      'display "FX_SUM"',
+      'summarize dfx'
+    ),
+    data = "orange"
+  )
+  expect_identical(res_mn$status, 0L, info = res_mn$output)
+  expect_manual_output_match(res_mn, "MN_BAD=198")
+  expect_manual_output_match(manual_section(res_mn, "REP_BEGIN", "FX_SUM"), "var\\(U1\\)")
+  expect_manual_output_match(res_mn, "MN_STDP=198")
+  fx_s <- manual_section(res_mn, "FX_SUM")
+  expect_true(any(grepl("35", fx_s$lines)))
+
+  res_xp <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id:, nolog',
+      'capture noisily predict a1, anscombe',
+      'display "MX_ANSC=" _rc',
+      'use "bangladesh.dta", clear',
+      'melogit c_use urban age || district:, nolog',
+      'capture noisily predict f1, fitted',
+      'display "GL_FIT=" _rc'
+    ),
+    data = c("pig", "bangladesh")
+  )
+  expect_identical(res_xp$status, 0L, info = res_xp$output)
+  expect_manual_output_match(res_xp, "MX_ANSC=198")
+  expect_manual_output_match(res_xp, "GL_FIT=198")
+})
+
+test_that("Audit3 2.2-2.7 & carry-over 1-9: surv_marg_median, stcurve, ordinal margins, trailing ||, metobit ll, glmm pattern, qnorm name, estat, kroger SEs, single-level meglm", {
+  # 2.2-2.6 & carry-over 6, 7, 8
+  res_p <- run_manual_example(
+    c(
+      'use "catheter.dta", clear',
+      'stset time, failure(infect)',
+      'mestreg age female || patient:, distribution(weibull) nolog',
+      'predict mm, median marginal',
+      'predict mf, median fixedonly',
+      'gen dmed = abs(mm - mf)',
+      'display "DMED_SUM"',
+      'summarize dmed',
+      'capture noisily stcurve, survival at(nonexistent=1)',
+      'display "STC_RC=" _rc',
+      'use "tvsfpors.dta", clear',
+      'meologit thk prethk i.cc || school:, nolog',
+      'display "ORD_M"',
+      'margins',
+      'capture noisily margins, predict(outcome(99))',
+      'display "OUT99_RC=" _rc',
+      'use "pig.dta", clear',
+      'mixed weight week || id: || , reml nolog',
+      'display "TRAIL_LL=" e(ll)',
+      'mixed weight week || id: week || id: week, nolog',
+      'display "DUP_RE"',
+      'use "bangladesh.dta", clear',
+      'capture noisily melogit c_use urban || district:, cov(pattern(M))',
+      'display "PAT_RC=" _rc',
+      'use "pig.dta", clear',
+      'qnorm weight, name(qn1, replace)',
+      'graph combine qn1 qn1',
+      'use "nlswork.dta", clear',
+      'keep if idcode <= 200',
+      'metobit ln_wage union age || idcode:, ll nolog',
+      'display "TOB_DONE"',
+      'use "tvsfpors.dta", clear',
+      'meologit thk prethk ib1.cc || school:, nolog',
+      'display "IB_DYDX"',
+      'margins, dydx(cc)',
+      'use "ovary.dta", clear',
+      'menl follicles = {phi1: U1[mare], xb} + {phi2}*sin(2*_pi*stime*{phi3}) + {phi4}*cos(2*_pi*stime*{phi3}), rescorrelation(ar 1, t(time))',
+      'predict rs_ar, rstandard',
+      'gen r_ar_ok = (rs_ar < .)',
+      'display "MN_AR_SUM"',
+      'summarize rs_ar'
+    ),
+    data = c("catheter", "tvsfpors", "pig", "bangladesh", "nlswork", "ovary")
+  )
+  expect_identical(res_p$status, 0L, info = res_p$output)
+  expect_manual_output_match(res_p, "STC_RC=111")
+  ord_m <- manual_section(res_p, "ORD_M")
+  expect_manual_output_match(ord_m, "1\\._predict")
+  expect_manual_output_match(ord_m, "4\\._predict")
+  expect_manual_output_match(res_p, "OUT99_RC=303")
+  expect_manual_output_match(res_p, "TRAIL_LL=-10")
+  expect_manual_output_match(res_p, "PAT_RC=198")
+  expect_manual_output_match(res_p, "Limits: Lower =\\s+[0-9.-]+")
+  expect_manual_output_match(manual_section(res_p, "IB_DYDX", "MN_AR_SUM"), "0\\.cc")
+  expect_manual_output_match(manual_section(res_p, "MN_AR_SUM"), "rs_ar\\s+308")
+
+  # Carry-over 1, 2, 3, 4, 5, 6
+  res_co <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || _all: R.week, cov(exchangeable) nolog',
+      'estat recovariance',
+      'estat sd',
+      'estat sd, variance',
+      'use "veneer.dta", clear',
+      'mixed gcf followup base_gcf cda age || patient: followup, cov(un) || tooth:, reml nolog dfmethod(kroger)',
+      'display "KR_VARSE=" _se[lns1_1_1:_cons]',
+      'matrix T_KR = r(table)',
+      'local rn_kr : rownames T_KR',
+      'display "KR_RT_ROW=`rn_kr\'"',
+      'display "KR_RT_SE=" T_KR[2, e(k)]',
+      'display "KR_EM"',
+      'mixed, estmetric',
+      'use "pig.dta", clear',
+      'mixed weight week || id: week, cov(exchangeable) nolog',
+      'display "ICC_EX"',
+      'estat icc',
+      'use "ovary.dta", clear',
+      'mixed follicles sin1 cos1 || mare:, residuals(exchangeable) nolog',
+      'display "EX_RES"',
+      'mixed follicles sin1 cos1 || mare:, residuals(ma 1, t(time)) nolog',
+      'display "MA_RES"',
+      'mixed follicles sin1 cos1 || mare:, residuals(toeplitz 1, t(time)) nolog',
+      'display "TP_RES"',
+      'use "bangladesh.dta", clear',
+      'melogit c_use urban age, nolog',
+      'display "SL_LL=" e(ll) " SL_SE=" _se[urban]',
+      'melogit c_use urban age || district:, or nolog',
+      'display "OR_EF=" r(table)[9,1] " OR_EF_RE=" r(table)[9, e(k)]'
+    ),
+    data = c("pig", "veneer", "ovary", "bangladesh")
+  )
+  expect_identical(res_co$status, 0L, info = res_co$output)
+  kr_se_m <- regexpr("KR_VARSE=([0-9.eE+-]+)", res_co$output, perl = TRUE)
+  expect_true(kr_se_m > 0)
+  expect_true(as.numeric(sub("KR_VARSE=", "", regmatches(res_co$output, kr_se_m))) > 1e-4)
+  expect_manual_output_match(res_co, "KR_RT_ROW=b se t pvalue")
+  kr_rt_m <- regexpr("KR_RT_SE=([0-9.eE+-]+)", res_co$output, perl = TRUE)
+  expect_true(kr_rt_m > 0)
+  expect_true(as.numeric(sub("KR_RT_SE=", "", regmatches(res_co$output, kr_rt_m))) > 1e-4)
+  expect_manual_output_match(manual_section(res_co, "ICC_EX", "EX_RES"), "id\\s+\\|")
+  expect_manual_output_match(res_co, "rho\\s+\\|")
+  expect_manual_output_match(res_co, "ma1\\s+\\|")
+  expect_manual_output_match(res_co, "rho1\\s+\\|")
+  sl_m <- regexpr("SL_LL=([0-9.eE+-]+)", res_co$output, perl = TRUE)
+  expect_true(sl_m > 0)
+  expect_true(as.numeric(sub("SL_LL=", "", regmatches(res_co$output, sl_m))) < -100)
+  expect_manual_output_match(res_co, "OR_EF=1 OR_EF_RE=0")
+})

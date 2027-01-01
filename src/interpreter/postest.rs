@@ -9216,11 +9216,19 @@ impl Interpreter {
                 }
                 let w = (diff * diff) / var;
                 let (stat, pv) = if let Some(ref me_m) = me_small_model {
-                    let (ddf, sc) = crate::me::mixed::compute_linear_contrast_df(me_m, l_rows, None)
-                        .unwrap_or((reg.df_r.max(1) as f64, 1.0));
-                    me_small_ddfs.borrow_mut().push(ddf);
-                    let fv = w * sc;
-                    (fv, crate::regression::f_sf(fv, 1.0, ddf))
+                    let fe_only = l_rows
+                        .iter()
+                        .all(|r| r.len() >= me_m.k_f && r[me_m.k_f..].iter().all(|&v| v == 0.0));
+                    if fe_only {
+                        let l_fe: Vec<Vec<f64>> = l_rows.iter().map(|r| r[..me_m.k_f].to_vec()).collect();
+                        let (ddf, sc) = crate::me::mixed::compute_linear_contrast_df(me_m, &l_fe, None)
+                            .unwrap_or((reg.df_r.max(1) as f64, 1.0));
+                        me_small_ddfs.borrow_mut().push(ddf);
+                        let fv = w * sc;
+                        (fv, crate::regression::f_sf(fv, 1.0, ddf))
+                    } else {
+                        (w, crate::regression::chi2_sf(w, 1.0))
+                    }
                 } else if use_f {
                     (w, crate::regression::f_sf(w, 1.0, reg.df_r as f64))
                 } else {
@@ -9271,11 +9279,19 @@ impl Interpreter {
             }
             w = w.max(0.0);
             let (stat, pv) = if let Some(ref me_m) = me_small_model {
-                let (ddf, sc) = crate::me::mixed::compute_linear_contrast_df(me_m, l_rows, None)
-                    .unwrap_or((reg.df_r.max(1) as f64, 1.0));
-                me_small_ddfs.borrow_mut().push(ddf);
-                let f_val = (w / (rank as f64)) * sc;
-                (f_val, crate::regression::f_sf(f_val, rank as f64, ddf))
+                let fe_only = l_rows
+                    .iter()
+                    .all(|r| r.len() >= me_m.k_f && r[me_m.k_f..].iter().all(|&v| v == 0.0));
+                if fe_only {
+                    let l_fe: Vec<Vec<f64>> = l_rows.iter().map(|r| r[..me_m.k_f].to_vec()).collect();
+                    let (ddf, sc) = crate::me::mixed::compute_linear_contrast_df(me_m, &l_fe, None)
+                        .unwrap_or((reg.df_r.max(1) as f64, 1.0));
+                    me_small_ddfs.borrow_mut().push(ddf);
+                    let f_val = (w / (rank as f64)) * sc;
+                    (f_val, crate::regression::f_sf(f_val, rank as f64, ddf))
+                } else {
+                    (w, crate::regression::chi2_sf(w, rank as f64))
+                }
             } else if use_f {
                 let f_val = w / (rank as f64);
                 (f_val, crate::regression::f_sf(f_val, rank as f64, reg.df_r as f64))
@@ -11263,8 +11279,9 @@ impl Interpreter {
             let zt = if se > 0.0 { b / se } else { f64::NAN };
             let df_i = if let Some(mm_ref) = me_small_ref_rt {
                 if let Some(cv) = stored_contrast_vecs.get(i) {
-                    if cv.len() == mm_ref.k_f {
-                        crate::me::mixed::compute_linear_contrast_df(mm_ref, std::slice::from_ref(cv), None)
+                    if cv.len() >= mm_ref.k_f && cv[mm_ref.k_f..].iter().all(|&v| v == 0.0) {
+                        let cv_fe = &cv[..mm_ref.k_f];
+                        crate::me::mixed::compute_linear_contrast_df(mm_ref, std::slice::from_ref(&cv_fe.to_vec()), None)
                             .map(|(d, _)| d)
                             .unwrap_or(100.0)
                     } else {
@@ -11503,8 +11520,9 @@ impl Interpreter {
                     } else if me_small_model.is_some() {
                         if let Some(mm_ref) = me_small_model.as_ref() {
                             if let Some(cv) = stored_contrast_vecs.get(er_idx) {
-                                if cv.len() == mm_ref.k_f {
-                                    let d = crate::me::mixed::compute_linear_contrast_df(mm_ref, std::slice::from_ref(cv), None)
+                                if cv.len() >= mm_ref.k_f && cv[mm_ref.k_f..].iter().all(|&v| v == 0.0) {
+                                    let cv_fe = cv[..mm_ref.k_f].to_vec();
+                                    let d = crate::me::mixed::compute_linear_contrast_df(mm_ref, &[cv_fe], None)
                                         .map(|(dv, _)| dv)
                                         .unwrap_or(100.0);
                                     crate::regression::t_inv_two_sided(alpha, d)
@@ -12075,9 +12093,6 @@ impl Interpreter {
             eform_label = Some("Odds ratio");
         }
         let eform = eform_label.is_some();
-        if main.contains('/') && !main.contains('[') {
-            return Err(rc_err(131, "not possible with test"));
-        }
         let reg = self.active_regression_or_eclass()?;
         let param_names: Vec<String> = reg
             .param_names()
@@ -12100,40 +12115,43 @@ impl Interpreter {
         let (weights, constant) = parse_linear_combination(main.trim(), &param_names)?;
         let (mut res, me_small_df) = if small_opt {
             if let Some(me_m) = self.active_me().cloned().filter(|m| m.df_method.is_some()) {
-                let mut reg_kr = reg.clone();
-                if let Some(ref vkr) = me_m.v_kr {
-                    let n_k = me_m.k_f.min(vkr.len()).min(reg_kr.vcov.len());
-                    for (a, vkr_row) in vkr.iter().enumerate().take(n_k) {
-                        let m_k = me_m.k_f.min(vkr_row.len()).min(reg_kr.vcov[a].len());
-                        for (b, &val) in vkr_row.iter().enumerate().take(m_k) {
-                            reg_kr.vcov[a][b] = val;
+                let fe_only = weights.len() >= me_m.k_f
+                    && weights[me_m.k_f..].iter().all(|&v| v == 0.0);
+                if fe_only {
+                    let mut reg_kr = reg.clone();
+                    if let Some(ref vkr) = me_m.v_kr {
+                        let n_k = me_m.k_f.min(vkr.len()).min(reg_kr.vcov.len());
+                        for (a, vkr_row) in vkr.iter().enumerate().take(n_k) {
+                            let m_k = me_m.k_f.min(vkr_row.len()).min(reg_kr.vcov[a].len());
+                            for (b, &val) in vkr_row.iter().enumerate().take(m_k) {
+                                reg_kr.vcov[a][b] = val;
+                            }
+                            reg_kr.ses[a] = reg_kr.vcov[a][a].max(0.0).sqrt();
                         }
-                        reg_kr.ses[a] = reg_kr.vcov[a][a].max(0.0).sqrt();
                     }
-                }
-                let mut r = compute_lincom(&reg_kr, &weights, constant, level, eform)?;
-                let l_row: Vec<f64> = weights.iter().take(me_m.k_f).copied().collect();
-                let (ddf, _) = if l_row.len() == me_m.k_f {
-                    crate::me::mixed::compute_linear_contrast_df(&me_m, &[l_row], None).unwrap_or((100.0, 1.0))
+                    let mut r = compute_lincom(&reg_kr, &weights, constant, level, eform)?;
+                    let l_row: Vec<f64> = weights.iter().take(me_m.k_f).copied().collect();
+                    let (ddf, _) = crate::me::mixed::compute_linear_contrast_df(&me_m, &[l_row], None)
+                        .unwrap_or((100.0, 1.0));
+                    let alpha = (100.0 - level) / 100.0;
+                    let crit = crate::regression::t_inv_two_sided(alpha, ddf);
+                    let raw_est = if eform { r.estimate.max(1e-300).ln() } else { r.estimate };
+                    let raw_se = if eform { r.se / r.estimate.max(1e-300) } else { r.se };
+                    r.is_t = true;
+                    r.df = Some(ddf.round() as usize);
+                    r.stat = if raw_se > 0.0 { raw_est / raw_se } else { f64::NAN };
+                    r.p_value = if r.stat.is_finite() { crate::regression::t_two_sided_p(r.stat.abs(), ddf) } else { f64::NAN };
+                    if eform {
+                        r.lb = (raw_est - crit * raw_se).exp();
+                        r.ub = (raw_est + crit * raw_se).exp();
+                    } else {
+                        r.lb = raw_est - crit * raw_se;
+                        r.ub = raw_est + crit * raw_se;
+                    }
+                    (r, Some(ddf))
                 } else {
-                    (100.0, 1.0)
-                };
-                let alpha = (100.0 - level) / 100.0;
-                let crit = crate::regression::t_inv_two_sided(alpha, ddf);
-                let raw_est = if eform { r.estimate.max(1e-300).ln() } else { r.estimate };
-                let raw_se = if eform { r.se / r.estimate.max(1e-300) } else { r.se };
-                r.is_t = true;
-                r.df = Some(ddf.round() as usize);
-                r.stat = if raw_se > 0.0 { raw_est / raw_se } else { f64::NAN };
-                r.p_value = if r.stat.is_finite() { crate::regression::t_two_sided_p(r.stat.abs(), ddf) } else { f64::NAN };
-                if eform {
-                    r.lb = (raw_est - crit * raw_se).exp();
-                    r.ub = (raw_est + crit * raw_se).exp();
-                } else {
-                    r.lb = raw_est - crit * raw_se;
-                    r.ub = raw_est + crit * raw_se;
+                    (compute_lincom(&reg, &weights, constant, level, eform)?, None)
                 }
-                (r, Some(ddf))
             } else {
                 (compute_lincom(&reg, &weights, constant, level, eform)?, None)
             }

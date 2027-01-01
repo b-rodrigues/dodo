@@ -3979,7 +3979,9 @@ fn split_top_level_mul_div(expr: &str) -> Vec<(char, String)> {
             }
             '*' | '/' if bdepth == 0 && pdepth == 0 => {
                 let t = cur.trim();
-                if !t.is_empty() {
+                if ch == '/' && t.is_empty() {
+                    cur.push(ch);
+                } else if !t.is_empty() {
                     parts.push((op, t.to_string()));
                     cur.clear();
                     op = ch;

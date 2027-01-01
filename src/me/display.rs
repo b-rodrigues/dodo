@@ -781,7 +781,7 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
         };
         let stat_hdr = if use_t { "t" } else { "z" };
         let p_hdr = if use_t { "P>|t|" } else { "P>|z|" };
-        let v_mat = m.v_kr.as_ref().unwrap_or(&m.vcov);
+        let v_kr_opt = m.v_kr.as_ref();
         if m.coeflegend {
             out.push_str(&format!("{:>14} | {:>11}  Legend\n", "", "Coefficient"));
             out.push_str("---------------+----------------------------------------------------------------\n");
@@ -801,21 +801,34 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 cur_eq = Some(eq.to_string());
             }
             let b_raw = m.b[bi];
+            let v_mat = if bi < m.k_f {
+                v_kr_opt.unwrap_or(&m.vcov)
+            } else {
+                &m.vcov
+            };
             let se_raw = v_mat.get(bi).and_then(|r| r.get(bi)).copied().unwrap_or(0.0).max(0.0).sqrt();
             if m.coeflegend {
                 let leg = if eq.is_empty() { format!("_b[{nm}]") } else { format!("_b[{eq}:{nm}]") };
                 out.push_str(&format!("{:>14} | {}  {leg}\n", nm, fmt_stata_num(b_raw, 11)));
             } else {
-                let z = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
-                let p = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
-                let lo = b_raw - z_crit * se_raw;
-                let hi = b_raw + z_crit * se_raw;
+                let (stat, p, crit) = if bi < m.k_f && use_t {
+                    let df_val = m.df_vec.as_ref().and_then(|v| v.get(bi).copied()).unwrap_or(100.0);
+                    let t = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
+                    let pv = if t.is_finite() { t_two_sided_p(t.abs(), df_val) } else { f64::NAN };
+                    (t, pv, t_inv_two_sided(alpha, df_val))
+                } else {
+                    let z = if se_raw > 0.0 { b_raw / se_raw } else { f64::NAN };
+                    let pv = if z.is_finite() { 2.0 * (1.0 - normal_cdf(z.abs())) } else { f64::NAN };
+                    (z, pv, z_crit)
+                };
+                let lo = b_raw - crit * se_raw;
+                let hi = b_raw + crit * se_raw;
                 out.push_str(&format!(
                     "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
                     nm,
                     fmt_stata_num(b_raw, 11),
                     fmt_stata_num(se_raw, 10),
-                    z,
+                    stat,
                     p,
                     fmt_stata_num(lo, 11),
                     fmt_stata_num(hi, 11),

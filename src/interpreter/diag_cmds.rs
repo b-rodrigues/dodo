@@ -1712,7 +1712,7 @@ impl Interpreter {
             crate::graphics::render_twoway_svg(&series, &x_label, &gopts)?
         };
         self.maybe_save_svg(&svg, saving)?;
-        self.last_graph_svg = Some(svg);
+        self.store_rendered_graph(svg, opts)?;
         if !quiet {
             println!("(qnorm plot rendered; use `graph export file.svg, replace` to save)");
         }

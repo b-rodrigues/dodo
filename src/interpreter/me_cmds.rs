@@ -50,26 +50,25 @@ impl Interpreter {
     }
 
     pub(super) fn build_me_companion_regression(&self, m: &MeFittedModel) -> FittedRegression {
-        let p = if m.cmd == MeCommand::Menl { m.b.len() } else { m.k_f };
+        let p = m.b.len();
         let depvar_col = m.depvar_cols.first().copied().unwrap_or(0);
         let depvar_name = m.depvars.first().cloned().unwrap_or_default();
-        let active_names: Vec<String> = if m.cmd == MeCommand::Menl {
-            (0..p)
-                .map(|i| {
-                    let eq = &m.b_eqs[i];
-                    let nm = &m.b_names[i];
-                    if eq == "/" {
-                        format!("/{nm}")
-                    } else if eq.is_empty() {
-                        nm.clone()
-                    } else {
-                        format!("{eq}:{nm}")
-                    }
-                })
-                .collect()
-        } else {
-            m.b_names.iter().take(p).cloned().collect()
-        };
+        let active_names: Vec<String> = (0..p)
+            .map(|i| {
+                if i < m.k_f && m.cmd != MeCommand::Menl {
+                    return m.b_names[i].clone();
+                }
+                let eq = &m.b_eqs[i];
+                let nm = &m.b_names[i];
+                if eq == "/" {
+                    format!("/{nm}")
+                } else if eq.is_empty() {
+                    nm.clone()
+                } else {
+                    format!("{eq}:{nm}")
+                }
+            })
+            .collect();
         let active_terms: Vec<crate::regression::DesignTerm> = m
             .x_terms
             .iter()
@@ -77,7 +76,7 @@ impl Interpreter {
             .filter(|(j, _)| !m.x_omitted.get(*j).copied().unwrap_or(false))
             .map(|(_, t)| t.clone())
             .collect();
-        let noconstant = !active_names.iter().any(|n| n == "_cons");
+        let noconstant = !active_names.iter().take(m.k_f).any(|n| n == "_cons");
         let coefs: Vec<f64> = m.b.iter().take(p).copied().collect();
         // Keep unadjusted e(V) in companion regression so postestimation commands
         // without `, small` match Stata's unadjusted e(V).
@@ -88,6 +87,7 @@ impl Interpreter {
             }
         }
         let ses: Vec<f64> = (0..p).map(|i| vcov[i][i].max(0.0).sqrt()).collect();
+        let rank = (0..p).filter(|&i| vcov[i][i] > 0.0).count();
         let vce = match m.vce {
             MeVce::Robust => VceMode::Robust,
             MeVce::Cluster => VceMode::Cluster(m.clustvar.clone().unwrap_or_default()),
@@ -129,7 +129,7 @@ impl Interpreter {
             ll_0: m.ll_0,
             chi2: m.chi2,
             r2_p: None,
-            rank: m.b.len(),
+            rank,
             vce,
             n_clust: m.n_clust,
             offset_col: m.offset_col,
@@ -145,10 +145,10 @@ impl Interpreter {
         let mut e_matrices = HashMap::new();
         model.populate_e_results(&mut e_results, &mut e_matrices);
 
-        // Populate `b_coefs` and `se_coefs` using FE (plus full estimation vector names)
+        // Populate `b_coefs` and `se_coefs` using FE (plus full estimation vector names).
+        // Use KR covariance only on the FE subblock `0..k_f`; always keep `model.vcov` for `i >= k_f`.
         let mut b_coefs = HashMap::new();
         let mut se_coefs = HashMap::new();
-        let v_src = model.v_kr.as_ref().unwrap_or(&model.vcov);
         for (i, nm) in model.b_names.iter().enumerate() {
             let eq = &model.b_eqs[i];
             let full_key = if eq.is_empty() {
@@ -159,6 +159,11 @@ impl Interpreter {
                 format!("{eq}:{nm}")
             };
             let val = model.b[i];
+            let v_src = if i < model.k_f {
+                model.v_kr.as_ref().unwrap_or(&model.vcov)
+            } else {
+                &model.vcov
+            };
             let se = v_src
                 .get(i)
                 .and_then(|r| r.get(i))
@@ -210,65 +215,7 @@ impl Interpreter {
         }
 
         // Build r(table)
-        let k = model.b.len();
-        let alpha = (100.0 - model.level) / 100.0;
-        let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
-        let mut rt_data = vec![0.0; 9 * k];
-        for j in 0..k {
-            let bj = model.b[j];
-            let sej = v_src
-                .get(j)
-                .and_then(|r| r.get(j))
-                .copied()
-                .unwrap_or(0.0)
-                .max(0.0)
-                .sqrt();
-            let (stat, pval, crit, dfv) = if j < model.k_f && model.df_method.is_some() {
-                let df = model
-                    .df_vec
-                    .as_ref()
-                    .and_then(|v| v.get(j).copied())
-                    .unwrap_or(100.0);
-                let t = if sej > 0.0 { bj / sej } else { f64::NAN };
-                let p = if t.is_finite() {
-                    t_two_sided_p(t.abs(), df)
-                } else {
-                    f64::NAN
-                };
-                (t, p, t_inv_two_sided(alpha, df), df)
-            } else {
-                let z = if sej > 0.0 { bj / sej } else { f64::NAN };
-                let p = if z.is_finite() {
-                    2.0 * (1.0 - normal_cdf(z.abs()))
-                } else {
-                    f64::NAN
-                };
-                (z, p, z_crit, f64::NAN)
-            };
-            rt_data[j] = bj;
-            rt_data[k + j] = sej;
-            rt_data[2 * k + j] = stat;
-            rt_data[3 * k + j] = pval;
-            rt_data[4 * k + j] = bj - crit * sej;
-            rt_data[5 * k + j] = bj + crit * sej;
-            rt_data[6 * k + j] = dfv;
-            rt_data[7 * k + j] = crit;
-            rt_data[8 * k + j] = if model.show_eform { 1.0 } else { 0.0 };
-        }
-        let rtable = crate::matrix::StataMatrix {
-            rows: 9,
-            cols: k,
-            data: rt_data,
-            row_names: vec![
-                "b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform",
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect(),
-            col_names: model.b_names.clone(),
-            row_eqs: vec![String::new(); 9],
-            col_eqs: model.b_eqs.clone(),
-        };
+        let rtable = build_me_r_table(&model);
 
         let companion = self.build_me_companion_regression(&model);
         self.clear_other_estimation_states_for_me();
@@ -331,6 +278,7 @@ impl Interpreter {
             if !quiet {
                 print!("{}", format_me_output(&disp, self.dataset.as_ref()));
             }
+            self.r_matrices.insert("table".to_string(), build_me_r_table(&disp));
             return Ok(());
         }
 
@@ -360,25 +308,25 @@ impl Interpreter {
         } else {
             None
         };
-        let re_w_expr = parsed
-            .re_levels
-            .first()
-            .and_then(|sp| sp.pweight.as_deref().or(sp.fweight.as_deref()).or(sp.iweight.as_deref()));
-        let re_weights_opt = if let Some(wexpr) = re_w_expr {
-            let mut ws = Vec::with_capacity(dataset.row_count());
-            for r in 0..dataset.row_count() {
-                let env = crate::expression::EvalEnv::row(dataset, r, &self.options.username, &self.cwd);
-                match crate::expression::evaluate(wexpr, &env) {
-                    Ok(Cell::Number(v)) if v.is_finite() => ws.push(Some(v)),
-                    Ok(Cell::Missing | Cell::ExtendedMissing(_)) => ws.push(None),
-                    Ok(_) => return Err(rc_err(109, format!("type mismatch in weight '{wexpr}'"))),
-                    Err(e) => return Err(e),
+        let mut re_weights_by_eq: Vec<Option<Vec<Option<f64>>>> = Vec::with_capacity(parsed.re_levels.len());
+        for sp in &parsed.re_levels {
+            let re_w_expr = sp.pweight.as_deref().or(sp.fweight.as_deref()).or(sp.iweight.as_deref());
+            if let Some(wexpr) = re_w_expr {
+                let mut ws = Vec::with_capacity(dataset.row_count());
+                for r in 0..dataset.row_count() {
+                    let env = crate::expression::EvalEnv::row(dataset, r, &self.options.username, &self.cwd);
+                    match crate::expression::evaluate(wexpr, &env) {
+                        Ok(Cell::Number(v)) if v.is_finite() => ws.push(Some(v)),
+                        Ok(Cell::Missing | Cell::ExtendedMissing(_)) => ws.push(None),
+                        Ok(_) => return Err(rc_err(109, format!("type mismatch in weight '{wexpr}'"))),
+                        Err(e) => return Err(e),
+                    }
                 }
+                re_weights_by_eq.push(Some(ws));
+            } else {
+                re_weights_by_eq.push(None);
             }
-            Some(ws)
-        } else {
-            None
-        };
+        }
 
         let model = match cmd {
             MeCommand::Mixed => fit_mixed_model(
@@ -388,7 +336,8 @@ impl Interpreter {
                 &self.matrices,
                 &cmdline,
                 fe_weights_opt.as_deref(),
-                re_weights_opt.as_deref(),
+                &re_weights_by_eq,
+                None,
             )?,
             MeCommand::Meglm
             | MeCommand::Melogit
@@ -408,7 +357,7 @@ impl Interpreter {
                 &self.constraints,
                 &cmdline,
                 fe_weights_opt.as_deref(),
-                re_weights_opt.as_deref(),
+                &re_weights_by_eq,
                 None,
             )?,
             _ => {
@@ -435,6 +384,7 @@ impl Interpreter {
         strata: Option<&str>,
         w1_svy: Option<&str>,
         w2_svy: Option<&str>,
+        subpop_mask: Option<&[bool]>,
         quiet: bool,
     ) -> Result<(), String> {
         let parsed = parse_me_command(cmd, rest, self.level, split_qualifiers)?;
@@ -507,19 +457,48 @@ impl Interpreter {
             strata_col,
             psu_keys,
             strata_keys,
+            subpop_mask: subpop_mask.map(|s| s.to_vec()),
         };
+        let mut re_weights_by_eq: Vec<Option<Vec<Option<f64>>>> = vec![None; parsed.re_levels.len()];
+        if let Some(rw) = re_w {
+            if !re_weights_by_eq.is_empty() {
+                re_weights_by_eq[0] = Some(rw);
+            } else {
+                re_weights_by_eq.push(Some(rw));
+            }
+        }
         let cmdline = format!("svy: {} {}", cmd.as_str(), rest.trim());
-        let model = fit_glmm_model(
-            dataset,
-            &parsed,
-            &sample_mask,
-            &self.matrices,
-            &self.constraints,
-            &cmdline,
-            fe_w.as_deref(),
-            re_w.as_deref(),
-            Some(&svy_info),
-        )?;
+        let mut model = if cmd == MeCommand::Mixed {
+            fit_mixed_model(
+                dataset,
+                &parsed,
+                &sample_mask,
+                &self.matrices,
+                &cmdline,
+                fe_w.as_deref(),
+                &re_weights_by_eq,
+                Some(&svy_info),
+            )?
+        } else {
+            fit_glmm_model(
+                dataset,
+                &parsed,
+                &sample_mask,
+                &self.matrices,
+                &self.constraints,
+                &cmdline,
+                fe_w.as_deref(),
+                &re_weights_by_eq,
+                Some(&svy_info),
+            )?
+        };
+        if let Some(sw) = if w2_svy.is_some() { w2_svy } else { w1_svy } {
+            model.wtype = Some("pweight".to_string());
+            model.wexp = Some(format!("= {sw}"));
+        }
+        if let (Some(sw1), Some(_)) = (w1_svy, w2_svy) {
+            model.higher_weights = vec![("pweight".to_string(), sw1.to_string())];
+        }
         if !quiet {
             print!("{}", format_me_output(&model, self.dataset.as_ref()));
         }
@@ -674,37 +653,20 @@ impl Interpreter {
                 return Err(rc_err(301, "last estimates not from menl"));
             }
             m.level = parsed.level;
-            let opt_low = rest.to_ascii_lowercase();
-            if opt_low.contains("std") {
-                m.show_variance = false;
-            } else if opt_low.contains("var") {
-                m.show_variance = true;
+            if let Some(sv) = parsed.show_variance_explicit {
+                m.show_variance = sv;
             }
-            m.nofetable = false;
-            m.noretable = false;
-            m.coeflegend = false;
-            m.estmetric = false;
-            m.notable = false;
-            m.noheader = false;
-            for tok in split_option_tokens(rest.trim_start_matches(',').trim()) {
-                let tl = tok.trim().to_ascii_lowercase();
-                if tl == "nofetable" {
-                    m.nofetable = true;
-                } else if tl == "noretable" {
-                    m.noretable = true;
-                } else if tl == "coeflegend" || tl == "coefl" {
-                    m.coeflegend = true;
-                } else if tl == "estmetric" || tl == "estm" {
-                    m.estmetric = true;
-                } else if tl == "notable" {
-                    m.notable = true;
-                } else if tl == "noheader" {
-                    m.noheader = true;
-                }
-            }
+            m.nofetable = parsed.nofetable;
+            m.noretable = parsed.noretable;
+            m.coeflegend = parsed.coeflegend;
+            m.estmetric = parsed.estmetric;
+            m.notable = parsed.notable;
+            m.noheader = parsed.noheader;
+            m.nogroup = parsed.nogroup;
             if !quiet {
                 print!("{}", format_me_output(&m, self.dataset.as_ref()));
             }
+            self.r_matrices.insert("table".to_string(), build_me_r_table(&m));
             return Ok(());
         }
         let ds = self
@@ -768,6 +730,7 @@ impl Interpreter {
                     ds_ref,
                     crate::me::menl::MenlPredictMode::NamedExpr(ref_nm.clone()),
                     None,
+                    false,
                 )?;
                 let cells: Vec<Cell> = vals
                     .into_iter()
@@ -927,11 +890,22 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["outcome", "out"]) {
                 let t = inner.trim();
                 if let Some(rest_num) = t.strip_prefix('#') {
-                    if let Ok(idx) = rest_num.parse::<usize>() {
-                        outcome_idx = Some(idx.saturating_sub(1));
+                    let idx = rest_num
+                        .parse::<usize>()
+                        .map_err(|_| rc_err(198, format!("invalid outcome({t})")))?;
+                    if idx == 0 || (!model.categories.is_empty() && idx > model.categories.len()) {
+                        return Err(rc_err(303, format!("outcome({t}) not found")));
                     }
+                    outcome_idx = Some(idx - 1);
                 } else if let Ok(ov) = t.parse::<f64>() {
-                    outcome_idx = model.categories.iter().position(|&c| (c - ov).abs() < 1e-12);
+                    let pos = model
+                        .categories
+                        .iter()
+                        .position(|&c| (c - ov).abs() < 1e-12)
+                        .ok_or_else(|| rc_err(303, format!("outcome({t}) not found")))?;
+                    outcome_idx = Some(pos);
+                } else {
+                    return Err(rc_err(198, format!("invalid outcome({t})")));
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["reses"]) {
                 is_reses = true;
@@ -951,6 +925,24 @@ impl Interpreter {
 
         // Handle `menl` nonlinear predictions
         if model.cmd == MeCommand::Menl {
+            if is_stdp
+                || is_xb
+                || is_eta
+                || is_mu
+                || is_anscombe
+                || is_pearson
+                || is_deviance
+                || is_mean
+                || is_median
+                || is_surv
+                || is_hazard
+                || pr_bounds.is_some()
+                || e_bounds.is_some()
+                || ystar_bounds.is_some()
+                || is_reses
+            {
+                return Err(rc_err(198, "predict option not allowed after menl"));
+            }
             let st = model
                 .menl_state
                 .as_ref()
@@ -1000,7 +992,13 @@ impl Interpreter {
             } else {
                 crate::me::menl::MenlPredictMode::Yhat
             };
-            let vals = crate::me::menl::predict_menl_vec(st, ds_ref, mode, relevel.as_deref())?;
+            let vals = crate::me::menl::predict_menl_vec(
+                st,
+                ds_ref,
+                mode,
+                relevel.as_deref(),
+                cond_mode == GlmmCondMode::FixedOnly,
+            )?;
             let cells: Vec<Cell> = vals
                 .into_iter()
                 .enumerate()
@@ -1028,6 +1026,9 @@ impl Interpreter {
 
         // Handle GLMM / Censored / Survival predictions cleanly
         if model.glmm_cache.is_some() {
+            if is_fitted || is_resid || is_rstd {
+                return Err(rc_err(198, "predict option not allowed after this command"));
+            }
             let glmm_mode = if is_reffects {
                 GlmmPredictMode::Reffects { use_modes, relevel: relevel.clone() }
             } else if let Some((lo, hi)) = pr_bounds {
@@ -1149,6 +1150,21 @@ impl Interpreter {
             return Ok(());
         }
 
+        if is_eta
+            || is_mu
+            || is_anscombe
+            || is_pearson
+            || is_deviance
+            || is_mean
+            || is_median
+            || is_surv
+            || is_hazard
+            || pr_bounds.is_some()
+            || e_bounds.is_some()
+            || ystar_bounds.is_some()
+        {
+            return Err(rc_err(198, "predict option not allowed after mixed"));
+        }
         let relevel_for_se = relevel.clone();
         let mode = if is_reffects {
             MixedPredictMode::Reffects { relevel }
@@ -1267,9 +1283,14 @@ impl Interpreter {
         };
         let p = model.k_f;
         let q = l_mat.len();
-        if q == 0 || l_mat[0].len() != p {
+        if q == 0 || l_mat[0].len() < p {
             return Ok(None);
         }
+        if l_mat.iter().any(|r| r.len() > p && r[p..].iter().any(|&v| v != 0.0)) {
+            return Ok(None);
+        }
+        let l_fe: Vec<Vec<f64>> = l_mat.iter().map(|r| r[..p].to_vec()).collect();
+        let l_mat = l_fe.as_slice();
         let v_use = model.v_kr.as_ref().unwrap_or(&model.vcov);
         let mut lb = vec![0.0; q];
         for i in 0..q {
@@ -1463,6 +1484,7 @@ impl Interpreter {
             MenlPred,
             Eta,
         }
+        let mut ordinal_all_outcomes = false;
         let pred_kind = if m.cmd == MeCommand::Menl {
             MarginsMePred::MenlPred
         } else if matches!(m.cmd, MeCommand::Metobit | MeCommand::Meintreg) {
@@ -1492,30 +1514,43 @@ impl Interpreter {
                 MarginsMePred::Eta
             } else {
                 let fixedonly = p_low.contains("fixedonly") || p_low.contains("fixed");
-                let mut outcome_idx = 0usize;
+                let mut outcome_idx: Option<usize> = None;
                 for tok in split_option_tokens(&pred_raw) {
                     if let Some(oi) = parse_paren_option(&tok, &["outcome", "out"]) {
                         let t = oi.trim();
                         if let Some(rest_num) = t.strip_prefix('#') {
-                            if let Ok(v) = rest_num.parse::<usize>() {
-                                outcome_idx = v.saturating_sub(1);
+                            let v = rest_num
+                                .parse::<usize>()
+                                .map_err(|_| rc_err(198, format!("invalid outcome({t})")))?;
+                            if v == 0 || (!m.categories.is_empty() && v > m.categories.len()) {
+                                return Err(rc_err(303, format!("outcome({t}) not found")));
                             }
+                            outcome_idx = Some(v - 1);
                         } else if let Ok(v) = t.parse::<f64>() {
-                            outcome_idx = m
+                            let pos = m
                                 .categories
                                 .iter()
                                 .position(|&c| (c - v).abs() < 1e-9)
-                                .unwrap_or(0);
+                                .ok_or_else(|| rc_err(303, format!("outcome({t}) not found")))?;
+                            outcome_idx = Some(pos);
+                        } else {
+                            return Err(rc_err(198, format!("invalid outcome({t})")));
                         }
                     }
                 }
-                MarginsMePred::GlmmMu { outcome_idx, fixedonly }
+                if outcome_idx.is_none() && m.family == crate::me::MeFamily::Ordinal && m.categories.len() > 1 {
+                    ordinal_all_outcomes = true;
+                }
+                MarginsMePred::GlmmMu {
+                    outcome_idx: outcome_idx.unwrap_or(0),
+                    fixedonly,
+                }
             }
         } else {
             MarginsMePred::Eta
         };
 
-        // Estimation sample rows
+        // Estimation sample rows + per-row weights (for fw/pw/iw/svy models)
         let q_mask = self.selected_mask(ds, &quals)?;
         let rows: Vec<usize> = (0..ds.row_count())
             .filter(|&r| q_mask.get(r).copied().unwrap_or(false) && m.sample_mask.get(r).copied().unwrap_or(false))
@@ -1523,102 +1558,40 @@ impl Interpreter {
         if rows.is_empty() {
             return Err(rc_err(2000, "no observations"));
         }
-
-        // Helper: exact marginal RE variance for a row (handles random slopes, Unstructured, Exchangeable, Fixed, r_factor, dropped implicit _cons)
-        let eval_row_re_var = |row_buf: &[Cell], params: &[f64]| -> f64 {
-            let mut v_re = 0.0;
-            for (eq_idx, blk) in m.re_covs.iter().enumerate() {
-                if blk.is_r_factor {
-                    if let Some(&bi) = blk.b_indices.first() {
-                        v_re += (2.0 * params[bi]).exp();
-                    }
-                    continue;
-                }
-                let q = blk.cov_mat.len();
-                if q == 0 {
-                    continue;
-                }
-                let mut zv: Vec<f64> = m
-                    .re_terms
-                    .get(eq_idx)
-                    .map(|ts| ts.iter().map(|t| t.eval(row_buf).unwrap_or(0.0)).collect())
-                    .unwrap_or_default();
-                let has_cons = m
-                    .re_term_names
-                    .get(eq_idx)
-                    .and_then(|ns| ns.last())
-                    .map(|s| s.as_str())
-                    == Some("_cons");
-                if has_cons {
-                    zv.push(1.0);
-                }
-                let mut g = vec![vec![0.0; q]; q];
-                match blk.cov_type {
-                    crate::me::ReCovType::Identity => {
-                        if let Some(&bi) = blk.b_indices.first() {
-                            let s2 = (2.0 * params[bi]).exp();
-                            for d in 0..q {
-                                g[d][d] = s2;
-                            }
-                        }
-                    }
-                    crate::me::ReCovType::Independent => {
-                        for d in 0..q.min(blk.b_indices.len()) {
-                            g[d][d] = (2.0 * params[blk.b_indices[d]]).exp();
-                        }
-                    }
-                    crate::me::ReCovType::Exchangeable => {
-                        if blk.b_indices.len() >= 2 {
-                            let s2 = (2.0 * params[blk.b_indices[0]]).exp();
-                            let rho = params[blk.b_indices[1]].tanh();
-                            for a in 0..q {
-                                for b in 0..q {
-                                    g[a][b] = if a == b { s2 } else { s2 * rho };
-                                }
-                            }
-                        }
-                    }
-                    crate::me::ReCovType::Unstructured => {
-                        let sds: Vec<f64> = (0..q)
-                            .map(|d| blk.b_indices.get(d).map(|&bi| params[bi].exp()).unwrap_or(0.0))
-                            .collect();
-                        for d in 0..q {
-                            g[d][d] = sds[d] * sds[d];
-                        }
-                        let mut k = q;
-                        for a in 0..q {
-                            for b in (a + 1)..q {
-                                if let Some(&bi) = blk.b_indices.get(k) {
-                                    let cv = sds[a] * sds[b] * params[bi].tanh();
-                                    g[a][b] = cv;
-                                    g[b][a] = cv;
-                                }
-                                k += 1;
-                            }
-                        }
-                    }
-                    crate::me::ReCovType::Fixed(_) => {
-                        for a in 0..q {
-                            for b in 0..q {
-                                g[a][b] = blk.cov_mat[a][b];
-                            }
-                        }
-                    }
-                    _ => {
-                        for a in 0..q {
-                            for b in 0..q {
-                                g[a][b] = blk.cov_mat[a][b];
-                            }
-                        }
-                    }
-                }
-                for a in 0..zv.len().min(q) {
-                    for b in 0..zv.len().min(q) {
-                        v_re += zv[a] * g[a][b] * zv[b];
+        let mut row_w = vec![1.0_f64; rows.len()];
+        let is_fw_margins = matches!(m.wtype.as_deref(), Some("fweight"))
+            || m.higher_weights.iter().any(|(wt, _)| wt == "fweight");
+        if let Some(ref we) = m.wexp {
+            let expr = we.trim().trim_start_matches('=').trim();
+            for (idx, &r) in rows.iter().enumerate() {
+                let env = crate::expression::EvalEnv::row(ds, r, &self.options.username, &self.cwd);
+                if let Ok(Cell::Number(v)) = crate::expression::evaluate(expr, &env) {
+                    if v.is_finite() && v > 0.0 {
+                        row_w[idx] *= v;
                     }
                 }
             }
-            v_re.max(0.0)
+        }
+        for (_, wexpr) in &m.higher_weights {
+            for (idx, &r) in rows.iter().enumerate() {
+                let env = crate::expression::EvalEnv::row(ds, r, &self.options.username, &self.cwd);
+                if let Ok(Cell::Number(v)) = crate::expression::evaluate(wexpr, &env) {
+                    if v.is_finite() && v > 0.0 {
+                        row_w[idx] *= v;
+                    }
+                }
+            }
+        }
+        let w_sum: f64 = row_w.iter().sum::<f64>().max(1e-30);
+        let n_obs_disp: usize = if is_fw_margins {
+            w_sum.round() as usize
+        } else {
+            rows.len()
+        };
+
+        // Helper: exact marginal RE variance for a row (shared with `exec_stcurve`)
+        let eval_row_re_var = |row_buf: &[Cell], params: &[f64]| -> f64 {
+            eval_me_row_re_var(&m, row_buf, params)
         };
 
         let active_terms: Vec<&crate::regression::DesignTerm> = m
@@ -1688,7 +1661,8 @@ impl Interpreter {
                 MarginsMePred::SurvMedian => {
                     let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
                     let dist = m.surv_dist.unwrap_or(crate::me::MeSurvDist::Weibull);
-                    crate::me::glmm::surv_cond_median(dist, m.surv_aft, xb, &aux_v)
+                    let sd_re = v_re.max(0.0).sqrt();
+                    crate::me::glmm::surv_marg_median(dist, m.surv_aft, xb, sd_re, &aux_v, &gh_z, &gh_w)
                 }
                 MarginsMePred::SurvProb | MarginsMePred::SurvHazard => {
                     let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
@@ -1736,17 +1710,62 @@ impl Interpreter {
             }
         };
 
-        let eval_mean_override = |b_vec: &[f64], overrides: &[(usize, f64)]| -> f64 {
-            if matches!(pred_kind, MarginsMePred::MenlPred) {
+        let eval_mean_override_pk = |pk: MarginsMePred, b_vec: &[f64], overrides: &[(usize, f64)]| -> f64 {
+            if matches!(pk, MarginsMePred::MenlPred) {
                 if let Some(ref st) = m.menl_state {
                     return crate::me::menl::eval_menl_fixed_mean(st, ds, &rows, b_vec, overrides);
                 }
             }
             let s: f64 = rows
                 .iter()
-                .map(|&r| eval_row_with_overrides(r, b_vec, overrides))
+                .zip(row_w.iter())
+                .map(|(&r, &w)| {
+                    let v = match pk {
+                        MarginsMePred::GlmmMu { outcome_idx, fixedonly } => {
+                            let mut row_buf = ds.rows[r].clone();
+                            for &(col, val) in overrides {
+                                row_buf[col] = Cell::Number(val);
+                            }
+                            let mut xb = 0.0;
+                            for (k, t) in active_terms.iter().enumerate() {
+                                xb += t.eval(&row_buf).unwrap_or(0.0) * b_vec[k];
+                            }
+                            if active_has_cons {
+                                xb += b_vec[active_terms.len()];
+                            }
+                            if let Some(oc) = m.offset_col {
+                                if let Some(ov) = row_buf[oc].as_number() {
+                                    xb += if m.offset_is_log { ov.max(1e-30).ln() } else { ov };
+                                }
+                            }
+                            let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
+                            let n_t = if m.family == crate::me::MeFamily::Binomial {
+                                bin_col.and_then(|c| row_buf[c].as_number()).or(bin_const).unwrap_or(1.0).max(1.0)
+                            } else {
+                                1.0
+                            };
+                            let vr = if fixedonly { 0.0 } else { eval_row_re_var(&row_buf, b_vec) };
+                            crate::me::glmm::eval_glmm_marginal_mu(
+                                m.family,
+                                m.link,
+                                xb,
+                                vr,
+                                n_t,
+                                &aux_v,
+                                Some(outcome_idx),
+                                &gh_z,
+                                &gh_w,
+                            )
+                        }
+                        _ => eval_row_with_overrides(r, b_vec, overrides),
+                    };
+                    w * v
+                })
                 .sum();
-            s / rows.len() as f64
+            s / w_sum
+        };
+        let eval_mean_override = |b_vec: &[f64], overrides: &[(usize, f64)]| -> f64 {
+            eval_mean_override_pk(pred_kind, b_vec, overrides)
         };
 
         let eval_mean_deriv = |b_vec: &[f64], base_ov: &[(usize, f64)], col: usize| -> f64 {
@@ -1756,8 +1775,8 @@ impl Interpreter {
                 }
             }
             let mut sum = 0.0;
-            let mut cnt = 0usize;
-            for &r in &rows {
+            let mut w_tot = 0.0;
+            for (&r, &w) in rows.iter().zip(row_w.iter()) {
                 let x_cur = base_ov
                     .iter()
                     .find(|&&(c, _)| c == col)
@@ -1775,10 +1794,10 @@ impl Interpreter {
                 ov_m.push((col, xv - h));
                 let fp = eval_row_with_overrides(r, b_vec, &ov_p);
                 let fm = eval_row_with_overrides(r, b_vec, &ov_m);
-                sum += (fp - fm) / (2.0 * h);
-                cnt += 1;
+                sum += w * (fp - fm) / (2.0 * h);
+                w_tot += w;
             }
-            if cnt > 0 { sum / cnt as f64 } else { f64::NAN }
+            if w_tot > 0.0 { sum / w_tot } else { f64::NAN }
         };
 
         // Expand `at_groups` into a flat list of scenario overrides (each `at()` clause is a separate scenario block).
@@ -1902,9 +1921,56 @@ impl Interpreter {
                         }
                     }
                     uniq.sort_by(|a, b| a.total_cmp(b));
-                    let base = uniq.first().copied().unwrap_or(0.0);
+                    let vn_low = vn.to_ascii_lowercase();
+                    let suffix = format!(".{vn_low}");
+                    let model_base = m
+                        .fe_names
+                        .iter()
+                        .enumerate()
+                        .find_map(|(fi, nm)| {
+                            if !m.x_omitted.get(fi).copied().unwrap_or(false) || nm.contains('#') {
+                                return None;
+                            }
+                            let nl = nm.to_ascii_lowercase();
+                            let rest_nm = nl.strip_suffix(&suffix)?;
+                            let num_s = rest_nm
+                                .strip_suffix("bn")
+                                .or_else(|| rest_nm.strip_suffix('b'))?;
+                            num_s.parse::<f64>().ok()
+                        })
+                        .or_else(|| {
+                            // `expand_single_factor` omits the base level entirely from `fe_names`
+                            // rather than emitting `{lvl}b.{var}`, so infer the base as the sample
+                            // level missing from the main-effect `{lvl}.{var}` entries in `fe_names`.
+                            let in_fe: Vec<f64> = m
+                                .fe_names
+                                .iter()
+                                .filter(|nm| !nm.contains('#'))
+                                .filter_map(|nm| {
+                                    let nl = nm.to_ascii_lowercase();
+                                    let rest_nm = nl.strip_suffix(&suffix)?;
+                                    let num_s = rest_nm
+                                        .strip_suffix("bn")
+                                        .or_else(|| rest_nm.strip_suffix('b'))
+                                        .unwrap_or(rest_nm);
+                                    num_s.parse::<f64>().ok()
+                                })
+                                .collect();
+                            if in_fe.is_empty() {
+                                return None;
+                            }
+                            uniq.iter()
+                                .copied()
+                                .find(|&u| !in_fe.iter().any(|&f| (f - u).abs() < 1e-9))
+                        });
+                    let base = model_base
+                        .filter(|&bv| uniq.iter().any(|&u| (u - bv).abs() < 1e-9))
+                        .unwrap_or_else(|| uniq.first().copied().unwrap_or(0.0));
                     for (at_lbl, at_ov) in &at_scenarios {
-                        for &lvl in uniq.iter().skip(1) {
+                        for &lvl in &uniq {
+                            if (lvl - base).abs() < 1e-9 {
+                                continue;
+                            }
                             let eval_fn = |bv: &[f64]| {
                                 let mut ov_hi = at_ov.clone();
                                 let mut ov_lo = at_ov.clone();
@@ -2102,6 +2168,24 @@ impl Interpreter {
                 ests.push(est);
                 grads.push(g);
             }
+        } else if ordinal_all_outcomes {
+            let fixedonly = p_low.contains("fixedonly") || p_low.contains("fixed");
+            for k_out in 0..m.categories.len() {
+                let pk = MarginsMePred::GlmmMu { outcome_idx: k_out, fixedonly };
+                let est = eval_mean_override_pk(pk, &m.b, &[]);
+                let mut g = vec![0.0; k_b];
+                for j in 0..k_b {
+                    let mut bp = m.b.clone();
+                    let mut bm = m.b.clone();
+                    bp[j] += h_vec[j];
+                    bm[j] -= h_vec[j];
+                    g[j] = (eval_mean_override_pk(pk, &bp, &[]) - eval_mean_override_pk(pk, &bm, &[]))
+                        / (2.0 * h_vec[j]);
+                }
+                labels.push(format!("{}._predict", k_out + 1));
+                ests.push(est);
+                grads.push(g);
+            }
         } else {
             let est = eval_mean_override(&m.b, &[]);
             let mut g = vec![0.0; k_b];
@@ -2166,7 +2250,7 @@ impl Interpreter {
             println!(
                 "{:<48} Number of obs = {:>10}",
                 if is_dydx { "Average marginal effects" } else { "Predictive margins" },
-                rows.len()
+                n_obs_disp
             );
             println!("--------------------------------------------------------------------------------");
             println!(
@@ -2254,7 +2338,7 @@ impl Interpreter {
         };
         self.r_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
         self.r_results.insert("level".to_string(), Cell::Number(level));
-        self.r_results.insert("N".to_string(), Cell::Number(rows.len() as f64));
+        self.r_results.insert("N".to_string(), Cell::Number(n_obs_disp as f64));
         self.r_matrices.insert("b".to_string(), r_b.clone());
         self.r_matrices.insert("V".to_string(), r_v.clone());
         self.r_matrices.insert("table".to_string(), r_table);
@@ -2389,15 +2473,6 @@ impl Interpreter {
             && !m.x_omitted.get(m.x_terms.len()).copied().unwrap_or(false);
         let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| m.b[bi]).collect();
         let dist = m.surv_dist.unwrap_or(crate::me::MeSurvDist::Weibull);
-        let mut v_re = 0.0;
-        for blk in &m.re_covs {
-            if let Some(pos) = blk.term_names.iter().position(|tn| tn == "_cons") {
-                if let Some(&bi) = blk.b_indices.get(pos) {
-                    v_re += (2.0 * m.b[bi]).exp();
-                }
-            }
-        }
-        let sd_re = v_re.max(0.0).sqrt();
         let (gh_z, gh_w) = crate::erm::gauss_hermite_prob(15);
         let n_grid = 100usize;
         let ts: Vec<f64> = (0..n_grid)
@@ -2408,10 +2483,9 @@ impl Interpreter {
             let mut r_use = mean_row.clone();
             let mut lbl_parts = Vec::new();
             for (vn, vv) in pairs {
-                if let Ok(col) = ds.column_index(vn) {
-                    r_use[col] = Cell::Number(*vv);
-                    lbl_parts.push(format!("{vn}={vv}"));
-                }
+                let col = ds.column_index(vn)?;
+                r_use[col] = Cell::Number(*vv);
+                lbl_parts.push(format!("{vn}={vv}"));
             }
             let mut xb = 0.0;
             for (k, t) in active_terms.iter().enumerate() {
@@ -2420,6 +2494,12 @@ impl Interpreter {
             if active_has_cons {
                 xb += m.b[active_terms.len()];
             }
+            if let Some(oc) = m.offset_col {
+                if let Some(ov) = r_use[oc].as_number() {
+                    xb += if m.offset_is_log { ov.max(1e-30).ln() } else { ov };
+                }
+            }
+            let sd_re = eval_me_row_re_var(&m, &r_use, &m.b).max(0.0).sqrt();
             let ys: Vec<f64> = ts
                 .iter()
                 .map(|&t| {
@@ -2454,6 +2534,178 @@ impl Interpreter {
         }
         Ok(())
     }
+}
+
+fn build_me_r_table(model: &MeFittedModel) -> crate::matrix::StataMatrix {
+    let k = model.b.len();
+    let alpha = (100.0 - model.level) / 100.0;
+    let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
+    let use_t_global = model.df_method.is_some() && !model.show_eform;
+    let mut rt_data = vec![0.0; 9 * k];
+    for j in 0..k {
+        let bj = model.b[j];
+        let v_src = if j < model.k_f {
+            model.v_kr.as_ref().unwrap_or(&model.vcov)
+        } else {
+            &model.vcov
+        };
+        let sej = v_src
+            .get(j)
+            .and_then(|r| r.get(j))
+            .copied()
+            .unwrap_or(0.0)
+            .max(0.0)
+            .sqrt();
+        let is_fe = j < model.k_f;
+        let (stat, pval, crit, dfv) = if is_fe && use_t_global {
+            let df = model
+                .df_vec
+                .as_ref()
+                .and_then(|v| v.get(j).copied())
+                .unwrap_or(100.0);
+            let t = if sej > 0.0 { bj / sej } else { f64::NAN };
+            let p = if t.is_finite() {
+                t_two_sided_p(t.abs(), df)
+            } else {
+                f64::NAN
+            };
+            (t, p, t_inv_two_sided(alpha, df), df)
+        } else {
+            let z = if sej > 0.0 { bj / sej } else { f64::NAN };
+            let p = if z.is_finite() {
+                2.0 * (1.0 - normal_cdf(z.abs()))
+            } else {
+                f64::NAN
+            };
+            (z, p, z_crit, f64::NAN)
+        };
+        let (b_o, se_o, ll_o, ul_o, ef_flag) = if is_fe && model.show_eform {
+            let eb = bj.exp();
+            (eb, eb * sej, (bj - crit * sej).exp(), (bj + crit * sej).exp(), 1.0)
+        } else {
+            (bj, sej, bj - crit * sej, bj + crit * sej, 0.0)
+        };
+        rt_data[j] = b_o;
+        rt_data[k + j] = se_o;
+        rt_data[2 * k + j] = stat;
+        rt_data[3 * k + j] = pval;
+        rt_data[4 * k + j] = ll_o;
+        rt_data[5 * k + j] = ul_o;
+        rt_data[6 * k + j] = dfv;
+        rt_data[7 * k + j] = crit;
+        rt_data[8 * k + j] = ef_flag;
+    }
+    crate::matrix::StataMatrix {
+        rows: 9,
+        cols: k,
+        data: rt_data,
+        row_names: vec![
+            "b",
+            "se",
+            if use_t_global { "t" } else { "z" },
+            "pvalue",
+            "ll",
+            "ul",
+            "df",
+            "crit",
+            "eform",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        col_names: model.b_names.clone(),
+        row_eqs: vec![String::new(); 9],
+        col_eqs: model.b_eqs.clone(),
+    }
+}
+
+fn eval_me_row_re_var(m: &MeFittedModel, row_buf: &[Cell], params: &[f64]) -> f64 {
+    let mut v_re = 0.0;
+    for (eq_idx, blk) in m.re_covs.iter().enumerate() {
+        if blk.is_r_factor {
+            if let Some(&bi) = blk.b_indices.first() {
+                v_re += (2.0 * params[bi]).exp();
+            }
+            continue;
+        }
+        let q = blk.cov_mat.len();
+        if q == 0 {
+            continue;
+        }
+        let mut zv: Vec<f64> = m
+            .re_terms
+            .get(eq_idx)
+            .map(|ts| ts.iter().map(|t| t.eval(row_buf).unwrap_or(0.0)).collect())
+            .unwrap_or_default();
+        let has_cons = m
+            .re_term_names
+            .get(eq_idx)
+            .and_then(|ns| ns.last())
+            .map(|s| s.as_str())
+            == Some("_cons");
+        if has_cons {
+            zv.push(1.0);
+        }
+        let mut g = vec![vec![0.0; q]; q];
+        match blk.cov_type {
+            crate::me::ReCovType::Identity => {
+                if let Some(&bi) = blk.b_indices.first() {
+                    let s2 = (2.0 * params[bi]).exp();
+                    for d in 0..q {
+                        g[d][d] = s2;
+                    }
+                }
+            }
+            crate::me::ReCovType::Independent => {
+                for d in 0..q.min(blk.b_indices.len()) {
+                    g[d][d] = (2.0 * params[blk.b_indices[d]]).exp();
+                }
+            }
+            crate::me::ReCovType::Exchangeable => {
+                if blk.b_indices.len() >= 2 {
+                    let s2 = (2.0 * params[blk.b_indices[0]]).exp();
+                    let rho = params[blk.b_indices[1]].tanh();
+                    for a in 0..q {
+                        for b in 0..q {
+                            g[a][b] = if a == b { s2 } else { s2 * rho };
+                        }
+                    }
+                }
+            }
+            crate::me::ReCovType::Unstructured => {
+                let sds: Vec<f64> = (0..q)
+                    .map(|d| blk.b_indices.get(d).map(|&bi| params[bi].exp()).unwrap_or(0.0))
+                    .collect();
+                for d in 0..q {
+                    g[d][d] = sds[d] * sds[d];
+                }
+                let mut k = q;
+                for a in 0..q {
+                    for b in (a + 1)..q {
+                        if let Some(&bi) = blk.b_indices.get(k) {
+                            let cv = sds[a] * sds[b] * params[bi].tanh();
+                            g[a][b] = cv;
+                            g[b][a] = cv;
+                        }
+                        k += 1;
+                    }
+                }
+            }
+            _ => {
+                for a in 0..q {
+                    for b in 0..q {
+                        g[a][b] = blk.cov_mat[a][b];
+                    }
+                }
+            }
+        }
+        for a in 0..zv.len().min(q) {
+            for b in 0..zv.len().min(q) {
+                v_re += zv[a] * g[a][b] * zv[b];
+            }
+        }
+    }
+    v_re.max(0.0)
 }
 
 fn parse_stata_numlist_simple(s: &str) -> Result<Vec<f64>, String> {

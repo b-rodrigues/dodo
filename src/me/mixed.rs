@@ -1495,12 +1495,35 @@ fn build_est_metric_params(
             }
             ReCovType::Fixed(_) => {}
             ReCovType::Pattern(_) => {
-                for k in 0..lay.n_params {
-                    let v = theta_opt[lay.offset + k];
-                    idxs.push(vals.len());
-                    vals.push(v);
-                    eqs.push(format!("pat{lvl}_{}", k + 1));
-                    names.push("_cons".to_string());
+                if let Some(ref pat) = lay.pattern_mat {
+                    for (k, &code) in lay.pattern_map.iter().enumerate() {
+                        let mut found_diag = None;
+                        let mut found_off = None;
+                        for i in 0..lay.q {
+                            for j in 0..lay.q {
+                                if pat[i][j] == code {
+                                    if i == j {
+                                        found_diag = Some(g[i][i].max(1e-18).sqrt().ln());
+                                    } else if found_off.is_none() {
+                                        found_off = Some(g[i][j]);
+                                    }
+                                }
+                            }
+                        }
+                        let v = found_diag.or(found_off).unwrap_or(theta_opt[lay.offset + k]);
+                        idxs.push(vals.len());
+                        vals.push(v);
+                        eqs.push(format!("pat{lvl}_{}", k + 1));
+                        names.push("_cons".to_string());
+                    }
+                } else {
+                    for k in 0..lay.n_params {
+                        let v = theta_opt[lay.offset + k];
+                        idxs.push(vals.len());
+                        vals.push(v);
+                        eqs.push(format!("pat{lvl}_{}", k + 1));
+                        names.push("_cons".to_string());
+                    }
                 }
             }
         }
@@ -1620,7 +1643,7 @@ fn build_est_metric_params(
             for k in 0..*order {
                 res_indices.push(vals.len());
                 vals.push((rslice[k].tanh() * 0.9999).atanh());
-                eqs.push(format!("r_atr{k}"));
+                eqs.push(format!("r_atr{}", k + 1));
                 names.push("_cons".to_string());
             }
             res_indices.push(vals.len());
@@ -3131,6 +3154,9 @@ pub fn predict_mixed(
                 }
             };
             let live_level_key = |row: &[Cell], li: usize| -> String {
+                if lvl_cols[li].is_none() {
+                    return "_all".to_string();
+                }
                 let mut key = String::new();
                 for prev in 0..=li {
                     if prev > 0 {
@@ -3505,17 +3531,22 @@ pub fn predict_mixed(
                             }
                         }
                     } else {
-                        let mut key = String::new();
-                        for prev in 0..=li {
-                            if prev > 0 {
-                                key.push('\x1f');
+                        let key = if lvl_cols[li].is_none() {
+                            "_all".to_string()
+                        } else {
+                            let mut k = String::new();
+                            for prev in 0..=li {
+                                if prev > 0 {
+                                    k.push('\x1f');
+                                }
+                                if let Some(c) = lvl_cols[prev] {
+                                    k.push_str(&cell_key(&row[c]));
+                                } else {
+                                    k.push_str("_all");
+                                }
                             }
-                            if let Some(c) = lvl_cols[prev] {
-                                key.push_str(&cell_key(&row[c]));
-                            } else {
-                                key.push_str("_all");
-                            }
-                        }
+                            k
+                        };
                         if let Some(u_sg) = key_to_vec.get(&key) {
                             for j in 0..q.min(u_sg.len()) {
                                 cols_vals[j][r] = Some(u_sg[j]);
@@ -3590,13 +3621,18 @@ pub fn fit_mixed_model(
     named_matrices: &HashMap<String, Matrix>,
     cmdline: &str,
     fe_weights_opt: Option<&[Option<f64>]>,
-    re_weights_opt: Option<&[Option<f64>]>,
+    re_weights_by_eq: &[Option<Vec<Option<f64>>>],
+    svy_info: Option<&super::glmm::SvyGlmmInfo>,
 ) -> Result<MeFittedModel, String> {
+    let is_svy = svy_info.is_some();
+    if is_svy && parsed.reml {
+        return Err(rc_err(198, "svy: mixed does not allow reml"));
+    }
     if parsed.df_method.is_some() {
         if !parsed.reml {
             return Err(rc_err(198, "dfmethod() requires reml estimation"));
         }
-        if fe_weights_opt.is_some() || re_weights_opt.is_some() {
+        if fe_weights_opt.is_some() || re_weights_by_eq.iter().any(|o| o.is_some()) || is_svy {
             return Err(rc_err(198, "dfmethod() may not be combined with weights"));
         }
         if parsed.vce != MeVce::Oim {
@@ -3605,6 +3641,16 @@ pub fn fit_mixed_model(
     }
     if parsed.dftable.is_some() && parsed.df_method.is_none() {
         return Err(rc_err(198, "dftable() requires dfmethod()"));
+    }
+    if matches!(
+        parsed.residual_cov.cov_type,
+        ResidualCovType::Unstructured | ResidualCovType::Banded(_)
+    ) && parsed.residual_cov.t_var.is_none()
+    {
+        return Err(rc_err(198, "residuals(unstructured/banded) requires t(varname)"));
+    }
+    if parsed.residual_cov.cov_type.is_spatial() && parsed.residual_cov.coordinates.is_empty() {
+        return Err(rc_err(198, "spatial residuals structure requires coordinates(varlist)"));
     }
     // 1. Parse depvar + FE RHS
     let fe_tokens: Vec<String> = parsed
@@ -3638,19 +3684,75 @@ pub fn fit_mixed_model(
     if let Some(ref cv) = parsed.clustvar {
         required_cols.push(dataset.column_index(cv)?);
     }
+    if let Some(svy) = svy_info {
+        if let Some(pc) = svy.psu_col {
+            required_cols.push(pc);
+        }
+        if let Some(sc) = svy.strata_col {
+            required_cols.push(sc);
+        }
+    }
+
+    let fe_is_fw = matches!(parsed.fe_weight.as_ref().map(|(wt, _)| wt.as_str()), Some("fweight"));
+    let any_re_fw = parsed.re_levels.iter().any(|sp| sp.fweight.is_some());
+    let validate_weight = |v: f64, is_fw: bool| -> Result<bool, String> {
+        if v < 0.0 {
+            return Err(rc_err(402, "negative weights encountered"));
+        }
+        if v == 0.0 {
+            return Ok(false);
+        }
+        if is_fw && (v - v.round()).abs() > 1e-6 {
+            return Err(rc_err(401, "may not use noninteger frequency weights"));
+        }
+        Ok(true)
+    };
 
     // Preliminary sample rows (before checking FE/RE RHS missingness)
-    let prelim_rows: Vec<usize> = (0..dataset.row_count())
-        .filter(|&r| {
-            sample_mask.get(r).copied().unwrap_or(false)
-                && required_cols
-                    .iter()
-                    .all(|&c| !matches!(dataset.rows[r][c], Cell::Missing | Cell::ExtendedMissing(_)))
-                && dataset.rows[r][depvar_col].as_number().is_some()
-                && fe_weights_opt.is_none_or(|ws| ws.get(r).and_then(|v| *v).is_some())
-                && re_weights_opt.is_none_or(|ws| ws.get(r).and_then(|v| *v).is_some())
-        })
-        .collect();
+    let mut prelim_rows: Vec<usize> = Vec::new();
+    for r in 0..dataset.row_count() {
+        if !sample_mask.get(r).copied().unwrap_or(false) {
+            continue;
+        }
+        if !required_cols
+            .iter()
+            .all(|&c| !matches!(dataset.rows[r][c], Cell::Missing | Cell::ExtendedMissing(_)))
+        {
+            continue;
+        }
+        if dataset.rows[r][depvar_col].as_number().is_none() {
+            continue;
+        }
+        if let Some(ws) = fe_weights_opt {
+            let Some(wv) = ws.get(r).and_then(|v| *v) else {
+                continue;
+            };
+            if !validate_weight(wv, fe_is_fw)? {
+                continue;
+            }
+        }
+        let mut re_w_ok = true;
+        for (eq_idx, ws_opt) in re_weights_by_eq.iter().enumerate() {
+            if let Some(ref ws) = ws_opt {
+                let Some(wv) = ws.get(r).and_then(|v| *v) else {
+                    re_w_ok = false;
+                    break;
+                };
+                let eq_is_fw = parsed
+                    .re_levels
+                    .get(eq_idx)
+                    .is_some_and(|sp| sp.fweight.is_some());
+                if !validate_weight(wv, eq_is_fw)? {
+                    re_w_ok = false;
+                    break;
+                }
+            }
+        }
+        if !re_w_ok {
+            continue;
+        }
+        prelim_rows.push(r);
+    }
     if prelim_rows.is_empty() {
         return Err(rc_err(2000, "no observations"));
     }
@@ -3690,8 +3792,8 @@ pub fn fit_mixed_model(
             if let Some(keep_idx) = last_intercept_only {
                 idx != keep_idx
             } else {
-                // Only keep implicit `_cons` on the last non-empty equation for this level
-                idx != *same_lvl_indices.last().unwrap()
+                // Only keep implicit `_cons` on the first non-empty equation for this level
+                idx != *same_lvl_indices.first().unwrap()
             }
         })
         .collect();
@@ -3712,13 +3814,22 @@ pub fn fit_mixed_model(
             if add_cons {
                 tnames.push("_cons".to_string());
             }
+            if tnames.is_empty()
+                && parsed.residual_cov.cov_type == ResidualCovType::Independent
+                && parsed.residual_cov.by_var.is_none()
+            {
+                return Err(rc_err(
+                    198,
+                    "random-effects equation has no variables and noconstant was specified",
+                ));
+            }
             re_term_names.push(tnames);
             re_terms.push(tlist);
         }
     }
 
-    // Final listwise sample rows
-    let sample_rows: Vec<usize> = prelim_rows
+    // Final listwise sample rows (post covariate deletion for full design; then apply subpop if present)
+    let full_svy_rows: Vec<usize> = prelim_rows
         .into_iter()
         .filter(|&r| {
             let row = &dataset.rows[r];
@@ -3729,6 +3840,19 @@ pub fn fit_mixed_model(
             fe_ok && re_ok
         })
         .collect();
+    let sample_rows: Vec<usize> = if let Some(sm) = svy_info.and_then(|s| s.subpop_mask.as_deref()) {
+        let sr: Vec<usize> = full_svy_rows
+            .iter()
+            .copied()
+            .filter(|&r| sm.get(r).copied().unwrap_or(false))
+            .collect();
+        if sr.is_empty() {
+            return Err(rc_err(2000, "no observations in subpopulation"));
+        }
+        sr
+    } else {
+        full_svy_rows.clone()
+    };
     let n_obs = sample_rows.len();
     if n_obs == 0 {
         return Err(rc_err(2000, "no observations"));
@@ -3934,16 +4058,47 @@ pub fn fit_mixed_model(
         cluster_map.entry(key).or_default().push(i);
     }
 
-    // Level-1 and level-2 weights
+    // Level-1 and level-2 weights (inspect ALL RE equations, not just the first!)
     let (wtype, wexp) = match parsed.fe_weight {
         Some((ref wt, ref wv)) => (Some(wt.clone()), Some(format!("= {wv}"))),
         None => (None, None),
     };
-    let has_w1 = fe_weights_opt.is_some();
-    let has_w2 = re_weights_opt.is_some();
-    let is_pweight = matches!(wtype.as_deref(), Some("pweight"))
+    let is_fweight = fe_is_fw || any_re_fw;
+    let mut top_re_w_eq: Option<usize> = None;
+    let mut deeper_re_w_eqs: Vec<usize> = Vec::new();
+    for (eq_idx, ws_opt) in re_weights_by_eq.iter().enumerate() {
+        if ws_opt.is_none() {
+            continue;
+        }
+        let sp = &parsed.re_levels[eq_idx];
+        let li = ivars
+            .iter()
+            .position(|nm| nm.eq_ignore_ascii_case(&sp.level_var))
+            .unwrap_or(0);
+        if li == 0 && top_re_w_eq.is_none() {
+            top_re_w_eq = Some(eq_idx);
+        } else {
+            deeper_re_w_eqs.push(eq_idx);
+        }
+    }
+    let re_w2_opt = top_re_w_eq.and_then(|ei| re_weights_by_eq[ei].as_deref());
+    let has_w1 = fe_weights_opt.is_some() || !deeper_re_w_eqs.is_empty();
+    let has_w2 = re_w2_opt.is_some();
+    let is_pweight = is_svy
+        || matches!(wtype.as_deref(), Some("pweight"))
         || parsed.re_levels.iter().any(|sp| sp.pweight.is_some());
     let has_weights = has_w1 || has_w2;
+
+    let mut higher_weights: Vec<(String, String)> = Vec::new();
+    for sp in &parsed.re_levels {
+        if let Some(ref w) = sp.pweight {
+            higher_weights.push(("pweight".to_string(), w.clone()));
+        } else if let Some(ref w) = sp.fweight {
+            higher_weights.push(("fweight".to_string(), w.clone()));
+        } else if let Some(ref w) = sp.iweight {
+            higher_weights.push(("iweight".to_string(), w.clone()));
+        }
+    }
 
     let mut clusters: Vec<ClusterData> = Vec::with_capacity(cluster_map.len());
     let mut all_pairwise_dists: Vec<f64> = Vec::new();
@@ -3969,14 +4124,24 @@ pub fn fit_mixed_model(
             .map(|&li| non_omitted_fe_idx.iter().map(|&j| x_raw[li][j]).collect())
             .collect();
 
-        let raw_w1: Vec<f64> = if let Some(ws) = fe_weights_opt {
+        let raw_w1: Vec<f64> = if has_w1 {
             rows.iter()
-                .map(|&r| ws.get(r).and_then(|v| *v).unwrap_or(1.0).max(1e-12))
+                .map(|&r| {
+                    let mut w = fe_weights_opt
+                        .and_then(|ws| ws.get(r).and_then(|v| *v))
+                        .unwrap_or(1.0);
+                    for &dei in &deeper_re_w_eqs {
+                        if let Some(ref ws) = re_weights_by_eq[dei] {
+                            w *= ws.get(r).and_then(|v| *v).unwrap_or(1.0);
+                        }
+                    }
+                    w.max(1e-12)
+                })
                 .collect()
         } else {
             vec![1.0; n]
         };
-        let raw_w2 = if let Some(ws) = re_weights_opt {
+        let raw_w2 = if let Some(ws) = re_w2_opt {
             ws.get(rows[0]).and_then(|v| *v).unwrap_or(1.0).max(1e-12)
         } else {
             1.0
@@ -4192,7 +4357,12 @@ pub fn fit_mixed_model(
             re_term_names[eq_idx].len()
         };
         let is_r_factor = sp.r_var.is_some();
-        let (n_params, fixed_mat, pattern_mat, pattern_map) = match &sp.cov_type {
+        let eff_cov = if sp.cov_type == ReCovType::Exchangeable && q <= 1 {
+            ReCovType::Independent
+        } else {
+            sp.cov_type.clone()
+        };
+        let (n_params, fixed_mat, pattern_mat, pattern_map) = match &eff_cov {
             ReCovType::Identity => (1, None, None, Vec::new()),
             ReCovType::Independent => (if is_r_factor { 1 } else { q }, None, None, Vec::new()),
             ReCovType::Exchangeable => (2, None, None, Vec::new()),
@@ -4231,7 +4401,7 @@ pub fn fit_mixed_model(
             }
         };
         // Initial values: moderate positive variance ratio (0.3 * sigma_e^2)
-        match &sp.cov_type {
+        match &eff_cov {
             ReCovType::Identity | ReCovType::Independent => {
                 for _ in 0..n_params {
                     theta_init.push(-0.6);
@@ -4257,7 +4427,7 @@ pub fn fit_mixed_model(
         re_layouts.push(ReParamLayout {
             eq_idx,
             q,
-            cov_type: sp.cov_type.clone(),
+            cov_type: eff_cov,
             is_r_factor,
             offset,
             n_params,
@@ -4486,7 +4656,135 @@ pub fn fit_mixed_model(
     b_names.extend(psi_names);
 
     let vcov_oim = compute_oim_vcov(&cache, &final_ev.beta, &psi_est, &re_b_idxs_rel, &res_b_idxs_rel);
-    let (vcov, vce_eff, clustvar_eff, n_clust) = if parsed.vce == MeVce::Robust
+    let (vcov, vce_eff, clustvar_eff, n_clust) = if is_svy {
+        let svy = svy_info.unwrap();
+        let k_tot = final_ev.beta.len() + psi_est.len();
+        let kf = final_ev.beta.len();
+        let kr = psi_est.len();
+        let h_vec: Vec<f64> = psi_est.iter().map(|&v| 1e-5 * (1.0 + v.abs())).collect();
+        let th_p: Vec<_> = (0..kr)
+            .map(|r| {
+                let mut pp = psi_est.to_vec();
+                pp[r] += h_vec[r];
+                est_metric_to_theta(&cache, &pp, &re_b_idxs_rel, &res_b_idxs_rel)
+            })
+            .collect();
+        let th_m: Vec<_> = (0..kr)
+            .map(|r| {
+                let mut pm = psi_est.to_vec();
+                pm[r] -= h_vec[r];
+                est_metric_to_theta(&cache, &pm, &re_b_idxs_rel, &res_b_idxs_rel)
+            })
+            .collect();
+        let (th0, s20) = est_metric_to_theta(&cache, &psi_est, &re_b_idxs_rel, &res_b_idxs_rel)
+            .unwrap_or_else(|| (cache.theta_opt.clone(), cache.sigma_e * cache.sigma_e));
+        let g_mats: Vec<Vec<Vec<f64>>> = cache
+            .re_layouts
+            .iter()
+            .map(|lay| unpack_re_cov(lay, &th0))
+            .collect();
+        let is_diag_r = matches!(cache.res_layout.cov_type, ResidualCovType::Independent);
+        let mut by_stratum: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+        for &r in &full_svy_rows {
+            let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
+            let pk = svy.psu_keys.get(r).cloned().unwrap_or_else(|| r.to_string());
+            by_stratum.entry(sk).or_default().entry(pk).or_insert_with(|| vec![0.0; k_tot]);
+        }
+        for cl in &cache.clusters {
+            let r0 = cl.rows[0];
+            let sk = svy.strata_keys.get(r0).cloned().unwrap_or_default();
+            let pk = svy.psu_keys.get(r0).cloned().unwrap_or_else(|| r0.to_string());
+            let entry = by_stratum.entry(sk).or_default().entry(pk).or_insert_with(|| vec![0.0; k_tot]);
+            let n = cl.y.len();
+            let mut r_mat = build_cluster_r(cl, &cache.res_layout, &th0, &cache.spatial_metric);
+            if cache.res_layout.has_common_scale {
+                for row in &mut r_mat {
+                    for v in row.iter_mut() {
+                        *v *= s20;
+                    }
+                }
+            }
+            if let Some(rfac) = ClusterRFactor::from_r(&r_mat, &cl.w1, is_diag_r) {
+                let mut res = vec![0.0; n];
+                for i in 0..n {
+                    let mut xb = 0.0;
+                    for j in 0..kf {
+                        xb += cl.x[i][j] * final_ev.beta[j];
+                    }
+                    res[i] = cl.y[i] - xb;
+                }
+                let (z, lg, _) = build_cluster_z_g(cl, &g_mats);
+                let q = lg.len();
+                let vinv_r = if q == 0 {
+                    rfac.solve_vec(&res)
+                } else {
+                    let rinv_z = rfac.solve_mat(&z);
+                    let rinv_r = rfac.solve_vec(&res);
+                    let zlg = mat_mul(&z, &lg);
+                    let rinv_zlg = mat_mul(&rinv_z, &lg);
+                    let mut h = mat_mul_t_left(&zlg, &rinv_zlg);
+                    for i in 0..q {
+                        h[i][i] += 1.0;
+                    }
+                    symmetrize(&mut h);
+                    if let Some((lh, _)) = chol_logdet(&h) {
+                        let rhs = mat_t_vec(&zlg, &rinv_r);
+                        let y_h = solve_lower(&lh, &rhs);
+                        let sol = solve_upper_from_lower(&lh, &y_h);
+                        let corr = mat_vec(&rinv_zlg, &sol);
+                        rinv_r.iter().zip(corr.iter()).map(|(a, b)| a - b).collect()
+                    } else {
+                        rinv_r
+                    }
+                };
+                let sc_fe = mat_t_vec(&cl.x, &vinv_r);
+                for j in 0..kf {
+                    entry[j] += cl.w2 * sc_fe[j];
+                }
+            }
+            for r in 0..kr {
+                if let (Some((ref tp, sp)), Some((ref tm, sm))) = (&th_p[r], &th_m[r]) {
+                    if let (Some(fp), Some(fm)) = (
+                        eval_single_cluster_ll(cl, &cache, tp, *sp, &final_ev.beta),
+                        eval_single_cluster_ll(cl, &cache, tm, *sm, &final_ev.beta),
+                    ) {
+                        entry[kf + r] += (fp - fm) / (2.0 * h_vec[r]);
+                    }
+                }
+            }
+        }
+        let mut meat = vec![vec![0.0; k_tot]; k_tot];
+        let mut total_psu = 0usize;
+        for psu_map in by_stratum.values() {
+            let m_h = psu_map.len();
+            total_psu += m_h;
+            if m_h < 2 {
+                continue;
+            }
+            let mut mean_h = vec![0.0; k_tot];
+            for s in psu_map.values() {
+                for j in 0..k_tot {
+                    mean_h[j] += s[j];
+                }
+            }
+            for j in 0..k_tot {
+                mean_h[j] /= m_h as f64;
+            }
+            let adj = m_h as f64 / (m_h - 1) as f64;
+            for s in psu_map.values() {
+                for a in 0..k_tot {
+                    let da = s[a] - mean_h[a];
+                    for b in 0..k_tot {
+                        meat[a][b] += adj * da * (s[b] - mean_h[b]);
+                    }
+                }
+            }
+        }
+        let tmp = mat_mul(&vcov_oim, &meat);
+        let mut sand = mat_mul(&tmp, &vcov_oim);
+        symmetrize(&mut sand);
+        (sand, MeVce::Robust, None, Some(total_psu))
+    } else if parsed.vce == MeVce::Robust
         || parsed.vce == MeVce::Cluster
         || is_pweight
     {
@@ -4693,13 +4991,77 @@ pub fn fit_mixed_model(
                     }
                 }
             }
-            ReCovType::Fixed(_) | ReCovType::Pattern(_) => {
+            ReCovType::Fixed(_) => {
                 for j in 0..lay.q {
                     p_labels.push(format!("var({})", tnames[j]));
                     p_ests.push(g[j][j]);
                     p_ses.push(0.0);
                     p_lo.push(g[j][j]);
                     p_hi.push(g[j][j]);
+                }
+                for i in 0..lay.q {
+                    for j in (i + 1)..lay.q {
+                        if g[i][j].abs() > 1e-12 {
+                            p_labels.push(format!("cov({},{})", tnames[i], tnames[j]));
+                            p_ests.push(g[i][j]);
+                            p_ses.push(0.0);
+                            p_lo.push(g[i][j]);
+                            p_hi.push(g[i][j]);
+                        }
+                    }
+                }
+            }
+            ReCovType::Pattern(_) => {
+                let pat = lay.pattern_mat.as_ref();
+                for j in 0..lay.q {
+                    let est = g[j][j];
+                    let (se, lo, hi) = if let Some(bi) = pat
+                        .and_then(|pm| lay.pattern_map.iter().position(|&c| c == pm[j][j]))
+                        .and_then(|pi| b_idxs.get(pi).copied())
+                    {
+                        let lns = b_full[bi];
+                        let se_lns = vcov[bi][bi].max(0.0).sqrt();
+                        (
+                            2.0 * est * se_lns,
+                            (2.0 * (lns - z_crit * se_lns)).exp(),
+                            (2.0 * (lns + z_crit * se_lns)).exp(),
+                        )
+                    } else {
+                        (0.0, est, est)
+                    };
+                    p_labels.push(format!("var({})", tnames[j]));
+                    p_ests.push(est);
+                    p_ses.push(se);
+                    p_lo.push(lo);
+                    p_hi.push(hi);
+                }
+                for i in 0..lay.q {
+                    for j in (i + 1)..lay.q {
+                        if let Some(code) = pat.map(|pm| pm[i][j]).filter(|&c| c > 0) {
+                            let est = g[i][j];
+                            let (se, lo, hi) = if let Some(bi) = lay
+                                .pattern_map
+                                .iter()
+                                .position(|&c| c == code)
+                                .and_then(|pi| b_idxs.get(pi).copied())
+                            {
+                                let is_diag_code = (0..lay.q).any(|d| pat.unwrap()[d][d] == code);
+                                let s = if is_diag_code {
+                                    2.0 * est * vcov[bi][bi].max(0.0).sqrt()
+                                } else {
+                                    vcov[bi][bi].max(0.0).sqrt()
+                                };
+                                (s, est - z_crit * s, est + z_crit * s)
+                            } else {
+                                (0.0, est, est)
+                            };
+                            p_labels.push(format!("cov({},{})", tnames[i], tnames[j]));
+                            p_ests.push(est);
+                            p_ses.push(se);
+                            p_lo.push(lo);
+                            p_hi.push(hi);
+                        }
+                    }
                 }
             }
         }
@@ -4708,7 +5070,7 @@ pub fn fit_mixed_model(
             label,
             level_var: sp.level_var.clone(),
             r_var: sp.r_var.clone(),
-            cov_type: sp.cov_type.clone(),
+            cov_type: lay.cov_type.clone(),
             term_names: tnames.clone(),
             cov_mat: g,
             param_labels: p_labels,
@@ -4923,17 +5285,114 @@ pub fn fit_mixed_model(
             r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
             r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
         }
-        _ => {
-            let var = s2_scale;
-            sigma2_vec.push(var);
-            let bi_s = *res_b_idxs.last().unwrap();
+        ResidualCovType::Exchangeable => {
+            let bi_s = res_b_idxs[0];
             let lns = b_full[bi_s];
             let se_lns = vcov[bi_s][bi_s].max(0.0).sqrt();
+            let var = (2.0 * lns).exp();
+            sigma2_vec.push(var);
             r_labels.push("var(e)".to_string());
             r_ests.push(var);
             r_ses.push(2.0 * var * se_lns);
             r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
             r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
+            let bi_r = res_b_idxs[1];
+            let atr = b_full[bi_r];
+            let se_a = vcov[bi_r][bi_r].max(0.0).sqrt();
+            let rho = atr.tanh();
+            corr_params.push(rho);
+            r_labels.push("rho".to_string());
+            r_ests.push(rho);
+            r_ses.push((1.0 - rho * rho) * se_a);
+            r_lo.push((atr - z_crit * se_a).tanh());
+            r_hi.push((atr + z_crit * se_a).tanh());
+        }
+        ResidualCovType::Ma(q) => {
+            for k in 0..*q {
+                let bi = res_b_idxs[k];
+                let mv = b_full[bi];
+                let se = vcov[bi][bi].max(0.0).sqrt();
+                corr_params.push(mv);
+                r_labels.push(format!("ma{}", k + 1));
+                r_ests.push(mv);
+                r_ses.push(se);
+                r_lo.push(mv - z_crit * se);
+                r_hi.push(mv + z_crit * se);
+            }
+            let bi = res_b_idxs[*q];
+            let lns = b_full[bi];
+            let se_lns = vcov[bi][bi].max(0.0).sqrt();
+            let var = (2.0 * lns).exp();
+            sigma2_vec.push(var);
+            r_labels.push("var(e)".to_string());
+            r_ests.push(var);
+            r_ses.push(2.0 * var * se_lns);
+            r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
+            r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
+        }
+        ResidualCovType::Toeplitz(order) => {
+            for k in 0..*order {
+                let bi = res_b_idxs[k];
+                let atr = b_full[bi];
+                let se_a = vcov[bi][bi].max(0.0).sqrt();
+                let rho = atr.tanh();
+                corr_params.push(rho);
+                r_labels.push(format!("rho{}", k + 1));
+                r_ests.push(rho);
+                r_ses.push((1.0 - rho * rho) * se_a);
+                r_lo.push((atr - z_crit * se_a).tanh());
+                r_hi.push((atr + z_crit * se_a).tanh());
+            }
+            let bi = res_b_idxs[*order];
+            let lns = b_full[bi];
+            let se_lns = vcov[bi][bi].max(0.0).sqrt();
+            let var = (2.0 * lns).exp();
+            sigma2_vec.push(var);
+            r_labels.push("var(e)".to_string());
+            r_ests.push(var);
+            r_ses.push(2.0 * var * se_lns);
+            r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
+            r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
+        }
+        ResidualCovType::Banded(order) => {
+            let nt = rl.n_t;
+            let mut fc = vec![vec![0.0; nt]; nt];
+            for i in 0..nt {
+                let bi = res_b_idxs[i];
+                let lns = b_full[bi];
+                let se_lns = vcov[bi][bi].max(0.0).sqrt();
+                let var = (2.0 * lns).exp();
+                fc[i][i] = var;
+                sigma2_vec.push(var);
+                let tl = format_t_label(cache.t_levels[i]);
+                r_labels.push(format!("var(e{tl})"));
+                r_ests.push(var);
+                r_ses.push(2.0 * var * se_lns);
+                r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
+                r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
+            }
+            let mut k_off = nt;
+            for d in 1..=(*order).min(nt.saturating_sub(1)) {
+                for i in 0..(nt - d) {
+                    if k_off >= res_b_idxs.len() {
+                        break;
+                    }
+                    let bi = res_b_idxs[k_off];
+                    let cval = b_full[bi];
+                    let se_c = vcov[bi][bi].max(0.0).sqrt();
+                    fc[i][i + d] = cval;
+                    fc[i + d][i] = cval;
+                    let tli = format_t_label(cache.t_levels[i]);
+                    let tlj = format_t_label(cache.t_levels[i + d]);
+                    r_labels.push(format!("cov(e{tli},e{tlj})"));
+                    r_ests.push(cval);
+                    r_ses.push(se_c);
+                    r_lo.push(cval - z_crit * se_c);
+                    r_hi.push(cval + z_crit * se_c);
+                    k_off += 1;
+                }
+            }
+            full_cov = Some(fc);
         }
     }
 
@@ -4957,7 +5416,7 @@ pub fn fit_mixed_model(
         .filter(|&k| fe_names[non_omitted_fe_idx[k]] != "_cons")
         .collect();
     let df_m = non_cons_idx.len() as f64;
-    let (chi2, p_model) = if !non_cons_idx.is_empty() {
+    let (chi2, f_stat, ddf_m, p_model) = if !non_cons_idx.is_empty() {
         let m_k = non_cons_idx.len();
         let mut vb = vec![vec![0.0; m_k]; m_k];
         let mut bv = vec![0.0; m_k];
@@ -4969,13 +5428,38 @@ pub fn fit_mixed_model(
         }
         let inv_vb = invert_matrix(&vb).unwrap_or_else(|_| pinv_symmetric(&vb, 1e-10));
         let c2 = dot(&bv, &mat_vec(&inv_vb, &bv)).max(0.0);
-        (Some(c2), Some(chi2_sf(c2, df_m)))
+        if is_svy {
+            let mut strata_set = std::collections::BTreeSet::new();
+            let mut sp_set = std::collections::BTreeSet::new();
+            let svy = svy_info.unwrap();
+            for &r in &full_svy_rows {
+                let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
+                strata_set.insert(sk.clone());
+                if svy.psu_col.is_some() {
+                    let pk = svy.psu_keys.get(r).cloned().unwrap_or_default();
+                    sp_set.insert((sk, pk));
+                }
+            }
+            let ns = strata_set.len().max(1);
+            let np = if svy.psu_col.is_some() { sp_set.len() } else { n_clust.unwrap_or(cache.clusters.len()) };
+            let d = np.saturating_sub(ns).max(1) as f64;
+            let dd = (d - df_m + 1.0).max(1.0);
+            let fv = c2 * dd / (df_m * d);
+            (Some(c2), Some(fv), Some(dd), Some(f_sf(fv, df_m, dd)))
+        } else {
+            (Some(c2), None, None, Some(chi2_sf(c2, df_m)))
+        }
     } else {
-        (None, None)
+        (None, None, None, None)
     };
 
     // 12. LR test vs linear model (OLS with same ML/REML objective)
-    let (ll_c, chi2_c, df_c, p_c) = if has_random_structure && !is_pweight {
+    let (ll_c, chi2_c, df_c, p_c) = if has_random_structure
+        && !is_pweight
+        && !is_svy
+        && vce_eff != MeVce::Robust
+        && vce_eff != MeVce::Cluster
+    {
         let mut null_cache = cache.clone();
         for cl in &mut null_cache.clusters {
             cl.re_blocks.clear();
@@ -5022,7 +5506,67 @@ pub fn fit_mixed_model(
         (None, None, 0, None)
     };
 
-    let title = if parsed.reml {
+    let (n_obs_reported, groups) = if is_fweight {
+        let tot_fw = n_obs_eff.round() as usize;
+        let mut fw_groups = Vec::with_capacity(groups.len());
+        for (lvl_idx, gsum) in groups.into_iter().enumerate() {
+            let mut g_counts: Vec<f64> = vec![0.0; gsum.n_groups];
+            for cl in &cache.clusters {
+                for (a, &li) in cl.local_idx.iter().enumerate() {
+                    let gid = row_group_ids[lvl_idx][li];
+                    g_counts[gid] += cl.w1[a] * cl.w2;
+                }
+            }
+            let min_c = g_counts.iter().map(|v| v.round() as usize).min().unwrap_or(0);
+            let max_c = g_counts.iter().map(|v| v.round() as usize).max().unwrap_or(0);
+            let avg_c = tot_fw as f64 / gsum.n_groups.max(1) as f64;
+            fw_groups.push(MeGroupSummary {
+                name: gsum.name,
+                n_groups: gsum.n_groups,
+                min: min_c,
+                avg: avg_c,
+                max: max_c,
+            });
+        }
+        (tot_fw, fw_groups)
+    } else {
+        (n_obs, groups)
+    };
+
+    let mut extra_e = HashMap::new();
+    if let Some(svy) = svy_info {
+        let mut strata_set = std::collections::BTreeSet::new();
+        let mut sp_set = std::collections::BTreeSet::new();
+        let mut pop = 0.0_f64;
+        for &r in &full_svy_rows {
+            let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
+            strata_set.insert(sk.clone());
+            if svy.psu_col.is_some() {
+                let pk = svy.psu_keys.get(r).cloned().unwrap_or_default();
+                sp_set.insert((sk, pk));
+            }
+            let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+            let b = re_w2_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+            pop += a * b;
+        }
+        let ns = strata_set.len().max(1);
+        let np = if svy.psu_col.is_some() {
+            sp_set.len()
+        } else {
+            n_clust.unwrap_or(cache.clusters.len())
+        };
+        extra_e.insert("N_pop".to_string(), Cell::Number(pop));
+        extra_e.insert("N_psu".to_string(), Cell::Number(np as f64));
+        extra_e.insert("N_strata".to_string(), Cell::Number(ns as f64));
+        extra_e.insert("df_r".to_string(), Cell::Number(np.saturating_sub(ns) as f64));
+        if svy.subpop_mask.is_some() {
+            extra_e.insert("N_sub".to_string(), Cell::Number(n_obs as f64));
+        }
+    }
+
+    let title = if is_svy {
+        "Survey: Mixed-effects ML regression".to_string()
+    } else if parsed.reml {
         "Mixed-effects REML regression".to_string()
     } else {
         "Mixed-effects ML regression".to_string()
@@ -5052,11 +5596,11 @@ pub fn fit_mixed_model(
         ul_limit: None,
         ll_const: None,
         ul_const: None,
-        n_unc: n_obs,
+        n_unc: n_obs_reported,
         n_lc: 0,
         n_rc: 0,
         n_int: 0,
-        n_obs,
+        n_obs: n_obs_reported,
         sample_mask: final_mask,
         sample_rows,
         x_term_names,
@@ -5113,15 +5657,15 @@ pub fn fit_mixed_model(
         level: parsed.level,
         wtype,
         wexp,
-        higher_weights: Vec::new(),
+        higher_weights,
         df_method: parsed.df_method,
         df_use_oim: false,
         df_vec: None,
         df_min: None,
         df_avg: None,
         df_max: None,
-        f_stat: None,
-        ddf_m: None,
+        f_stat,
+        ddf_m,
         v_kr: None,
         dftable: parsed.dftable.clone(),
         eb_means: None,
@@ -5142,8 +5686,8 @@ pub fn fit_mixed_model(
         coeflegend: parsed.coeflegend,
         estmetric: parsed.estmetric,
         small_display: parsed.small,
-        is_svy: false,
-        extra_e: HashMap::new(),
+        is_svy,
+        extra_e,
         sd_cov_params: Vec::new(),
         menl_state: None,
         mixed_cache: Some(cache),

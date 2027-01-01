@@ -366,8 +366,8 @@ pub fn fit_xtreg_re(
     })
 }
 
-/// Random-intercept mixed-effects logistic regression (`melogit depvar indepvars || group:`)
-/// via 15-point Gauss-Hermite quadrature and BFGS / Newton-Raphson MLE.
+/// Fixed-effects panel Poisson regression (`xtpoisson ..., fe`) via conditional
+/// maximum likelihood (Hausman, Hall, and Griliches 1984).
 #[allow(clippy::needless_range_loop, clippy::too_many_arguments)]
 pub fn fit_xtpoisson_fe(
     dataset: &Dataset,

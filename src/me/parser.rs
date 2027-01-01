@@ -424,6 +424,9 @@ pub fn parse_me_command(
     let fe_seg = &segments[0];
     let (fe_main, fe_opts) = split_top_comma(fe_seg);
     let (fe_no_w, fe_w) = extract_bracket_weight(fe_main);
+    if matches!(fe_w, Some((ref wt, _)) if wt == "aweight") {
+        return Err(rc_err(101, "aweights not allowed"));
+    }
     parsed.fe_weight = fe_w;
     let (varlist_raw, quals) = split_qualifiers(&fe_no_w)?;
     parsed.fe_varlist = varlist_raw.trim().to_string();
@@ -439,6 +442,10 @@ pub fn parse_me_command(
     for (idx, seg) in segments.iter().skip(1).enumerate() {
         let is_last = idx + 1 == n_re;
         let (re_main, re_opts) = split_top_comma(seg);
+        if is_last && re_main.trim().is_empty() {
+            apply_global_opts(&mut parsed, re_opts)?;
+            continue;
+        }
         let Some(colon_pos) = re_main.find(':') else {
             return Err(rc_err(
                 198,
@@ -517,6 +524,41 @@ pub fn parse_me_command(
             pweight: pw,
             collinear,
         });
+    }
+
+    if matches!(
+        parsed.residual_cov.cov_type,
+        ResidualCovType::Unstructured | ResidualCovType::Banded(_)
+    ) && parsed.residual_cov.t_var.is_none()
+    {
+        return Err(rc_err(
+            198,
+            "residuals(unstructured/banded) requires t(varname)",
+        ));
+    }
+    if parsed.residual_cov.cov_type.is_spatial() && parsed.residual_cov.coordinates.is_empty() {
+        return Err(rc_err(
+            198,
+            "spatial residuals structure requires coordinates(varlist)",
+        ));
+    }
+    let has_resid_struct = parsed.residual_cov.cov_type != ResidualCovType::Independent
+        || parsed.residual_cov.by_var.is_some();
+    for sp in &parsed.re_levels {
+        if sp.r_var.is_none() && sp.re_vars.is_empty() && sp.noconstant {
+            if parsed.cmd != MeCommand::Mixed || !has_resid_struct {
+                return Err(rc_err(
+                    198,
+                    "random-effects equation has no variables and noconstant was specified",
+                ));
+            }
+            if matches!(sp.cov_type, ReCovType::Identity | ReCovType::Exchangeable) {
+                return Err(rc_err(
+                    198,
+                    "random-effects equation has no variables and noconstant was specified",
+                ));
+            }
+        }
     }
 
     // Default `show_eform` adjustments for survival AFT / nohr

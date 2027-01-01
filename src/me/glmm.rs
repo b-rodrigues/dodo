@@ -41,6 +41,8 @@ pub struct SvyGlmmInfo {
     pub psu_keys: Vec<String>,
     /// Per-dataset-row stratum key (supports numeric and string strata vars; empty string if unstratified).
     pub strata_keys: Vec<String>,
+    /// Optional subpopulation indicator mask (length = dataset row count).
+    pub subpop_mask: Option<Vec<bool>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1851,28 +1853,35 @@ fn eval_glmm_ll(cache: &GlmmCache, params: &[f64]) -> Option<f64> {
     let grids = build_lvl_grids(cache);
 
     let mut total = 0.0;
-    for node in &cache.top_nodes {
-        if node.children.is_empty() {
-            total += eval_node_loglik(
-                cache,
-                node,
-                &eta_fe,
-                &lg_mats,
-                &aux_vals,
-                &grids,
-                cache.int_method,
-                false,
-            )?;
-        } else {
-            total += eval_nested_tree_loglik(
-                cache,
-                node,
-                &eta_fe,
-                &lg_mats,
-                &aux_vals,
-                &grids,
-                cache.int_method,
-            )?;
+    if cache.re_layouts.is_empty() && cache.top_nodes.is_empty() {
+        for (oi, o) in cache.obs.iter().enumerate() {
+            let (ll, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, eta_fe[oi], &aux_vals);
+            total += o.w1 * ll;
+        }
+    } else {
+        for node in &cache.top_nodes {
+            if node.children.is_empty() {
+                total += eval_node_loglik(
+                    cache,
+                    node,
+                    &eta_fe,
+                    &lg_mats,
+                    &aux_vals,
+                    &grids,
+                    cache.int_method,
+                    false,
+                )?;
+            } else {
+                total += eval_nested_tree_loglik(
+                    cache,
+                    node,
+                    &eta_fe,
+                    &lg_mats,
+                    &aux_vals,
+                    &grids,
+                    cache.int_method,
+                )?;
+            }
         }
     }
     if total.is_finite() {
@@ -2535,6 +2544,9 @@ pub fn predict_glmm(
                 "_all".to_string()
             }
         } else {
+            if lvl_cols[li].is_none() {
+                return "_all".to_string();
+            }
             let mut key = String::new();
             for prev in 0..=li {
                 if prev > 0 {
@@ -2946,8 +2958,11 @@ pub fn predict_glmm(
                             m_base.is_finite().then_some(m_base)
                         }
                         GlmmPredictMode::Median { .. } => {
-                            let eta_use = if *cond == GlmmCondMode::Marginal { xb } else { eta_c };
-                            let med = surv_cond_median(dist, aft, eta_use, &aux_vals);
+                            let med = if *cond == GlmmCondMode::Marginal {
+                                surv_marg_median(dist, aft, xb, sd_re, &aux_vals, &gh_z, &gh_w)
+                            } else {
+                                surv_cond_median(dist, aft, eta_c, &aux_vals)
+                            };
                             med.is_finite().then_some(med)
                         }
                         GlmmPredictMode::Surv { .. } => {
@@ -3115,6 +3130,48 @@ pub fn surv_marg_surv(
         .map(|(&zk, &wk)| wk * surv_ln_g_ln_s(dist, aft, t, ln_t, xb + sd_re * zk, aux_vals).1.exp())
         .sum::<f64>()
         .clamp(0.0, 1.0)
+}
+
+/// Marginal median survival time solving `S_marg(t) = 0.5`.
+/// For symmetric AFT error distributions (`Lognormal`, `Loglogistic`), equals the conditional median at `u = 0`.
+#[allow(clippy::too_many_arguments)]
+pub fn surv_marg_median(
+    dist: MeSurvDist,
+    aft: bool,
+    xb: f64,
+    sd_re: f64,
+    aux_vals: &[f64],
+    gh_z: &[f64],
+    gh_w: &[f64],
+) -> f64 {
+    let base = surv_cond_median(dist, aft, xb, aux_vals);
+    if sd_re <= 1e-12
+        || matches!(dist, MeSurvDist::Lognormal | MeSurvDist::Loglogistic)
+        || !base.is_finite()
+        || base <= 0.0
+    {
+        return base;
+    }
+    let mut lo = base;
+    let mut hi = base;
+    while surv_marg_surv(dist, aft, lo, xb, sd_re, aux_vals, gh_z, gh_w) < 0.5 && lo > 1e-12 {
+        lo *= 0.5;
+    }
+    while surv_marg_surv(dist, aft, hi, xb, sd_re, aux_vals, gh_z, gh_w) > 0.5 && hi < 1e12 {
+        hi *= 2.0;
+    }
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        if surv_marg_surv(dist, aft, mid, xb, sd_re, aux_vals, gh_z, gh_w) > 0.5 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if (hi - lo) <= 1e-10 * (1.0 + mid) {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 pub fn surv_marg_hazard(
@@ -3558,7 +3615,7 @@ pub fn fit_glmm_model(
     constraints: &HashMap<usize, String>,
     cmdline: &str,
     fe_weights_opt: Option<&[Option<f64>]>,
-    re_weights_opt: Option<&[Option<f64>]>,
+    re_weights_by_eq: &[Option<Vec<Option<f64>>>],
     svy_info: Option<&SvyGlmmInfo>,
 ) -> Result<MeFittedModel, String> {
     let is_svy = svy_info.is_some();
@@ -3698,59 +3755,101 @@ pub fn fit_glmm_model(
         }
     }
 
-    let prelim_rows: Vec<usize> = (0..dataset.row_count())
-        .filter(|&r| {
-            if !sample_mask.get(r).copied().unwrap_or(false) {
-                return false;
-            }
-            if !req_cols
-                .iter()
-                .all(|&c| !matches!(dataset.rows[r][c], Cell::Missing | Cell::ExtendedMissing(_)))
-            {
-                return false;
-            }
-            match family {
-                MeFamily::Intreg => {
-                    let y1 = dataset.rows[r][depvar_col].as_number();
-                    let y2 = depvar2_col.and_then(|c| dataset.rows[r][c].as_number());
-                    if y1.is_none() && y2.is_none() {
-                        return false;
-                    }
-                    if let (Some(a), Some(b)) = (y1, y2) {
-                        if a > b {
-                            return false;
-                        }
-                    }
+    let fe_is_fw = matches!(parsed.fe_weight.as_ref().map(|(wt, _)| wt.as_str()), Some("fweight"));
+    let any_re_fw = parsed.re_levels.iter().any(|sp| sp.fweight.is_some());
+    let is_fweight = fe_is_fw || any_re_fw;
+    let validate_weight = |v: f64, is_fw: bool| -> Result<bool, String> {
+        if v < 0.0 {
+            return Err(rc_err(402, "negative weights encountered"));
+        }
+        if v == 0.0 {
+            return Ok(false);
+        }
+        if is_fw && (v - v.round()).abs() > 1e-6 {
+            return Err(rc_err(401, "may not use noninteger frequency weights"));
+        }
+        Ok(true)
+    };
+
+    let mut prelim_rows: Vec<usize> = Vec::new();
+    for r in 0..dataset.row_count() {
+        if !sample_mask.get(r).copied().unwrap_or(false) {
+            continue;
+        }
+        if !req_cols
+            .iter()
+            .all(|&c| !matches!(dataset.rows[r][c], Cell::Missing | Cell::ExtendedMissing(_)))
+        {
+            continue;
+        }
+        match family {
+            MeFamily::Intreg => {
+                let y1 = dataset.rows[r][depvar_col].as_number();
+                let y2 = depvar2_col.and_then(|c| dataset.rows[r][c].as_number());
+                if y1.is_none() && y2.is_none() {
+                    continue;
                 }
-                MeFamily::Survival => {
-                    if let Some(sc) = st_col {
-                        if dataset.rows[r][sc].as_number().unwrap_or(0.0) != 1.0 {
-                            return false;
-                        }
-                    }
-                    let Some(t1) = dataset.rows[r][depvar_col].as_number() else {
-                        return false;
-                    };
-                    let t0 = t0_col
-                        .and_then(|c| dataset.rows[r][c].as_number())
-                        .unwrap_or(0.0);
-                    if !t1.is_finite() || t1 <= 0.0 || t1 <= t0 {
-                        return false;
-                    }
-                    if d_col.and_then(|c| dataset.rows[r][c].as_number()).is_none() {
-                        return false;
-                    }
-                }
-                _ => {
-                    if dataset.rows[r][depvar_col].as_number().is_none() {
-                        return false;
+                if let (Some(a), Some(b)) = (y1, y2) {
+                    if a > b {
+                        continue;
                     }
                 }
             }
-            fe_weights_opt.is_none_or(|ws| ws.get(r).and_then(|v| *v).is_some())
-                && re_weights_opt.is_none_or(|ws| ws.get(r).and_then(|v| *v).is_some())
-        })
-        .collect();
+            MeFamily::Survival => {
+                if let Some(sc) = st_col {
+                    if dataset.rows[r][sc].as_number().unwrap_or(0.0) != 1.0 {
+                        continue;
+                    }
+                }
+                let Some(t1) = dataset.rows[r][depvar_col].as_number() else {
+                    continue;
+                };
+                let t0 = t0_col
+                    .and_then(|c| dataset.rows[r][c].as_number())
+                    .unwrap_or(0.0);
+                if !t1.is_finite() || t1 <= 0.0 || t1 <= t0 {
+                    continue;
+                }
+                if d_col.and_then(|c| dataset.rows[r][c].as_number()).is_none() {
+                    continue;
+                }
+            }
+            _ => {
+                if dataset.rows[r][depvar_col].as_number().is_none() {
+                    continue;
+                }
+            }
+        }
+        if let Some(ws) = fe_weights_opt {
+            let Some(wv) = ws.get(r).and_then(|v| *v) else {
+                continue;
+            };
+            if !validate_weight(wv, fe_is_fw)? {
+                continue;
+            }
+        }
+        let mut re_w_ok = true;
+        for (eq_idx, ws_opt) in re_weights_by_eq.iter().enumerate() {
+            if let Some(ref ws) = ws_opt {
+                let Some(wv) = ws.get(r).and_then(|v| *v) else {
+                    re_w_ok = false;
+                    break;
+                };
+                let eq_is_fw = parsed
+                    .re_levels
+                    .get(eq_idx)
+                    .is_some_and(|sp| sp.fweight.is_some());
+                if !validate_weight(wv, eq_is_fw)? {
+                    re_w_ok = false;
+                    break;
+                }
+            }
+        }
+        if !re_w_ok {
+            continue;
+        }
+        prelim_rows.push(r);
+    }
     if prelim_rows.is_empty() {
         return Err(rc_err(2000, "no observations"));
     }
@@ -3817,12 +3916,18 @@ pub fn fit_glmm_model(
             if add_cons {
                 tnames.push("_cons".to_string());
             }
+            if tnames.is_empty() {
+                return Err(rc_err(
+                    198,
+                    "random-effects equation has no variables and noconstant was specified",
+                ));
+            }
             re_term_names.push(tnames);
             re_terms.push(tlist);
         }
     }
 
-    let sample_rows: Vec<usize> = prelim_rows
+    let full_svy_rows: Vec<usize> = prelim_rows
         .into_iter()
         .filter(|&r| {
             let row = &dataset.rows[r];
@@ -3830,6 +3935,19 @@ pub fn fit_glmm_model(
                 && re_terms.iter().all(|tl| tl.iter().all(|t| t.eval(row).is_some()))
         })
         .collect();
+    let sample_rows: Vec<usize> = if let Some(sm) = svy_info.and_then(|s| s.subpop_mask.as_deref()) {
+        let sr: Vec<usize> = full_svy_rows
+            .iter()
+            .copied()
+            .filter(|&r| sm.get(r).copied().unwrap_or(false))
+            .collect();
+        if sr.is_empty() {
+            return Err(rc_err(2000, "no observations in subpopulation"));
+        }
+        sr
+    } else {
+        full_svy_rows.clone()
+    };
     let n_obs = sample_rows.len();
     if n_obs == 0 {
         return Err(rc_err(2000, "no observations"));
@@ -3979,13 +4097,23 @@ pub fn fit_glmm_model(
     let is_pweight = is_svy
         || matches!(wtype.as_deref(), Some("pweight"))
         || parsed.re_levels.iter().any(|sp| sp.pweight.is_some());
-    let has_weights = fe_weights_opt.is_some() || re_weights_opt.is_some();
+    let has_weights = fe_weights_opt.is_some() || re_weights_by_eq.iter().any(|o| o.is_some());
+    let mut higher_weights: Vec<(String, String)> = Vec::new();
+    for sp in &parsed.re_levels {
+        if let Some(ref w) = sp.pweight {
+            higher_weights.push(("pweight".to_string(), w.clone()));
+        } else if let Some(ref w) = sp.fweight {
+            higher_weights.push(("fweight".to_string(), w.clone()));
+        } else if let Some(ref w) = sp.iweight {
+            higher_weights.push(("iweight".to_string(), w.clone()));
+        }
+    }
 
     // Build `obs` list + RE layouts
     let n_eq = parsed.re_levels.len();
     let mut obs_eq_sg_ids: Vec<Vec<usize>> = vec![vec![0; n_obs]; n_eq];
     let mut total_sg_per_eq: Vec<usize> = vec![0; n_eq];
-    let mut sg_weights: Vec<HashMap<usize, f64>> = vec![HashMap::new(); n_eq];
+    let mut sg_weights: Vec<HashMap<usize, f64>> = vec![HashMap::new(); ivars.len()];
     let mut re_layouts: Vec<GlmmReLayout> = Vec::with_capacity(n_eq);
     let mut crossed_total_q = 0usize;
     let mut re_off = 0usize;
@@ -4214,7 +4342,12 @@ pub fn fit_glmm_model(
                 }
             }
             total_sg_per_eq[eq_idx] = ranges.len();
-            let (n_p, fixed_cov) = match &sp.cov_type {
+            let eff_cov = if sp.cov_type == ReCovType::Exchangeable && q <= 1 {
+                ReCovType::Independent
+            } else {
+                sp.cov_type.clone()
+            };
+            let (n_p, fixed_cov) = match &eff_cov {
                 ReCovType::Identity => (1, None),
                 ReCovType::Independent => (q, None),
                 ReCovType::Exchangeable => (2, None),
@@ -4234,12 +4367,14 @@ pub fn fit_glmm_model(
                     }
                     (0, Some(fm))
                 }
-                _ => (q, None),
+                ReCovType::Pattern(_) => {
+                    return Err(rc_err(198, "covariance(pattern()) not supported for this command"));
+                }
             };
             re_layouts.push(GlmmReLayout {
                 eq_idx,
                 q,
-                cov_type: sp.cov_type.clone(),
+                cov_type: eff_cov,
                 is_r_factor: false,
                 offset: re_off,
                 n_params: n_p,
@@ -4257,16 +4392,22 @@ pub fn fit_glmm_model(
                 if gid + 1 > max_id {
                     max_id = gid + 1;
                 }
-                if eq_idx == 0 {
-                    let w2 = re_weights_opt
-                        .and_then(|ws| ws.get(sample_rows[i]).and_then(|v| *v))
+                if let Some(ws) = re_weights_by_eq.get(eq_idx).and_then(|o| o.as_ref()) {
+                    let w2 = ws
+                        .get(sample_rows[i])
+                        .and_then(|v| *v)
                         .unwrap_or(1.0)
                         .max(1e-12);
-                    sg_weights[0].entry(gid).or_insert(w2);
+                    sg_weights[lvl_idx].entry(gid).or_insert(w2);
                 }
             }
             total_sg_per_eq[eq_idx] = max_id;
-            let (n_p, fixed_cov) = match &sp.cov_type {
+            let eff_cov = if sp.cov_type == ReCovType::Exchangeable && q <= 1 {
+                ReCovType::Independent
+            } else {
+                sp.cov_type.clone()
+            };
+            let (n_p, fixed_cov) = match &eff_cov {
                 ReCovType::Identity => (1, None),
                 ReCovType::Independent => (q, None),
                 ReCovType::Exchangeable => (2, None),
@@ -4286,12 +4427,14 @@ pub fn fit_glmm_model(
                     }
                     (0, Some(fm))
                 }
-                _ => (q, None),
+                ReCovType::Pattern(_) => {
+                    return Err(rc_err(198, "covariance(pattern()) not supported for this command"));
+                }
             };
             re_layouts.push(GlmmReLayout {
                 eq_idx,
                 q,
-                cov_type: sp.cov_type.clone(),
+                cov_type: eff_cov,
                 is_r_factor: false,
                 offset: re_off,
                 n_params: n_p,
@@ -4364,10 +4507,18 @@ pub fn fit_glmm_model(
         obs.iter()
             .enumerate()
             .map(|(i, o)| {
-                let w2 = sg_weights[0].get(&obs_eq_sg_ids[0][i]).copied().unwrap_or(1.0);
-                w2 * o.w1
+                let mut w_hi = 1.0;
+                for li in 0..ivars.len() {
+                    w_hi *= sg_weights[li]
+                        .get(&row_group_ids[li][i])
+                        .copied()
+                        .unwrap_or(1.0);
+                }
+                w_hi * o.w1
             })
             .sum()
+    } else if has_weights {
+        obs.iter().map(|o| o.w1).sum()
     } else {
         n_obs as f64
     };
@@ -4500,7 +4651,14 @@ pub fn fit_glmm_model(
             let w2 = if is_crossed || n_eq == 0 {
                 1.0
             } else {
-                sg_weights[0].get(&obs_eq_sg_ids[0][i]).copied().unwrap_or(1.0)
+                let mut w_hi = 1.0;
+                for li in 0..ivars.len() {
+                    w_hi *= sg_weights[li]
+                        .get(&row_group_ids[li][i])
+                        .copied()
+                        .unwrap_or(1.0);
+                }
+                w_hi
             };
             s += w2 * o.w1 * ll;
         }
@@ -4611,6 +4769,7 @@ pub fn fit_glmm_model(
     });
     let mut opt_p = expand_opt(&free_hat);
     let use_frozen = !is_crossed
+        && !cache.top_nodes.is_empty()
         && fixed_opt_map.is_empty()
         && cache.int_method == IntMethod::Mvaghermite
         && cache.top_nodes.iter().all(|n| n.children.is_empty())
@@ -4742,7 +4901,7 @@ pub fn fit_glmm_model(
                 "vce(robust)/vce(cluster) not supported for crossed-effects models",
             ));
         }
-        if !cache.top_nodes.is_empty() {
+        if !cache.top_nodes.is_empty() || !is_crossed {
             let h1: Vec<f64> = b_est.iter().map(|&v| 1e-5 * (1.0 + v.abs())).collect();
             let grids = build_lvl_grids(&cache);
             // Precompute perturbed `(eta_fe, lgs, aux_v)` once per parameter instead of per node
@@ -4771,47 +4930,72 @@ pub fn fit_glmm_model(
                 })
                 .collect();
 
-            let mut node_scores: Vec<Vec<f64>> = Vec::with_capacity(cache.top_nodes.len());
-            for node in &cache.top_nodes {
-                let mut sc = vec![0.0; k_tot];
-                for i in 0..k_tot {
-                    if let Some((ref sp_p, ref sp_m)) = pert_pairs[i] {
-                        if let (Some(fp), Some(fm)) = (
-                            eval_node_loglik(&cache, node, &sp_p.0, &sp_p.1, &sp_p.2, &grids, cache.int_method, false),
-                            eval_node_loglik(&cache, node, &sp_m.0, &sp_m.1, &sp_m.2, &grids, cache.int_method, false),
-                        ) {
-                            sc[i] = (fp - fm) / (2.0 * h1[i]);
+            let is_single_level = cache.top_nodes.is_empty();
+            let mut unit_scores: Vec<Vec<f64>> = Vec::with_capacity(if is_single_level {
+                cache.obs.len()
+            } else {
+                cache.top_nodes.len()
+            });
+            let mut unit_rows: Vec<usize> = Vec::with_capacity(if is_single_level {
+                cache.obs.len()
+            } else {
+                cache.top_nodes.len()
+            });
+            if is_single_level {
+                for (oi, o) in cache.obs.iter().enumerate() {
+                    let mut sc = vec![0.0; k_tot];
+                    for i in 0..k_tot {
+                        if let Some((ref sp_p, ref sp_m)) = pert_pairs[i] {
+                            let (fp, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, sp_p.0[oi], &sp_p.2);
+                            let (fm, _, _) = obs_ll_d1_nd2(cache.family, cache.link, o, sp_m.0[oi], &sp_m.2);
+                            sc[i] = o.w1 * (fp - fm) / (2.0 * h1[i]);
                         }
                     }
+                    unit_scores.push(sc);
+                    unit_rows.push(o.row);
                 }
-                node_scores.push(sc);
+            } else {
+                let mut first_obs_buf = Vec::new();
+                for node in &cache.top_nodes {
+                    let mut sc = vec![0.0; k_tot];
+                    for i in 0..k_tot {
+                        if let Some((ref sp_p, ref sp_m)) = pert_pairs[i] {
+                            if let (Some(fp), Some(fm)) = (
+                                eval_node_loglik(&cache, node, &sp_p.0, &sp_p.1, &sp_p.2, &grids, cache.int_method, false),
+                                eval_node_loglik(&cache, node, &sp_m.0, &sp_m.1, &sp_m.2, &grids, cache.int_method, false),
+                            ) {
+                                sc[i] = (fp - fm) / (2.0 * h1[i]);
+                            }
+                        }
+                    }
+                    first_obs_buf.clear();
+                    collect_obs_indices(node, &mut first_obs_buf);
+                    let r0 = first_obs_buf.first().map(|&oi| cache.obs[oi].row).unwrap_or(0);
+                    unit_scores.push(sc);
+                    unit_rows.push(r0);
+                }
             }
 
             let mut meat = vec![vec![0.0; k_tot]; k_tot];
             let (vce_kind, cv_nm, n_cl_out) = if let Some(svy) = svy_info {
-                // Stratified Taylor-linearized sandwich: sum PSU scores within each (stratum, psu),
-                // center each PSU score by its stratum mean, and weight by m_h / (m_h - 1).
+                // Stratified Taylor-linearized sandwich: include all design strata/PSUs
+                // (PSUs with zero subpop observations contribute a zero score vector).
                 let mut by_stratum: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
-                let mut first_obs_buf = Vec::new();
-                for (ni, node) in cache.top_nodes.iter().enumerate() {
-                    first_obs_buf.clear();
-                    collect_obs_indices(node, &mut first_obs_buf);
-                    let (sk, pk) = if let Some(&oi) = first_obs_buf.first() {
-                        let r = cache.obs[oi].row;
-                        (
-                            svy.strata_keys.get(r).cloned().unwrap_or_default(),
-                            svy.psu_keys.get(r).cloned().unwrap_or_else(|| ni.to_string()),
-                        )
-                    } else {
-                        (String::new(), ni.to_string())
-                    };
+                for &r in &full_svy_rows {
+                    let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
+                    let pk = svy.psu_keys.get(r).cloned().unwrap_or_else(|| r.to_string());
+                    by_stratum.entry(sk).or_default().entry(pk).or_insert_with(|| vec![0.0; k_tot]);
+                }
+                for (ni, &r) in unit_rows.iter().enumerate() {
+                    let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
+                    let pk = svy.psu_keys.get(r).cloned().unwrap_or_else(|| ni.to_string());
                     let entry = by_stratum
                         .entry(sk)
                         .or_default()
                         .entry(pk)
                         .or_insert_with(|| vec![0.0; k_tot]);
                     for j in 0..k_tot {
-                        entry[j] += node_scores[ni][j];
+                        entry[j] += unit_scores[ni][j];
                     }
                 }
                 let mut total_psu = 0usize;
@@ -4845,18 +5029,11 @@ pub fn fit_glmm_model(
                 if let Some(ref cv) = parsed.clustvar {
                     let cv_col = dataset.column_index(cv)?;
                     let mut by_cl: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-                    let mut first_obs_buf = Vec::new();
-                    for (ni, node) in cache.top_nodes.iter().enumerate() {
-                        first_obs_buf.clear();
-                        collect_obs_indices(node, &mut first_obs_buf);
-                        let key = if let Some(&oi) = first_obs_buf.first() {
-                            cell_key(&dataset.rows[cache.obs[oi].row][cv_col])
-                        } else {
-                            ni.to_string()
-                        };
+                    for (ni, &r) in unit_rows.iter().enumerate() {
+                        let key = cell_key(&dataset.rows[r][cv_col]);
                         let entry = by_cl.entry(key).or_insert_with(|| vec![0.0; k_tot]);
                         for j in 0..k_tot {
-                            entry[j] += node_scores[ni][j];
+                            entry[j] += unit_scores[ni][j];
                         }
                     }
                     let m_cl = by_cl.len();
@@ -4870,9 +5047,9 @@ pub fn fit_glmm_model(
                     }
                     (MeVce::Cluster, Some(cv.clone()), Some(m_cl))
                 } else {
-                    let m_cl = node_scores.len();
+                    let m_cl = unit_scores.len();
                     let m_adj = if m_cl > 1 { m_cl as f64 / (m_cl - 1) as f64 } else { 1.0 };
-                    for sc in &node_scores {
+                    for sc in &unit_scores {
                         for a in 0..k_tot {
                             for b in 0..k_tot {
                                 meat[a][b] += m_adj * sc[a] * sc[b];
@@ -4887,16 +5064,16 @@ pub fn fit_glmm_model(
                     (MeVce::Cluster, cv_nm, Some(m_cl))
                 }
             } else {
-                let m_cl = node_scores.len();
+                let m_cl = unit_scores.len();
                 let m_adj = if m_cl > 1 { m_cl as f64 / (m_cl - 1) as f64 } else { 1.0 };
-                for sc in &node_scores {
+                for sc in &unit_scores {
                     for a in 0..k_tot {
                         for b in 0..k_tot {
                             meat[a][b] += m_adj * sc[a] * sc[b];
                         }
                     }
                 }
-                let cv_nm = if cache.top_level_var == "_all" {
+                let cv_nm = if is_single_level || cache.top_level_var == "_all" {
                     None
                 } else {
                     Some(cache.top_level_var.clone())
@@ -5132,12 +5309,12 @@ pub fn fit_glmm_model(
         beta_full[j] = b_est[k];
     }
 
-    // Compute survey design metadata post listwise deletion on final `sample_rows`
+    // Compute survey design metadata post listwise deletion on full design rows
     let (svy_pop_size, svy_n_psu, svy_n_strata, svy_df_r) = if let Some(svy) = svy_info {
         let mut strata_set = std::collections::BTreeSet::new();
         let mut sp_set = std::collections::BTreeSet::new();
         let mut pop = 0.0_f64;
-        for &r in &sample_rows {
+        for &r in &full_svy_rows {
             let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
             strata_set.insert(sk.clone());
             if svy.psu_col.is_some() {
@@ -5145,7 +5322,11 @@ pub fn fit_glmm_model(
                 sp_set.insert((sk, pk));
             }
             let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
-            let b = re_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+            let b = re_weights_by_eq
+                .first()
+                .and_then(|o| o.as_ref())
+                .and_then(|v| v.get(r).and_then(|x| *x))
+                .unwrap_or(1.0);
             pop += a * b;
         }
         let ns = strata_set.len().max(1);
@@ -5154,7 +5335,7 @@ pub fn fit_glmm_model(
         } else if !cache.top_nodes.is_empty() {
             n_clust.unwrap_or(cache.top_nodes.len())
         } else {
-            sample_rows.len()
+            full_svy_rows.len()
         };
         (Some(pop), Some(np), Some(ns), Some(np.saturating_sub(ns)))
     } else {
@@ -5196,7 +5377,12 @@ pub fn fit_glmm_model(
         .flat_map(|v| v.iter())
         .filter(|bi| !fixed_est_set.contains(*bi))
         .count();
-    let (ll_c, chi2_c, p_c) = if !is_pweight && !is_svy && df_c > 0 {
+    let (ll_c, chi2_c, p_c) = if !is_pweight
+        && !is_svy
+        && vce_eff != MeVce::Robust
+        && vce_eff != MeVce::Cluster
+        && df_c > 0
+    {
         let c2 = (2.0 * (ll - ll_c_val)).max(0.0);
         let pc = if df_c == 1 {
             if c2 <= 1e-10 { 1.0 } else { 0.5 * chi2_sf(c2, 1.0) }
@@ -5267,7 +5453,58 @@ pub fn fit_glmm_model(
         if let Some(dr) = svy_df_r {
             extra_e.insert("df_r".to_string(), Cell::Number(dr as f64));
         }
+        if svy_info.is_some_and(|s| s.subpop_mask.is_some()) {
+            extra_e.insert("N_sub".to_string(), Cell::Number(n_obs as f64));
+        }
     }
+
+    let fmt_limit = |v: f64| -> String {
+        if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
+            format!("{}", v.round() as i64)
+        } else {
+            format!("{v}")
+        }
+    };
+    let ll_limit = match parsed.ll_opt.as_deref() {
+        Some("") => ll_const.map(fmt_limit),
+        Some(s) => Some(s.to_string()),
+        None => None,
+    };
+    let ul_limit = match parsed.ul_opt.as_deref() {
+        Some("") => ul_const.map(fmt_limit),
+        Some(s) => Some(s.to_string()),
+        None => None,
+    };
+    let (n_obs_reported, groups) = if is_fweight {
+        let tot_fw = n_obs_eff.round() as usize;
+        let mut fw_groups = Vec::with_capacity(groups.len());
+        for (lvl_idx, gsum) in groups.into_iter().enumerate() {
+            let mut g_counts: Vec<f64> = vec![0.0; gsum.n_groups];
+            for (i, o) in cache.obs.iter().enumerate() {
+                let mut w_hi = 1.0;
+                for li in 0..ivars.len() {
+                    w_hi *= sg_weights[li]
+                        .get(&row_group_ids[li][i])
+                        .copied()
+                        .unwrap_or(1.0);
+                }
+                g_counts[row_group_ids[lvl_idx][i]] += w_hi * o.w1;
+            }
+            let min_c = g_counts.iter().map(|v| v.round() as usize).min().unwrap_or(0);
+            let max_c = g_counts.iter().map(|v| v.round() as usize).max().unwrap_or(0);
+            let avg_c = tot_fw as f64 / gsum.n_groups.max(1) as f64;
+            fw_groups.push(MeGroupSummary {
+                name: gsum.name,
+                n_groups: gsum.n_groups,
+                min: min_c,
+                avg: avg_c,
+                max: max_c,
+            });
+        }
+        (tot_fw, fw_groups)
+    } else {
+        (n_obs, groups)
+    };
 
     // For `Gaussian` meglm, clear `aux_names` so `/lnsig_e` isn't printed in aux table
     let _ = b_eqs.len();
@@ -5292,15 +5529,15 @@ pub fn fit_glmm_model(
         binomial_const,
         categories,
         n_cuts,
-        ll_limit: parsed.ll_opt.clone(),
-        ul_limit: parsed.ul_opt.clone(),
+        ll_limit,
+        ul_limit,
         ll_const,
         ul_const,
         n_unc,
         n_lc,
         n_rc,
         n_int,
-        n_obs,
+        n_obs: n_obs_reported,
         sample_mask: final_mask,
         sample_rows,
         x_term_names,
@@ -5355,7 +5592,7 @@ pub fn fit_glmm_model(
         level: parsed.level,
         wtype,
         wexp,
-        higher_weights: Vec::new(),
+        higher_weights,
         df_method: None,
         df_use_oim: false,
         df_vec: None,

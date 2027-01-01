@@ -410,6 +410,15 @@ pub struct ParsedMenl {
     pub tsmissing: bool,
     pub reml: bool,
     pub show_variance: bool,
+    pub show_variance_explicit: Option<bool>,
+    pub noheader: bool,
+    pub nogroup: bool,
+    pub notable: bool,
+    pub nofetable: bool,
+    pub noretable: bool,
+    pub coeflegend: bool,
+    pub estmetric: bool,
+    pub nolog: bool,
     pub iterate: Option<usize>,
     pub level: f64,
 }
@@ -485,6 +494,15 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
         tsmissing: false,
         reml: false,
         show_variance: true,
+        show_variance_explicit: None,
+        noheader: false,
+        nogroup: false,
+        notable: false,
+        nofetable: false,
+        noretable: false,
+        coeflegend: false,
+        estmetric: false,
+        nolog: false,
         iterate: None,
         level: default_level,
     };
@@ -591,8 +609,10 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
             out.reml = false;
         } else if "stddeviations".starts_with(&low) && low.len() >= 3 {
             out.show_variance = false;
+            out.show_variance_explicit = Some(false);
         } else if "variance".starts_with(&low) && low.len() >= 3 {
             out.show_variance = true;
+            out.show_variance_explicit = Some(true);
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["iterate", "iter"]) {
             if let Ok(n) = inner.trim().parse::<usize>() {
                 out.iterate = Some(n);
@@ -601,8 +621,35 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
             if let Ok(v) = inner.trim().parse::<f64>() {
                 out.level = v;
             }
-        } else if low == "nolog" || low == "log" || low == "nolstretch" || low == "noheader" || low == "nogroup" {
-            // accepted display options
+        } else if low == "noheader" || low == "nohead" {
+            out.noheader = true;
+        } else if low == "nogroup" || low == "nogr" {
+            out.nogroup = true;
+        } else if low == "notable" || low == "notab" {
+            out.notable = true;
+        } else if low == "nofetable" {
+            out.nofetable = true;
+        } else if low == "noretable" {
+            out.noretable = true;
+        } else if low == "coeflegend" || low == "coefl" {
+            out.coeflegend = true;
+        } else if low == "estmetric" || low == "estm" {
+            out.estmetric = true;
+        } else if low == "nolog" {
+            out.nolog = true;
+        } else if low == "log"
+            || low == "nolstretch"
+            || low == "nostderr"
+            || low == "noomitted"
+            || low == "vsquish"
+            || low == "baselevels"
+            || low == "allbaselevels"
+            || low == "noemptycells"
+            || parse_menl_paren_opt(&opt, &["tolerance", "tol", "ltolerance", "ltol", "nrtolerance", "nrtol", "cformat", "pformat", "sformat"]).is_some()
+        {
+            // accepted display/tolerance options
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
     }
 
@@ -4481,13 +4528,13 @@ pub fn fit_menl_model(
         eform_label: None,
         show_variance: parsed.show_variance,
         nofvlabel: false,
-        nogroup: false,
-        noheader: false,
-        notable: false,
-        nofetable: false,
-        noretable: false,
-        coeflegend: false,
-        estmetric: false,
+        nogroup: parsed.nogroup,
+        noheader: parsed.noheader,
+        notable: parsed.notable,
+        nofetable: parsed.nofetable,
+        noretable: parsed.noretable,
+        coeflegend: parsed.coeflegend,
+        estmetric: parsed.estmetric,
         small_display: false,
         is_svy: false,
         extra_e: HashMap::new(),
@@ -4588,6 +4635,7 @@ pub fn predict_menl_vec(
     ds: &Dataset,
     mode: MenlPredictMode,
     relevel: Option<&str>,
+    fixedonly: bool,
 ) -> Result<Vec<Option<f64>>, String> {
     let max_lvl_opt = if let Some(rl) = relevel {
         let rl_low = rl.trim().to_ascii_lowercase();
@@ -4610,6 +4658,13 @@ pub fn predict_menl_vec(
         MenlPredictMode::NamedExpr(nm) => Some(nm.as_str()),
         _ => None,
     };
+    let zero_u: Vec<Vec<f64>> = st.re_names.iter().map(|_| Vec::new()).collect();
+    let u_use = if fixedonly { &zero_u } else { &st.u_hat };
+    let needs_chol = matches!(mode, MenlPredictMode::Rstandard)
+        && matches!(
+            st.res_type,
+            MenlResType::Ar1 { .. } | MenlResType::Ctar1 { .. } | MenlResType::Exchangeable { .. }
+        );
 
     let (cluster_rows, row_sg_ids) = build_live_clusters(st, ds);
     for rows in &cluster_rows {
@@ -4619,10 +4674,60 @@ pub fn predict_menl_vec(
             rows,
             &row_sg_ids,
             &st.beta_hat,
-            &st.u_hat,
+            u_use,
             max_lvl_opt,
             target_ref,
         );
+        if needs_chol {
+            let mut obs_rows = Vec::new();
+            let mut yhat_obs = Vec::new();
+            let mut raw_r = Vec::new();
+            for (pos, &r) in rows.iter().enumerate() {
+                let v = vals[pos];
+                if let Some(y) = ds.rows[r][st.depvar_col].as_number() {
+                    if v.is_finite() {
+                        obs_rows.push(r);
+                        yhat_obs.push(v);
+                        raw_r.push(y - v);
+                    }
+                }
+            }
+            if obs_rows.is_empty() {
+                continue;
+            }
+            if matches!(st.res_type, MenlResType::Ar1 { .. } | MenlResType::Ctar1 { .. }) {
+                if let Some(tc) = st.res_t_col {
+                    let mut perm: Vec<usize> = (0..obs_rows.len()).collect();
+                    perm.sort_by(|&a, &b| {
+                        let ta = ds.rows[obs_rows[a]][tc].as_number().unwrap_or(0.0);
+                        let tb = ds.rows[obs_rows[b]][tc].as_number().unwrap_or(0.0);
+                        ta.total_cmp(&tb)
+                    });
+                    obs_rows = perm.iter().map(|&i| obs_rows[i]).collect();
+                    yhat_obs = perm.iter().map(|&i| yhat_obs[i]).collect();
+                    raw_r = perm.iter().map(|&i| raw_r[i]).collect();
+                }
+            }
+            let lns = 0.5 * st.sigma2.max(1e-18).ln();
+            let rho_param = match &st.res_type {
+                MenlResType::Ctar1 { .. } => {
+                    let p = st.res_rho.clamp(1e-5, 1.0 - 1e-5);
+                    (p / (1.0 - p)).ln()
+                }
+                _ => st.res_rho.clamp(-0.9999, 0.9999).atanh(),
+            };
+            let theta_r = [lns, rho_param];
+            let r_mat = build_r_corr_or_var(st, ds, &obs_rows, &yhat_obs, &theta_r);
+            if let Some((l, _)) = chol_logdet(&r_mat) {
+                let rstd = solve_lower(&l, &raw_r);
+                for (i, &r) in obs_rows.iter().enumerate() {
+                    if rstd[i].is_finite() {
+                        out[r] = Some(rstd[i]);
+                    }
+                }
+            }
+            continue;
+        }
         for (pos, &r) in rows.iter().enumerate() {
             let v = vals[pos];
             let res_v = match &mode {
