@@ -605,11 +605,18 @@ impl Interpreter {
         let sub_l = sub.to_ascii_lowercase();
         let is_delim = "delimited".starts_with(&sub_l) && sub_l.len() >= 3;
         let is_excel = "excel".starts_with(&sub_l) && sub_l.len() >= 3;
-        if is_delim || is_excel {
+        let is_sas = sub_l == "sas";
+        if is_delim || is_excel || is_sas {
             let (main, opts) = split_comma(after.trim());
             let target = strip_quotes(main.trim().trim_start_matches("using").trim());
             if Self::is_url(target) || main.to_ascii_lowercase().contains("://") {
-                let default_ext = if is_delim { Some("csv") } else { None };
+                let default_ext = if is_delim {
+                    Some("csv")
+                } else if is_sas {
+                    Some("sas7bdat")
+                } else {
+                    None
+                };
                 if let Some((new_main, tmp)) = self.stage_url_in_args(main, default_ext)? {
                     let new_rest = if opts.is_empty() {
                         format!("{sub} {new_main}")
@@ -630,6 +637,9 @@ impl Interpreter {
         let sub_l = subcmd.to_ascii_lowercase();
         if "excel".starts_with(&sub_l) && sub_l.len() >= 3 {
             return self.exec_import_excel(after_sub.trim(), quiet);
+        }
+        if sub_l == "sas" {
+            return self.exec_import_sas(after_sub.trim(), quiet);
         }
         if !("delimited".starts_with(&sub_l) && sub_l.len() >= 3) {
             return Err(format!("import {subcmd} is not implemented"));
@@ -2033,6 +2043,136 @@ impl Interpreter {
         } else {
             self.svy_design = None;
         }
+    }
+
+    pub(super) fn exec_import_sas(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut clear = false;
+        let mut case_mode = "preserve".to_string();
+        let mut encoding_opt: Option<String> = None;
+        let mut bcat_opt: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("clear") {
+                clear = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["case"]) {
+                let mode = inner.trim().to_ascii_lowercase();
+                if !matches!(mode.as_str(), "lower" | "upper" | "preserve") {
+                    return Err(rc_err(198, format!("invalid case({inner})")));
+                }
+                case_mode = mode;
+            } else if let Some(inner) = parse_paren_option(&opt, &["encoding", "enc"]) {
+                let e = strip_quotes(&inner).trim().to_string();
+                if !e.is_empty() {
+                    encoding_opt = Some(e);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["bcat"]) {
+                let b = strip_quotes(&inner).trim().to_string();
+                if !b.is_empty() {
+                    bcat_opt = Some(b);
+                }
+            } else {
+                return Err(rc_err(198, format!("import sas option is not implemented: {opt}")));
+            }
+        }
+
+        if self.dataset.is_some() && !clear {
+            return Err(rc_err(4, "no; data in memory would be lost"));
+        }
+
+        // Parse either `[namelist] [if] [in] using filename` or `[using] filename`.
+        let (before_using, raw_file) = match split_optional_using(main.trim()) {
+            (lhs, Some(rhs)) => (lhs.trim(), strip_quotes(rhs.trim())),
+            (single, None) => ("", strip_quotes(single.trim())),
+        };
+        if raw_file.is_empty() {
+            return Err(rc_err(198, "import sas requires a filename"));
+        }
+        let mut path = self.resolve_path(raw_file)?;
+        if !path.exists() && path.extension().is_none() {
+            let cand = path.with_extension("sas7bdat");
+            if cand.exists() {
+                path = cand;
+            }
+        }
+        if !path.exists() {
+            return Err(rc_err(601, format!("file {} not found", path.display())));
+        }
+        let bcat_path = match bcat_opt {
+            Some(ref raw_bcat) => {
+                let mut bp = self.resolve_path(raw_bcat)?;
+                if !bp.exists() && bp.extension().is_none() {
+                    let cand = bp.with_extension("sas7bcat");
+                    if cand.exists() {
+                        bp = cand;
+                    }
+                }
+                if !bp.exists() {
+                    return Err(rc_err(601, format!("file {} not found", bp.display())));
+                }
+                Some(bp)
+            }
+            None => None,
+        };
+        let mut ds = crate::sas7bdat::read_sas7bdat_file(
+            &path,
+            bcat_path.as_deref(),
+            encoding_opt.as_deref(),
+        )?;
+
+        // Apply optional `namelist`, `if`, and `in` qualifiers using original SAS names
+        // before applying `case(lower|upper)`.
+        if !before_using.is_empty() {
+            let (namelist_str, qualifiers) = split_qualifiers(before_using)?;
+            if qualifiers.condition.is_some() || qualifiers.in_range.is_some() {
+                let mask = self.selected_mask(&ds, &qualifiers)?;
+                ds.rows = ds
+                    .rows
+                    .into_iter()
+                    .zip(mask)
+                    .filter_map(|(r, keep)| if keep { Some(r) } else { None })
+                    .collect();
+            }
+            let req_names = split_names(&namelist_str);
+            if !req_names.is_empty() {
+                let mut keep_cols = Vec::with_capacity(req_names.len());
+                for name in &req_names {
+                    let idx = ds
+                        .variables
+                        .iter()
+                        .position(|v| v.name.eq_ignore_ascii_case(name))
+                        .ok_or_else(|| rc_err(111, format!("variable {name} not found")))?;
+                    if !keep_cols.contains(&idx) {
+                        keep_cols.push(idx);
+                    }
+                }
+                ds.variables = keep_cols.iter().map(|&c| ds.variables[c].clone()).collect();
+                for row in &mut ds.rows {
+                    *row = keep_cols.iter().map(|&c| row[c].clone()).collect();
+                }
+            }
+        }
+        if case_mode == "lower" || case_mode == "upper" {
+            for var in &mut ds.variables {
+                var.name = if case_mode == "lower" {
+                    var.name.to_ascii_lowercase()
+                } else {
+                    var.name.to_ascii_uppercase()
+                };
+            }
+        }
+
+        let n_vars = ds.variables.len();
+        let n_obs = ds.rows.len();
+        self.dataset = Some(ds);
+        self.data_changed = false;
+        self.globals.insert("S_FN".to_string(), path.display().to_string());
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n_obs as f64));
+        self.r_results.insert("k".to_string(), Cell::Number(n_vars as f64));
+        if !quiet {
+            println!("({n_vars} vars, {n_obs} obs)");
+        }
+        Ok(())
     }
 
     pub(super) fn exec_import_excel(&mut self, rest: &str, quiet: bool) -> Result<(), String> {

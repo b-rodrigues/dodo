@@ -3195,6 +3195,28 @@ assert "`r(all)'" == "all"
 }
 
 #[test]
+fn import_sas_error_handling() {
+    let dir = std::env::temp_dir().join(format!("dodo_import_sas_err_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+capture import sas using "does_not_exist.sas7bdat", clear
+assert _rc == 601
+capture import sas using "does_not_exist.sas7bdat"
+assert _rc == 4
+capture import sas using "does_not_exist.sas7bdat", clear case(bogus)
+assert _rc == 198
+capture import sas using "does_not_exist.sas7bdat", clear bcat(labels)
+assert _rc == 601
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",
