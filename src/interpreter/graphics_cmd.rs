@@ -521,7 +521,7 @@ impl Interpreter {
         (None, false)
     }
 
-    fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
+    pub(super) fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
         let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
         if let Some(gn) = name_opt {
             if self.named_graphs.contains_key(&gn) && !replace {
@@ -1122,6 +1122,7 @@ impl Interpreter {
                 "connected" | "con" | "conn" => crate::graphics::PlotKind::Connected,
                 "bar" => crate::graphics::PlotKind::Bar,
                 "rarea" => crate::graphics::PlotKind::RArea,
+                "rcap" => crate::graphics::PlotKind::RCap,
                 _ => {
                     if self.options.allow_gui_noop {
                         if !quiet {
@@ -1130,7 +1131,7 @@ impl Interpreter {
                         return Ok(());
                     }
                     return Err(format!(
-                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar, rarea; pass --allow-gui-noop to skip)"
+                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar, rarea, rcap; pass --allow-gui-noop to skip)"
                     ));
                 }
             };
@@ -1151,9 +1152,9 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
             let cols = expand_varlist_columns(ds, &var_str)?;
-            if kind == crate::graphics::PlotKind::RArea {
+            if kind == crate::graphics::PlotKind::RArea || kind == crate::graphics::PlotKind::RCap {
                 if cols.len() < 3 {
-                    return Err("twoway rarea requires y1var y2var xvar".to_string());
+                    return Err(format!("twoway {} requires y1var y2var xvar", ptype_low));
                 }
                 let y1_col = cols[0];
                 let y2_col = cols[1];
@@ -1173,6 +1174,8 @@ impl Interpreter {
                         if let Ok(v) = inner.trim().parse::<f64>() {
                             layer_style.fill_opacity = Some((v / 100.0).clamp(0.0, 1.0));
                         }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                        layer_style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
                     }
                 }
                 let mut xs = Vec::new();
@@ -1198,7 +1201,7 @@ impl Interpreter {
                 }
                 all_series.push(crate::graphics::Series {
                     label: format!("{} / {}", ds.variables[y1_col].name, ds.variables[y2_col].name),
-                    kind: crate::graphics::PlotKind::RArea,
+                    kind,
                     xs,
                     ys: y1s,
                 });
@@ -1312,6 +1315,72 @@ impl Interpreter {
             return self.exec_twoway(subrest, quiet);
         } else if low == "combine" || low == "comb" {
             return self.exec_graph_combine(subrest, quiet);
+        } else if low == "save" {
+            let (fname_raw, opts_str) = split_comma(subrest);
+            let toks = split_quoted_tokens(fname_raw.trim());
+            let (graph_name_opt, raw_name) = match toks.as_slice() {
+                [] => return Err("graph save requires a filename".to_string()),
+                [f] => (None, strip_quotes(f).to_string()),
+                [gn, f] => (
+                    Some(strip_quotes(gn).to_string()),
+                    strip_quotes(f).to_string(),
+                ),
+                _ => return Err("invalid syntax in graph save".to_string()),
+            };
+            if raw_name.is_empty() {
+                return Err("graph save requires a filename".to_string());
+            }
+            let replace = split_option_tokens(opts_str)
+                .iter()
+                .any(|o| o.eq_ignore_ascii_case("replace"));
+            let svg = if let Some(ref gn) = graph_name_opt {
+                match self.named_graphs.get(gn).cloned() {
+                    Some(s) => s,
+                    None => {
+                        if self.options.allow_gui_noop {
+                            return Ok(());
+                        }
+                        return Err(rc_err(111, format!("graph {gn} not found")));
+                    }
+                }
+            } else {
+                match self.last_graph_svg.clone() {
+                    Some(s) => s,
+                    None => {
+                        if self.options.allow_gui_noop {
+                            return Ok(());
+                        }
+                        return Err("graph save: no graph in memory".to_string());
+                    }
+                }
+            };
+            let file_name = if std::path::Path::new(&raw_name).extension().is_some() {
+                raw_name.clone()
+            } else {
+                format!("{raw_name}.gph")
+            };
+            let path = self.resolve_path(&file_name)?;
+            if path.exists() && !replace {
+                return Err(format!(
+                    "file {} already exists; specify replace",
+                    path.display()
+                ));
+            }
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = fs::create_dir_all(parent);
+                }
+            }
+            fs::write(&path, &svg)
+                .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+            if graph_name_opt.is_none() {
+                self.named_graphs.insert(raw_name.clone(), svg.clone());
+            }
+            self.named_graphs.insert(file_name.clone(), svg);
+            if !quiet {
+                println!("(file {} saved)", path.display());
+            }
+            return Ok(());
         }
 
         if self.options.allow_gui_noop {
@@ -6508,111 +6577,6 @@ impl Interpreter {
         self.last_graph_svg = Some(svg);
         if !quiet {
             println!("(rocregplot rendered; use `graph export file.svg, replace` to save)");
-        }
-        Ok(())
-    }
-
-    pub(super) fn exec_qnorm(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, opts_str) = split_comma(rest);
-        let (var_str, qualifiers) = split_qualifiers(main)?;
-        let names = split_names(&var_str);
-        let Some(vname) = names.first() else {
-            return Err(rc_err(198, "qnorm requires a variable name"));
-        };
-        let ds = self
-            .dataset
-            .as_ref()
-            .ok_or_else(|| rc_err(2000, "no dataset loaded"))?;
-        let mask = self.selected_mask(ds, &qualifiers)?;
-        let vidx = ds
-            .variable_index(vname)
-            .ok_or_else(|| rc_err(111, format!("variable {vname} not found")))?;
-        let mut vals: Vec<f64> = Vec::new();
-        for (i, &keep) in mask.iter().enumerate() {
-            if !keep {
-                continue;
-            }
-            if let Some(v) = ds.rows[i][vidx].as_number() {
-                if v.is_finite() {
-                    vals.push(v);
-                }
-            }
-        }
-        if vals.len() < 2 {
-            return Err(rc_err(2001, "insufficient observations for qnorm"));
-        }
-        vals.sort_by(|a, b| a.total_cmp(b));
-        let n = vals.len();
-        let mean = vals.iter().sum::<f64>() / (n as f64);
-        let var = vals.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / ((n - 1) as f64);
-        let sd = var.sqrt();
-        let mut xs = Vec::with_capacity(n);
-        for i in 0..n {
-            let p = ((i + 1) as f64) / ((n + 1) as f64);
-            xs.push(mean + sd * normal_inv_cdf(p));
-        }
-        let lo = xs.first().copied().unwrap_or(0.0).min(vals[0]);
-        let hi = xs.last().copied().unwrap_or(1.0).max(vals[n - 1]);
-        let series = vec![
-            crate::graphics::Series {
-                label: vname.clone(),
-                kind: crate::graphics::PlotKind::Scatter,
-                xs,
-                ys: vals,
-            },
-            crate::graphics::Series {
-                label: "Normal".to_string(),
-                kind: crate::graphics::PlotKind::Line,
-                xs: vec![lo, hi],
-                ys: vec![lo, hi],
-            },
-        ];
-        let mut gopts = crate::graphics::GraphOptions::default();
-        let mut save_path: Option<(String, bool)> = None;
-        let mut name_opt: Option<String> = None;
-        for opt in split_option_tokens(opts_str) {
-            if let Some(v) = parse_paren_option(&opt, &["title"]) {
-                gopts.title = Some(strip_quotes(v.trim()).to_string());
-            } else if let Some(v) = parse_paren_option(&opt, &["name"]) {
-                let (nm, _) = split_comma(&v);
-                name_opt = Some(nm.trim().to_string());
-            } else if let Some(v) = parse_paren_option(&opt, &["saving"]) {
-                let (fnm, fopts) = split_comma(&v);
-                save_path = Some((
-                    strip_quotes(fnm.trim()).to_string(),
-                    fopts.to_ascii_lowercase().contains("replace"),
-                ));
-            }
-        }
-        gopts.ytitle = Some(vname.clone());
-        let svg = crate::graphics::render_twoway_svg(&series, "Inverse Normal", &gopts)?;
-        if let Some(nm) = name_opt {
-            if !nm.is_empty() {
-                self.named_graphs.insert(nm, svg.clone());
-            }
-        }
-        if let Some((fnm, replace)) = save_path {
-            let mut path = self.resolve_path(&fnm)?;
-            if path.extension().is_none() {
-                path.set_extension("svg");
-            }
-            if path.exists() && !replace {
-                return Err(rc_err(
-                    602,
-                    format!("file {} already exists; specify replace", path.display()),
-                ));
-            }
-            if let Some(parent) = path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    let _ = fs::create_dir_all(parent);
-                }
-            }
-            fs::write(&path, &svg)
-                .map_err(|e| format!("could not write {}: {e}", path.display()))?;
-        }
-        self.last_graph_svg = Some(svg);
-        if !quiet {
-            println!("(qnorm graph rendered; use `graph export file.svg, replace` to save)");
         }
         Ok(())
     }

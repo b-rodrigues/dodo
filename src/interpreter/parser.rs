@@ -1989,7 +1989,7 @@ pub(super) fn split_syntax_comma(text: &str) -> (&str, &str) {
     (text, "")
 }
 
-pub(super) fn split_comma(text: &str) -> (&str, &str) {
+pub(crate) fn split_comma(text: &str) -> (&str, &str) {
     let bytes = text.as_bytes();
     let mut in_string = false;
     let mut comp_depth = 0usize;
@@ -2548,7 +2548,7 @@ pub(super) fn parse_replace(rest: &str) -> Result<(String, String, Qualifiers), 
     Ok((name.to_string(), expression, qualifiers))
 }
 
-pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), String> {
+pub(crate) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), String> {
     let bytes = text.as_bytes();
     let mut words: Vec<(usize, usize)> = Vec::new();
     let mut in_string = false;
@@ -4010,7 +4010,9 @@ fn split_top_level_mul_div(expr: &str) -> Vec<(char, String)> {
             }
             '*' | '/' if bdepth == 0 && pdepth == 0 => {
                 let t = cur.trim();
-                if !t.is_empty() {
+                if ch == '/' && t.is_empty() {
+                    cur.push(ch);
+                } else if !t.is_empty() {
                     parts.push((op, t.to_string()));
                     cur.clear();
                     op = ch;
@@ -4548,7 +4550,7 @@ pub(super) fn split_quoted_tokens(text: &str) -> Vec<String> {
     tokens
 }
 
-pub(super) fn split_option_tokens(options: &str) -> Vec<String> {
+pub(crate) fn split_option_tokens(options: &str) -> Vec<String> {
     let chars: Vec<char> = options.chars().collect();
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -4623,7 +4625,7 @@ pub(super) fn split_option_tokens(options: &str) -> Vec<String> {
     merged
 }
 
-pub(super) fn parse_paren_option(option: &str, allowed_names: &[&str]) -> Option<String> {
+pub(crate) fn parse_paren_option(option: &str, allowed_names: &[&str]) -> Option<String> {
     let open = option.find('(')?;
     if !option.ends_with(')') {
         return None;

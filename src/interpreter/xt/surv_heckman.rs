@@ -780,6 +780,7 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
         self.e_sample = Some(meta.sample_mask.clone());
         self.last_regression = Some(fitted);
+        self.last_me = None;
         let eform_p = if show_hr || show_tr { p_x } else { 0 };
         self.last_xtstreg = Some(meta.clone());
         {
@@ -1001,7 +1002,7 @@ impl Interpreter {
     // 3. `stcurve`
     // -----------------------------------------------------------------------
 
-    pub(in crate::interpreter) fn exec_stcurve(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+    pub(in crate::interpreter) fn exec_stcurve_xt(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let Some(meta) = self.last_xtstreg.clone() else {
             return Err(rc_err(301, "stcurve requires prior xtstreg estimates"));
         };
@@ -1523,6 +1524,7 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
         self.e_sample = Some(meta.sample_mask.clone());
         self.last_regression = Some(fitted);
+        self.last_me = None;
         let eff_level_hk = level_opt.unwrap_or(self.level);
         self.r_results.insert("level".to_string(), Cell::Number(eff_level_hk));
         self.r_matrices.insert("table".to_string(), build_r_table_sh(&meta.full_param_names, &meta.theta_full, &meta.ses_full, eff_level_hk, 0));

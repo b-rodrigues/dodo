@@ -867,7 +867,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
         }
 
         if ch == '.'
-            && !matches!(tokens.last(), Some(Token::Ident(_)))
+            && !matches!(tokens.last(), Some(Token::Ident(_)) | Some(Token::Number(_)))
             && index + 1 < chars.len()
             && chars[index + 1].is_ascii_lowercase()
             && !chars
@@ -1279,6 +1279,7 @@ impl Parser {
                                     }
                                     term_parts.push(']');
                                 }
+                                Token::Greater => term_parts.push('>'),
                                 Token::Ident(s) => term_parts.push_str(&s),
                                 Token::Dot => term_parts.push('.'),
                                 Token::Hash => term_parts.push('#'),

@@ -1638,6 +1638,7 @@ impl Interpreter {
         };
         let _ = level;
         self.last_regression = Some(reg_stub);
+        self.last_me = None;
         self.last_irt = Some(fitted);
     }
 

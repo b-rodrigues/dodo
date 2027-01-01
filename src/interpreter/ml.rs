@@ -1299,32 +1299,51 @@ impl Interpreter {
                 Some(v) => Some(ds_ref.column_index(v)?),
                 None => None,
             };
-            let pw_col = match design.pweight.as_deref() {
-                Some(v) => Some(ds_ref.column_index(v)?),
-                None => None,
+            let stage_weights: Vec<String> = {
+                let sw: Vec<String> = design
+                    .stages
+                    .iter()
+                    .filter_map(|st| st.weight.clone())
+                    .collect();
+                if !sw.is_empty() {
+                    sw
+                } else if let Some(ref pw) = design.pweight {
+                    vec![pw.clone()]
+                } else {
+                    Vec::new()
+                }
             };
+            let mut pw_cols = Vec::with_capacity(stage_weights.len());
+            for wn in &stage_weights {
+                pw_cols.push(ds_ref.column_index(wn)?);
+            }
             let sub_col = match &subpop_var {
                 Some(v) => Some(ds_ref.column_index(v)?),
                 None => None,
             };
 
             let mut wvals = vec![1.0; n_all];
-            if let Some(pw_name) = &design.pweight {
+            if !stage_weights.is_empty() {
                 weight_type = Some("pweight".to_string());
-                weight_exp = Some(format!("={pw_name}"));
+                weight_exp = Some(format!("={}", stage_weights.join("*")));
             }
             for (r, m) in mask.iter_mut().enumerate().take(n_all) {
                 if !*m {
                     continue;
                 }
-                if let Some(wc) = pw_col {
+                let mut bad_w = false;
+                for &wc in &pw_cols {
                     match ds_ref.rows[r][wc].as_number() {
-                        Some(x) if x.is_finite() && x > 0.0 => wvals[r] = x,
+                        Some(x) if x.is_finite() && x > 0.0 => wvals[r] *= x,
                         _ => {
-                            *m = false;
-                            continue;
+                            bad_w = true;
+                            break;
                         }
                     }
+                }
+                if bad_w {
+                    *m = false;
+                    continue;
                 }
                 if let Some(sc) = strata_col {
                     if ds_ref.rows[r][sc].is_missing() {

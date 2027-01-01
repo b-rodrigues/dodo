@@ -20,7 +20,7 @@ use crate::mi::{sq_to_matrix, vec_to_row_matrix, MiRng, MiState};
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, expand_rhs_design_with_cons, f_sf, fit_areg,
     fit_fractional_mle,
-    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mixed, fit_mlogit_mle,
+    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
     fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle,
     fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
@@ -46,6 +46,7 @@ mod bma_cmds;
 mod irt_cmds;
 mod cm_cmds;
 mod erm_cmds;
+mod me_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
@@ -76,6 +77,7 @@ mod tests;
 
 use self::options::*;
 use self::parser::*;
+pub(crate) use self::parser::{parse_paren_option, split_comma, split_option_tokens, split_qualifiers};
 
 /// Copy the upper triangle of a square matrix into its lower triangle.
 pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
@@ -279,9 +281,9 @@ struct Grouping {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct Qualifiers {
-    condition: Option<String>,
-    in_range: Option<String>,
+pub(crate) struct Qualifiers {
+    pub(crate) condition: Option<String>,
+    pub(crate) in_range: Option<String>,
 }
 
 const MAX_NESTING_DEPTH: usize = 32;
@@ -367,6 +369,7 @@ pub(super) struct StoredEclass {
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
+    pub(super) me: Option<crate::me::MeFittedModel>,
     pub(super) mi_est_cache: Option<crate::mi::rubin::MiEstCache>,
     pub(super) xt_state: XtEstState,
     pub(super) meta_reg: Option<crate::meta::regress::MetaRegResult>,
@@ -382,6 +385,14 @@ struct PostFileHandle {
 }
 
 #[derive(Clone, Default)]
+struct SvyStage {
+    su: String,
+    strata: Option<String>,
+    fpc: Option<String>,
+    weight: Option<String>,
+}
+
+#[derive(Clone, Default)]
 struct SvyDesign {
     psu: Option<String>,
     strata: Option<String>,
@@ -391,6 +402,8 @@ struct SvyDesign {
     vce: Option<String>,
     singleunit: Option<String>,
     dof: Option<f64>,
+    stages: Vec<SvyStage>,
+    pweight_is_overall: bool,
 }
 
 #[derive(Clone)]
@@ -528,6 +541,7 @@ pub struct Interpreter {
     last_fmm: Option<crate::fmm::FmmResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
+    last_me: Option<crate::me::MeFittedModel>,
     last_meta_reg: Option<crate::meta::regress::MetaRegResult>,
     last_meta_me: Option<crate::meta::meregress::MetaMeResult>,
     last_meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
@@ -765,6 +779,7 @@ impl Interpreter {
             last_fmm: None,
             last_choice_model: None,
             last_erm: None,
+            last_me: None,
             last_meta_reg: None,
             last_meta_me: None,
             last_meta_mv: None,
@@ -2327,6 +2342,7 @@ impl Interpreter {
                         self.last_fmm = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.last_me = None;
                         self.clear_xt_est_state();
                         self.last_meta_reg = None;
                         self.last_meta_me = None;
@@ -2370,6 +2386,7 @@ impl Interpreter {
                         self.last_choice_model = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.last_me = None;
                         self.clear_xt_est_state();
                         self.xt_irf_sets.clear();
                         self.last_meta_reg = None;
@@ -2428,6 +2445,7 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_me = None;
                 self.last_meta_reg = None;
                 self.last_meta_me = None;
                 self.last_meta_mv = None;
@@ -2474,6 +2492,7 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_me = None;
                 self.last_meta_reg = None;
                 self.last_meta_me = None;
                 self.last_meta_mv = None;
@@ -3355,10 +3374,6 @@ impl Interpreter {
                 self.exec_meta(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "qnorm" => {
-                self.exec_qnorm(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
             "lcstats" => {
                 self.exec_lcstats(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3784,12 +3799,60 @@ impl Interpreter {
                 self.exec_irf(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "melogit" => {
-                self.exec_melogit(rest, quiet)?;
+            "meglm" => {
+                self.exec_me_command(crate::me::MeCommand::Meglm, rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "mepoisson" => {
-                self.exec_mepoisson(rest, quiet)?;
+            "melogit" | "meqrlogit" => {
+                self.exec_me_command(crate::me::MeCommand::Melogit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meprobit" => {
+                self.exec_me_command(crate::me::MeCommand::Meprobit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mecloglog" => {
+                self.exec_me_command(crate::me::MeCommand::Mecloglog, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meologit" => {
+                self.exec_me_command(crate::me::MeCommand::Meologit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meoprobit" => {
+                self.exec_me_command(crate::me::MeCommand::Meoprobit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mepoisson" | "meqrpoisson" => {
+                self.exec_me_command(crate::me::MeCommand::Mepoisson, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "menbreg" => {
+                self.exec_me_command(crate::me::MeCommand::Menbreg, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "metobit" => {
+                self.exec_me_command(crate::me::MeCommand::Metobit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meintreg" => {
+                self.exec_me_command(crate::me::MeCommand::Meintreg, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mestreg" => {
+                self.exec_me_command(crate::me::MeCommand::Mestreg, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "menl" => {
+                self.exec_menl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stcurve" => {
+                if self.active_me().is_some() {
+                    self.exec_stcurve_me(rest, quiet)?;
+                } else {
+                    self.exec_stcurve_xt(rest, quiet)?;
+                }
                 Ok(Flow::Normal)
             }
             "xtivreg" => {
@@ -4006,10 +4069,6 @@ impl Interpreter {
             }
             "xtstreg" => {
                 self.exec_xtstreg(rest, quiet)?;
-                Ok(Flow::Normal)
-            }
-            "stcurve" => {
-                self.exec_stcurve(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtheckman" => {
@@ -4565,7 +4624,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "mixed" | "xtmixed" => {
-                self.exec_mixed(rest, quiet)?;
+                self.exec_me_command(crate::me::MeCommand::Mixed, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "oprobit" => {
@@ -5568,6 +5627,10 @@ impl Interpreter {
                 self.exec_pnorm(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "qnorm" => {
+                self.exec_qnorm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "lnskew0" => {
                 self.exec_lnskew0(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -6059,6 +6122,7 @@ impl Interpreter {
         self.r_results
             .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
+        self.last_me = None;
         self.last_lasso = None;
         self.last_test_rq = None;
         self.clear_xt_est_state();

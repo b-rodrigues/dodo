@@ -4424,6 +4424,7 @@ impl Interpreter {
                     choice_model: None,
                     dsge: None,
                     erm: None,
+                    me: None,
                     mi_est_cache: None,
                     xt_state: XtEstState::default(),
                     meta_reg: None,
@@ -6171,6 +6172,7 @@ impl Interpreter {
         let mut show_or = false;
         let mut df_opt: Option<f64> = None;
         let mut nofvlabel = false;
+        let mut small_opt = false;
         let mut equation_opt: Option<String> = None;
 
         for opt in split_option_tokens(options) {
@@ -6220,6 +6222,8 @@ impl Interpreter {
                 show_or = true;
             } else if low == "nofvlabel" {
                 nofvlabel = true;
+            } else if low == "small" {
+                small_opt = true;
             } else if low == "noestimcheck"
                 || low == "vsquish"
                 || low == "nolstretch"
@@ -6235,10 +6239,32 @@ impl Interpreter {
             show_cieffects = true;
         }
 
-        let reg_orig = self
+        let mut reg_orig = self
             .last_regression
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let me_small_model: Option<crate::me::MeFittedModel> = if small_opt {
+            if let Some(m) = self.active_me() {
+                if m.df_method.is_none() {
+                    return Err(rc_err(198, "option small requires dfmethod()"));
+                }
+                Some(m.clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(ref me_m) = me_small_model {
+            let v_src = me_m.v_kr.as_ref().unwrap_or(&me_m.vcov);
+            let pk = me_m.k_f;
+            for i in 0..pk.min(reg_orig.vcov.len()).min(v_src.len()) {
+                for j in 0..pk.min(reg_orig.vcov[i].len()).min(v_src[i].len()) {
+                    reg_orig.vcov[i][j] = v_src[i][j];
+                }
+                reg_orig.ses[i] = reg_orig.vcov[i][i].max(0.0).sqrt();
+            }
+        }
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no data in memory"))?;
         let raw_term = main.trim();
         if raw_term.is_empty() {
@@ -6816,6 +6842,7 @@ impl Interpreter {
             b: usize,
             diff: f64,
             se: f64,
+            ddf: Option<f64>,
             t: f64,
             p: f64,
             lo: f64,
@@ -6833,13 +6860,25 @@ impl Interpreter {
             let se = var_d.sqrt();
             let t = if se > 0.0 { diff / se } else { f64::NAN };
             let span = rank_pos[a].abs_diff(rank_pos[b]) + 1;
-            let (p_adj, crit) = mcompare_p_and_crit(mcompare, t.abs(), k, m_comp, df, alpha, span);
+            let pair_ddf = if let Some(ref me_m) = me_small_model {
+                let c_diff: Vec<f64> = (0..p).map(|j| c_mat[a][j] - c_mat[b][j]).collect();
+                if c_diff.len() >= me_m.k_f && c_diff[me_m.k_f..].iter().all(|&v| v == 0.0) {
+                    let c_fe = c_diff[..me_m.k_f].to_vec();
+                    crate::me::mixed::compute_linear_contrast_df(me_m, &[c_fe], None)
+                        .map(|(d, _)| d)
+                } else {
+                    df
+                }
+            } else {
+                df
+            };
+            let (p_adj, crit) = mcompare_p_and_crit(mcompare, t.abs(), k, m_comp, pair_ddf, alpha, span);
             let lo = diff - crit * se;
             let hi = diff + crit * se;
             vs_names.push(format!("{} vs {}", labels[a], labels[b]));
             b_vs.push(diff);
             error_vs.push(if margin_err[a] != 0.0 || margin_err[b] != 0.0 { 8.0 } else { 0.0 });
-            pair_rows.push(PairRow { a, b, diff, se, t, p: p_adj, lo, hi, crit });
+            pair_rows.push(PairRow { a, b, diff, se, ddf: pair_ddf, t, p: p_adj, lo, hi, crit });
         }
 
         // V_vs = C_vs * V_m * C_vs'
@@ -6935,7 +6974,7 @@ impl Interpreter {
             r_table_vs.data[3 * m_comp + j] = pr.p;
             r_table_vs.data[4 * m_comp + j] = llj;
             r_table_vs.data[5 * m_comp + j] = ulj;
-            r_table_vs.data[6 * m_comp + j] = df_val;
+            r_table_vs.data[6 * m_comp + j] = pr.ddf.unwrap_or(df_val);
             r_table_vs.data[7 * m_comp + j] = pr.crit;
             r_table_vs.data[8 * m_comp + j] = ef;
         }
@@ -7170,6 +7209,11 @@ impl Interpreter {
                         "{:>lbl_w$}   {:>11} {:>10} {:>7} {:>8}",
                         reg.depvar_name, est_col_hdr, "Std. err.", stat_lbl, p_lbl
                     );
+                } else if me_small_model.is_some() {
+                    println!(
+                        "{:>lbl_w$}   {:>11} {:>10} {:>6}     {mc_title} {ci_hdr}",
+                        reg.depvar_name, est_col_hdr, "Std. err.", "df"
+                    );
                 } else {
                     println!(
                         "{:>lbl_w$}   {:>11} {:>10}     {mc_title} {ci_hdr}",
@@ -7207,6 +7251,15 @@ impl Interpreter {
                             fmt_g(se_v, 9),
                             pr.t,
                             pr.p
+                        );
+                    } else if me_small_model.is_some() {
+                        println!(
+                            "{vlbl:>lbl_w$}   {:>11} {:>10} {:>6.1} {:>11} {:>11}",
+                            fmt_g(est_v, 9),
+                            fmt_g(se_v, 9),
+                            pr.ddf.unwrap_or(f64::NAN),
+                            fmt_g(lo_v, 9),
+                            fmt_g(hi_v, 9)
                         );
                     } else {
                         println!(
