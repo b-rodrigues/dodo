@@ -3171,10 +3171,11 @@ pub fn predict_mixed(
                 key
             };
 
-            let mut zu = vec![0.0; n_total];
+            let mut zu = vec![Some(0.0); n_total];
             for (r, zu_r) in zu.iter_mut().enumerate() {
                 let row = &dataset.rows[r];
                 let mut s = 0.0;
+                let mut row_ok = true;
                 for eq_idx in 0..=max_eq_idx.min(n_eq.saturating_sub(1)) {
                     let sp = &m.re_specs[eq_idx];
                     if let Some(rc) = eq_r_cols[eq_idx] {
@@ -3188,6 +3189,11 @@ pub fn predict_mixed(
                                 if let Some(&cj) = cmap.get(&rk) {
                                     s += u_sg.get(cj).copied().unwrap_or(0.0);
                                 }
+                            } else {
+                                let full_k = format!("{ck}\x1f{rk}");
+                                if let Some(u_sg) = eq_key_to_u[eq_idx].get(&full_k) {
+                                    s += u_sg.first().copied().unwrap_or(0.0);
+                                }
                             }
                         } else {
                             let full_k = format!("{ck}\x1f{rk}");
@@ -3196,34 +3202,41 @@ pub fn predict_mixed(
                             }
                         }
                     } else {
+                        let add_cons = m
+                            .re_term_names
+                            .get(eq_idx)
+                            .and_then(|v| v.last())
+                            .map(|s| s.as_str())
+                            == Some("_cons");
+                        let mut zv = Vec::new();
+                        for t in &m.re_terms[eq_idx] {
+                            let Some(val) = t.eval(row) else {
+                                row_ok = false;
+                                break;
+                            };
+                            zv.push(val);
+                        }
+                        if !row_ok {
+                            break;
+                        }
+                        if add_cons {
+                            zv.push(1.0);
+                        }
                         let lk = live_level_key(row, eq_lvl_idx[eq_idx]);
                         if let Some(u_sg) = eq_key_to_u[eq_idx].get(&lk) {
-                            let add_cons = m
-                                .re_term_names
-                                .get(eq_idx)
-                                .and_then(|v| v.last())
-                                .map(|s| s.as_str())
-                                == Some("_cons");
-                            let mut zv: Vec<f64> = m.re_terms[eq_idx]
-                                .iter()
-                                .map(|t| t.eval(row).unwrap_or(0.0))
-                                .collect();
-                            if add_cons {
-                                zv.push(1.0);
-                            }
                             for (j, &zval) in zv.iter().enumerate() {
                                 s += zval * u_sg.get(j).copied().unwrap_or(0.0);
                             }
                         }
                     }
                 }
-                *zu_r = s;
+                *zu_r = if row_ok { Some(s) } else { None };
             }
             let is_res = matches!(mode, MixedPredictMode::Residuals { .. });
             let is_rstd = matches!(mode, MixedPredictMode::Rstandard { .. });
             if !is_res && !is_rstd {
                 let vals: Vec<Option<f64>> = (0..n_total)
-                    .map(|r| eval_xb(r).map(|xb| xb + zu[r]))
+                    .map(|r| Some(eval_xb(r)? + zu[r]?))
                     .collect();
                 return Ok(vec![("Fitted values, fixed + random".to_string(), vals)]);
             }
@@ -3231,8 +3244,8 @@ pub fn predict_mixed(
             if is_res {
                 if let Some(yc) = live_y_col {
                     for r in 0..n_total {
-                        if let (Some(y), Some(xb)) = (dataset.rows[r][yc].as_number(), eval_xb(r)) {
-                            vals[r] = Some(y - xb - zu[r]);
+                        if let (Some(y), Some(xb), Some(zv)) = (dataset.rows[r][yc].as_number(), eval_xb(r), zu[r]) {
+                            vals[r] = Some(y - xb - zv);
                         }
                     }
                 }
@@ -3259,12 +3272,12 @@ pub fn predict_mixed(
                             s2.max(1e-18).sqrt()
                         };
                         for r in 0..n_total {
-                            if let (Some(y), Some(xb)) = (dataset.rows[r][yc].as_number(), eval_xb(r)) {
+                            if let (Some(y), Some(xb), Some(zv)) = (dataset.rows[r][yc].as_number(), eval_xb(r), zu[r]) {
                                 let w1 = live_w1_col
                                     .and_then(|wc| dataset.rows[r][wc].as_number())
                                     .unwrap_or(1.0)
                                     .max(1e-15);
-                                vals[r] = Some((y - xb - zu[r]) * w1.sqrt() / sd_e);
+                                vals[r] = Some((y - xb - zv) * w1.sqrt() / sd_e);
                             }
                         }
                     } else {
@@ -3296,7 +3309,7 @@ pub fn predict_mixed(
                             .collect();
                         let mut live_clusters: BTreeMap<String, Vec<usize>> = BTreeMap::new();
                         for r in 0..n_total {
-                            if dataset.rows[r][yc].as_number().is_none() || eval_xb(r).is_none() {
+                            if dataset.rows[r][yc].as_number().is_none() || eval_xb(r).is_none() || zu[r].is_none() {
                                 continue;
                             }
                             let ck = live_cluster_key(&dataset.rows[r]);
@@ -3325,7 +3338,7 @@ pub fn predict_mixed(
                                 .map(|&r| {
                                     let y = dataset.rows[r][yc].as_number().unwrap();
                                     let xb = eval_xb(r).unwrap();
-                                    y - xb - zu[r]
+                                    y - xb - zu[r].unwrap()
                                 })
                                 .collect();
                             let t_vals = live_t_col.map(|tc| {
@@ -3518,6 +3531,13 @@ pub fn predict_mixed(
                             {
                                 if let Some(&cj) = cmap.get(&rk) {
                                     if let Some(&val) = u_sg.get(cj) {
+                                        cols_vals[0][r] = Some(val);
+                                    }
+                                }
+                            } else {
+                                let fk = format!("{ck}\x1f{rk}");
+                                if let Some(u_sg) = key_to_vec.get(&fk) {
+                                    if let Some(&val) = u_sg.first() {
                                         cols_vals[0][r] = Some(val);
                                     }
                                 }
@@ -4684,6 +4704,21 @@ pub fn fit_mixed_model(
             .map(|lay| unpack_re_cov(lay, &th0))
             .collect();
         let is_diag_r = matches!(cache.res_layout.cov_type, ResidualCovType::Independent);
+        if top_var_col.is_some() {
+            for cl in &cache.clusters {
+                if let Some(&r0) = cl.rows.first() {
+                    let sk0 = svy.strata_keys.get(r0).map(|s| s.as_str()).unwrap_or("");
+                    let pk0 = svy.psu_keys.get(r0).map(|s| s.as_str()).unwrap_or("");
+                    for &rr in &cl.rows[1..] {
+                        let skr = svy.strata_keys.get(rr).map(|s| s.as_str()).unwrap_or("");
+                        let pkr = svy.psu_keys.get(rr).map(|s| s.as_str()).unwrap_or("");
+                        if skr != sk0 || pkr != pk0 {
+                            return Err(rc_err(459, "RE groups are not nested within PSUs"));
+                        }
+                    }
+                }
+            }
+        }
         let mut by_stratum: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
         for &r in &full_svy_rows {
             let sk = svy.strata_keys.get(r).cloned().unwrap_or_default();
@@ -5545,6 +5580,8 @@ pub fn fit_mixed_model(
             });
         }
         (tot_fw, fw_groups)
+    } else if svy_info.is_some_and(|s| s.subpop_mask.is_some()) {
+        (full_svy_rows.len(), groups)
     } else {
         (n_obs, groups)
     };
@@ -5577,6 +5614,15 @@ pub fn fit_mixed_model(
         extra_e.insert("df_r".to_string(), Cell::Number(np.saturating_sub(ns) as f64));
         if svy.subpop_mask.is_some() {
             extra_e.insert("N_sub".to_string(), Cell::Number(n_obs as f64));
+            let subpop_w: f64 = sample_rows
+                .iter()
+                .map(|&r| {
+                    let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+                    let b = re_w2_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+                    a * b
+                })
+                .sum();
+            extra_e.insert("N_subpop".to_string(), Cell::Number(subpop_w));
         }
     }
 

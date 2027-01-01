@@ -29,7 +29,7 @@
   - `_b[/var(e.depvar)]`, `_b[/var(_cons[level])]`, and `_b[/var(_cons[lvl1>lvl2])]` are exposed for postestimation expressions and `generate`.
   - `margins` differentiates `pr(a,b)` with respect to fixed effects and residual scale (`lnsig_e`), holding random-effect variances fixed for delta-method SEs.
 - **`mestreg`:**
-  - `predict`: `median` (default), `mean`, `survival`, `hazard`, `eta`, `xb`, `reffects`, `marginal`, `conditional(...)`. For Weibull PH `mean marginal`, uses `exp(-xb / p) * Gamma(1 + 1/p) * exp(v_re / 2)`.
+  - `predict`: `mean` (default), `median`, `survival`, `hazard`, `eta`, `xb`, `reffects`, `marginal`, `conditional(...)`. For Weibull PH `mean marginal`, uses `exp(-xb / p) * Gamma(1 + 1/p) * exp(v_re / 2)`.
   - `margins ..., at(...)` and `marginsplot` for marginal survival/mean curves.
   - `stcurve [, survival | hazard at(...) range(# #)]` renders marginal survival/hazard curves.
 

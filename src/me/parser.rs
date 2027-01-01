@@ -24,6 +24,7 @@ pub struct ParsedMeCommand {
     pub reml: bool,
     pub family: MeFamily,
     pub link: MeLink,
+    pub has_link: bool,
     pub binomial: Option<String>,
     pub surv_dist: Option<MeSurvDist>,
     pub surv_aft: bool,
@@ -50,6 +51,7 @@ pub struct ParsedMeCommand {
     pub show_variance: bool,
     pub show_variance_explicit: Option<bool>,
     pub show_eform: bool,
+    pub show_eform_explicit: Option<bool>,
     pub eform_label: Option<String>,
     pub nohr: bool,
     pub nofvlabel: bool,
@@ -146,26 +148,64 @@ pub fn parse_residuals_opt(spec: &str) -> Result<ResidualCovSpec, String> {
     let (main, opts) = split_top_comma(spec.trim());
     let mut parts = main.split_whitespace();
     let head = parts.next().unwrap_or("independent").to_ascii_lowercase();
-    let order_arg: Option<usize> = parts.next().and_then(|s| s.parse().ok());
+    let order_tok = parts.next();
+    if parts.next().is_some() {
+        return Err(rc_err(198, format!("invalid residuals({main}) specification")));
+    }
+    let parse_order = |min_order: usize, name: &str| -> Result<usize, String> {
+        let Some(tok) = order_tok else {
+            return Ok(1.max(min_order));
+        };
+        let ord = tok
+            .parse::<usize>()
+            .map_err(|_| rc_err(198, format!("invalid {name} order '{tok}'")))?;
+        if ord < min_order {
+            return Err(rc_err(198, format!("{name} order must be at least {min_order}")));
+        }
+        Ok(ord)
+    };
 
     let cov_type = match head.as_str() {
-        "ind" | "inde" | "indep" | "independent" => ResidualCovType::Independent,
-        "ex" | "exc" | "exch" | "exchangeable" => ResidualCovType::Exchangeable,
-        "ar" => ResidualCovType::Ar(order_arg.unwrap_or(1)),
-        "ma" => ResidualCovType::Ma(order_arg.unwrap_or(1)),
-        "un" | "uns" | "unst" | "unstructured" => ResidualCovType::Unstructured,
-        "ba" | "ban" | "band" | "banded" => ResidualCovType::Banded(order_arg.unwrap_or(1)),
-        "to" | "toe" | "toep" | "toeplitz" => ResidualCovType::Toeplitz(order_arg.unwrap_or(1)),
+        "ind" | "inde" | "indep" | "independent" => {
+            if order_tok.is_some() {
+                return Err(rc_err(198, format!("invalid residuals({main}) specification")));
+            }
+            ResidualCovType::Independent
+        }
+        "ex" | "exc" | "exch" | "exchangeable" => {
+            if order_tok.is_some() {
+                return Err(rc_err(198, format!("invalid residuals({main}) specification")));
+            }
+            ResidualCovType::Exchangeable
+        }
+        "ar" => ResidualCovType::Ar(parse_order(1, "ar")?),
+        "ma" => ResidualCovType::Ma(parse_order(1, "ma")?),
+        "un" | "uns" | "unst" | "unstructured" => {
+            if order_tok.is_some() {
+                return Err(rc_err(198, format!("invalid residuals({main}) specification")));
+            }
+            ResidualCovType::Unstructured
+        }
+        "ba" | "ban" | "band" | "banded" => ResidualCovType::Banded(parse_order(0, "banded")?),
+        "to" | "toe" | "toep" | "toeplitz" => ResidualCovType::Toeplitz(parse_order(1, "toeplitz")?),
         "exp" | "expo" | "exponential" => ResidualCovType::Exponential,
         "spexp" | "spexponential" | "sp_exponential" => ResidualCovType::SpExponential,
         "sppow" | "sppower" | "sp_power" => ResidualCovType::SpPower,
         "spgau" | "spgaussian" | "sp_gaussian" => ResidualCovType::SpGaussian,
         "spsph" | "spspherical" | "sp_spherical" => ResidualCovType::SpSpherical,
-        other if other.starts_with("ar") && other[2..].parse::<usize>().is_ok() => {
-            ResidualCovType::Ar(other[2..].parse().unwrap())
+        other if other.starts_with("ar") && order_tok.is_none() && other[2..].parse::<usize>().is_ok() => {
+            let ord = other[2..].parse::<usize>().unwrap();
+            if ord == 0 {
+                return Err(rc_err(198, "ar order must be at least 1"));
+            }
+            ResidualCovType::Ar(ord)
         }
-        other if other.starts_with("ma") && other[2..].parse::<usize>().is_ok() => {
-            ResidualCovType::Ma(other[2..].parse().unwrap())
+        other if other.starts_with("ma") && order_tok.is_none() && other[2..].parse::<usize>().is_ok() => {
+            let ord = other[2..].parse::<usize>().unwrap();
+            if ord == 0 {
+                return Err(rc_err(198, "ma order must be at least 1"));
+            }
+            ResidualCovType::Ma(ord)
         }
         other => {
             return Err(rc_err(
@@ -173,6 +213,17 @@ pub fn parse_residuals_opt(spec: &str) -> Result<ResidualCovSpec, String> {
                 format!("residuals({other}) covariance structure not allowed"),
             ));
         }
+    };
+
+    let parse_num = |v: &str, name: &str| -> Result<f64, String> {
+        let num = v
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| rc_err(198, format!("invalid {name}({v})")))?;
+        if !num.is_finite() {
+            return Err(rc_err(198, format!("invalid {name}({v})")));
+        }
+        Ok(num)
     };
 
     let mut out = ResidualCovSpec {
@@ -199,30 +250,55 @@ pub fn parse_residuals_opt(spec: &str) -> Result<ResidualCovSpec, String> {
                 other => return Err(rc_err(198, format!("metric({other}) not allowed"))),
             };
         } else if let Some(v) = parse_paren_option(&opt, &["initrange"]) {
-            out.init_range = v.trim().parse().ok();
+            out.init_range = Some(parse_num(&v, "initrange")?);
         } else if let Some(v) = parse_paren_option(&opt, &["initnugget"]) {
-            out.init_nugget = v.trim().parse().ok();
+            out.init_nugget = Some(parse_num(&v, "initnugget")?);
         } else if let Some(v) = parse_paren_option(&opt, &["phi0"]) {
-            out.phi0 = v.trim().parse().ok();
+            out.phi0 = Some(parse_num(&v, "phi0")?);
         } else if let Some(v) = parse_paren_option(&opt, &["distptile0"]) {
-            out.distptile0 = v.trim().parse().ok();
+            out.distptile0 = Some(parse_num(&v, "distptile0")?);
         } else if let Some(v) = parse_paren_option(&opt, &["nugget0"]) {
-            out.nugget0 = v.trim().parse().ok();
+            out.nugget0 = Some(parse_num(&v, "nugget0")?);
         } else if let Some(v) = parse_paren_option(&opt, &["init"]) {
             // generic spatial init fallback
-            let nums: Vec<f64> = v
-                .split_whitespace()
-                .filter_map(|t| t.parse().ok())
-                .collect();
+            let mut nums = Vec::new();
+            for t in v.split_whitespace() {
+                nums.push(parse_num(t, "init")?);
+            }
             if let Some(&r) = nums.first() {
                 out.init_range = Some(r);
             }
             if let Some(&n) = nums.get(1) {
                 out.init_nugget = Some(n);
             }
+        } else if !low.is_empty() {
+            return Err(rc_err(198, format!("option {opt} not allowed in residuals()")));
         }
     }
     Ok(out)
+}
+
+pub fn default_link_for_family(fam: MeFamily) -> MeLink {
+    match fam {
+        MeFamily::Gaussian | MeFamily::Tobit | MeFamily::Intreg => MeLink::Identity,
+        MeFamily::Bernoulli | MeFamily::Binomial | MeFamily::Ordinal => MeLink::Logit,
+        MeFamily::Poisson | MeFamily::NbinomialMean | MeFamily::NbinomialConstant | MeFamily::Gamma | MeFamily::Survival => MeLink::Log,
+    }
+}
+
+pub fn is_valid_family_link(fam: MeFamily, link: MeLink) -> bool {
+    match fam {
+        MeFamily::Gaussian => matches!(link, MeLink::Identity | MeLink::Log),
+        MeFamily::Bernoulli | MeFamily::Binomial | MeFamily::Ordinal => {
+            matches!(link, MeLink::Logit | MeLink::Probit | MeLink::Cloglog)
+        }
+        MeFamily::Poisson | MeFamily::NbinomialMean | MeFamily::NbinomialConstant => {
+            matches!(link, MeLink::Log)
+        }
+        MeFamily::Gamma => matches!(link, MeLink::Log | MeLink::Identity),
+        MeFamily::Tobit | MeFamily::Intreg => matches!(link, MeLink::Identity),
+        MeFamily::Survival => matches!(link, MeLink::Log | MeLink::Identity),
+    }
 }
 
 pub fn default_family_link(cmd: MeCommand) -> (MeFamily, MeLink) {
@@ -370,6 +446,7 @@ pub fn parse_me_command(
         reml: false,
         family: default_fam,
         link: default_lnk,
+        has_link: false,
         binomial: None,
         surv_dist: if cmd == MeCommand::Mestreg {
             Some(MeSurvDist::Weibull)
@@ -398,7 +475,8 @@ pub fn parse_me_command(
         level: default_level,
         show_variance: true,
         show_variance_explicit: None,
-        show_eform: matches!(cmd, MeCommand::Mestreg),
+        show_eform: false,
+        show_eform_explicit: None,
         eform_label: None,
         nohr: false,
         nofvlabel: false,
@@ -561,14 +639,43 @@ pub fn parse_me_command(
         }
     }
 
-    // Default `show_eform` adjustments for survival AFT / nohr
+    // Validate family × link compatibility and eform labels on `meglm`
+    if parsed.cmd == MeCommand::Meglm {
+        if !is_valid_family_link(parsed.family, parsed.link) {
+            return Err(rc_err(198, "link() not allowed with specified family()"));
+        }
+        if parsed.show_eform_explicit == Some(true) {
+            if parsed.eform_label.as_deref() == Some("Odds ratio")
+                && !matches!(parsed.family, MeFamily::Bernoulli | MeFamily::Binomial | MeFamily::Ordinal)
+            {
+                return Err(rc_err(198, "option or not allowed with this family"));
+            }
+            if parsed.eform_label.as_deref() == Some("IRR")
+                && !matches!(
+                    parsed.family,
+                    MeFamily::Poisson | MeFamily::NbinomialMean | MeFamily::NbinomialConstant
+                )
+            {
+                return Err(rc_err(198, "option irr not allowed with this family"));
+            }
+        }
+    }
+
+    // Default `show_eform` adjustments for survival PH/AFT/nohr
     if parsed.cmd == MeCommand::Mestreg {
         if let Some(d) = parsed.surv_dist {
             if matches!(d, MeSurvDist::Lognormal | MeSurvDist::Loglogistic | MeSurvDist::Gamma) {
                 parsed.surv_aft = true;
-                parsed.show_eform = parsed.eform_label.is_some();
-            } else if parsed.surv_aft || parsed.nohr {
+                if parsed.show_eform_explicit != Some(true) {
+                    parsed.show_eform = false;
+                }
+            } else if parsed.surv_aft || parsed.nohr || parsed.show_eform_explicit == Some(false) {
                 parsed.show_eform = false;
+            } else {
+                parsed.show_eform = true;
+                if parsed.eform_label.is_none() {
+                    parsed.eform_label = Some("Haz. ratio".to_string());
+                }
             }
         }
     }
@@ -614,8 +721,14 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             continue;
         }
         if low == "reml" {
+            if parsed.cmd != MeCommand::Mixed {
+                return Err(rc_err(198, "option reml not allowed"));
+            }
             parsed.reml = true;
         } else if low == "mle" || low == "ml" {
+            if parsed.cmd != MeCommand::Mixed {
+                return Err(rc_err(198, "option mle not allowed"));
+            }
             parsed.reml = false;
         } else if low == "variance" || low == "var" {
             parsed.show_variance = true;
@@ -624,29 +737,59 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             parsed.show_variance = false;
             parsed.show_variance_explicit = Some(false);
         } else if low == "or" {
+            if !matches!(parsed.cmd, MeCommand::Melogit | MeCommand::Meologit | MeCommand::Meglm) {
+                return Err(rc_err(198, "option or not allowed"));
+            }
             parsed.show_eform = true;
+            parsed.show_eform_explicit = Some(true);
             parsed.eform_label = Some("Odds ratio".to_string());
         } else if low == "irr" {
+            if !matches!(parsed.cmd, MeCommand::Mepoisson | MeCommand::Menbreg | MeCommand::Meglm) {
+                return Err(rc_err(198, "option irr not allowed"));
+            }
             parsed.show_eform = true;
+            parsed.show_eform_explicit = Some(true);
             parsed.eform_label = Some("IRR".to_string());
         } else if low == "hr" {
+            if parsed.cmd != MeCommand::Mestreg {
+                return Err(rc_err(198, "option hr not allowed"));
+            }
             parsed.show_eform = true;
+            parsed.show_eform_explicit = Some(true);
             parsed.eform_label = Some("Haz. ratio".to_string());
         } else if low == "nohr" {
+            if parsed.cmd != MeCommand::Mestreg {
+                return Err(rc_err(198, "option nohr not allowed"));
+            }
             parsed.nohr = true;
             parsed.show_eform = false;
+            parsed.show_eform_explicit = Some(false);
+        } else if low == "coef" {
+            parsed.nohr = true;
+            parsed.show_eform = false;
+            parsed.show_eform_explicit = Some(false);
         } else if low == "tr" || low == "tratio" {
+            if parsed.cmd != MeCommand::Mestreg {
+                return Err(rc_err(198, "option tratio not allowed"));
+            }
             parsed.show_eform = true;
+            parsed.show_eform_explicit = Some(true);
             parsed.eform_label = Some("Time ratio".to_string());
         } else if low == "eform" {
             parsed.show_eform = true;
+            parsed.show_eform_explicit = Some(true);
             parsed.eform_label = Some("exp(b)".to_string());
         } else if let Some(lbl) = parse_paren_option(&opt, &["eform"]) {
             parsed.show_eform = true;
+            parsed.show_eform_explicit = Some(true);
             parsed.eform_label = Some(lbl.trim().trim_matches('"').to_string());
         } else if low == "time" || low == "aft" {
+            if parsed.cmd != MeCommand::Mestreg {
+                return Err(rc_err(198, format!("option {opt} not allowed")));
+            }
             parsed.surv_aft = true;
             parsed.show_eform = false;
+            parsed.show_eform_explicit = Some(false);
         } else if low == "nofvlabel" || low == "nofvlab" {
             parsed.nofvlabel = true;
         } else if low == "nogroup" || low == "nogr" {
@@ -679,6 +822,9 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
         } else if low == "noestimate" || low == "noest" {
             return Err(rc_err(198, format!("option {opt} is not implemented")));
         } else if low == "small" {
+            if parsed.cmd != MeCommand::Mixed {
+                return Err(rc_err(198, "option small not allowed"));
+            }
             parsed.small = true;
         } else if low == "robust" || low == "rob" || low == "r" {
             parsed.vce = MeVce::Robust;
@@ -701,41 +847,95 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
                 other => return Err(rc_err(198, format!("vce({other}) not allowed"))),
             }
         } else if let Some(v) = parse_paren_option(&opt, &["f", "fam", "family"]) {
+            if parsed.cmd != MeCommand::Meglm {
+                return Err(rc_err(198, "option family() not allowed"));
+            }
             let (fam, bin) = parse_family(&v)?;
             parsed.family = fam;
+            if !parsed.has_link {
+                parsed.link = default_link_for_family(fam);
+            }
             if bin.is_some() {
                 parsed.binomial = bin;
             }
         } else if let Some(v) = parse_paren_option(&opt, &["l", "link"]) {
+            if parsed.cmd != MeCommand::Meglm {
+                return Err(rc_err(198, "option link() not allowed"));
+            }
             parsed.link = parse_link(&v)?;
+            parsed.has_link = true;
         } else if let Some(v) = parse_paren_option(&opt, &["binomial", "bin"]) {
+            if !matches!(
+                parsed.cmd,
+                MeCommand::Meglm | MeCommand::Melogit | MeCommand::Meprobit | MeCommand::Mecloglog
+            ) {
+                return Err(rc_err(198, "option binomial() not allowed"));
+            }
             parsed.binomial = Some(v.trim().to_string());
             parsed.family = MeFamily::Binomial;
+            if parsed.cmd == MeCommand::Meglm && !parsed.has_link {
+                parsed.link = MeLink::Logit;
+            }
         } else if let Some(v) = parse_paren_option(&opt, &["disp", "dispersion"]) {
+            if parsed.cmd != MeCommand::Menbreg {
+                return Err(rc_err(198, "option dispersion() not allowed"));
+            }
             let dl = v.trim().to_ascii_lowercase();
-            if dl.starts_with("con") {
+            if dl == "constant" || dl == "const" || dl == "con" {
                 parsed.family = MeFamily::NbinomialConstant;
-            } else {
+            } else if dl == "mean" || dl == "m" {
                 parsed.family = MeFamily::NbinomialMean;
+            } else {
+                return Err(rc_err(198, format!("dispersion({v}) not allowed")));
             }
         } else if let Some(v) = parse_paren_option(&opt, &["d", "dist", "distribution"]) {
+            if parsed.cmd != MeCommand::Mestreg {
+                return Err(rc_err(198, "option distribution() not allowed"));
+            }
             parsed.surv_dist = Some(parse_surv_dist(&v)?);
         } else if low == "ll" {
+            if parsed.cmd != MeCommand::Metobit {
+                return Err(rc_err(198, "option ll not allowed"));
+            }
             parsed.ll_opt = Some(String::new());
         } else if let Some(v) = parse_paren_option(&opt, &["ll"]) {
+            if parsed.cmd != MeCommand::Metobit {
+                return Err(rc_err(198, "option ll() not allowed"));
+            }
             parsed.ll_opt = Some(v.trim().to_string());
         } else if low == "ul" {
+            if parsed.cmd != MeCommand::Metobit {
+                return Err(rc_err(198, "option ul not allowed"));
+            }
             parsed.ul_opt = Some(String::new());
         } else if let Some(v) = parse_paren_option(&opt, &["ul"]) {
+            if parsed.cmd != MeCommand::Metobit {
+                return Err(rc_err(198, "option ul() not allowed"));
+            }
             parsed.ul_opt = Some(v.trim().to_string());
         } else if let Some(v) = parse_paren_option(&opt, &["res", "resid", "residual", "residuals"]) {
+            if parsed.cmd != MeCommand::Mixed {
+                return Err(rc_err(198, "option residuals() not allowed"));
+            }
             parsed.residual_cov = parse_residuals_opt(&v)?;
         } else if let Some(v) = parse_paren_option(&opt, &["dfm", "dfmethod"]) {
+            if parsed.cmd != MeCommand::Mixed {
+                return Err(rc_err(198, "option dfmethod() not allowed"));
+            }
             let dm = DfMethod::from_name(&v)
                 .ok_or_else(|| rc_err(198, format!("dfmethod({v}) not allowed")))?;
             parsed.df_method = Some(dm);
         } else if let Some(v) = parse_paren_option(&opt, &["dftable", "dftab"]) {
-            parsed.dftable = Some(v.trim().to_ascii_lowercase());
+            if parsed.cmd != MeCommand::Mixed {
+                return Err(rc_err(198, "option dftable() not allowed"));
+            }
+            let dft = v.trim().to_ascii_lowercase();
+            match dft.as_str() {
+                "default" | "ci" | "pvalue" | "pv" | "pvalues" => {
+                    parsed.dftable = Some(dft);
+                }
+                _ => return Err(rc_err(198, format!("dftable({v}) not allowed"))),
+            }
         } else if let Some(v) = parse_paren_option(&opt, &["intm", "intmethod"]) {
             let im = IntMethod::from_name(&v)
                 .ok_or_else(|| rc_err(198, format!("intmethod({v}) not allowed")))?;
@@ -755,9 +955,14 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
                 _ => return Err(rc_err(198, format!("pwscale({v}) not allowed"))),
             };
         } else if let Some(v) = parse_paren_option(&opt, &["level", "lev"]) {
-            if let Ok(lv) = v.trim().parse::<f64>() {
-                parsed.level = lv;
+            let lv = v
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid level({v})")))?;
+            if !lv.is_finite() || !(10.0..=99.99).contains(&lv) {
+                return Err(rc_err(198, "level() must be between 10 and 99.99"));
             }
+            parsed.level = lv;
         } else if let Some(v) = parse_paren_option(&opt, &["c", "constr", "constraints"]) {
             parsed.constraints = Some(v.trim().to_string());
         } else if parse_paren_option(&opt, &["from"]).is_some() {
@@ -767,13 +972,38 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
         } else if low == "startgrid" || parse_paren_option(&opt, &["startgrid"]).is_some() {
             // accepted
         } else if let Some(v) = parse_paren_option(&opt, &["iter", "iterate"]) {
-            parsed.iterate = v.trim().parse().ok();
+            let it = v
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| rc_err(198, format!("invalid iterate({v})")))?;
+            parsed.iterate = Some(it);
         } else if let Some(v) = parse_paren_option(&opt, &["tol", "tolerance"]) {
-            parsed.tolerance = v.trim().parse().ok();
+            let tv = v
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid tolerance({v})")))?;
+            if !tv.is_finite() || tv < 0.0 {
+                return Err(rc_err(198, format!("invalid tolerance({v})")));
+            }
+            parsed.tolerance = Some(tv);
         } else if let Some(v) = parse_paren_option(&opt, &["ltol", "ltolerance"]) {
-            parsed.ltolerance = v.trim().parse().ok();
+            let tv = v
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid ltolerance({v})")))?;
+            if !tv.is_finite() || tv < 0.0 {
+                return Err(rc_err(198, format!("invalid ltolerance({v})")));
+            }
+            parsed.ltolerance = Some(tv);
         } else if let Some(v) = parse_paren_option(&opt, &["nrtol", "nrtolerance"]) {
-            parsed.nrtolerance = v.trim().parse().ok();
+            let tv = v
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid nrtolerance({v})")))?;
+            if !tv.is_finite() || tv < 0.0 {
+                return Err(rc_err(198, format!("invalid nrtolerance({v})")));
+            }
+            parsed.nrtolerance = Some(tv);
         } else if parse_paren_option(
             &opt,
             &[

@@ -573,18 +573,23 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
                 out.res_type = MenlResType::Exchangeable { group_var: g_var };
             }
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["initial", "init"]) {
-            let toks: Vec<&str> = inner.split_whitespace().collect();
-            let mut i = 0;
-            while i + 1 < toks.len() {
-                let name = toks[i].trim();
-                if let Ok(val) = toks[i + 1].trim().parse::<f64>() {
-                    out.init_map.insert(name.to_string(), val);
-                    if let Some(bare) = name.strip_prefix('/') {
-                        out.init_map.insert(format!("/{bare}"), val);
-                    }
-                    i += 2;
-                } else {
-                    i += 1;
+            let norm = inner.replace('=', " ");
+            let toks: Vec<&str> = norm.split_whitespace().collect();
+            if toks.len() % 2 != 0 {
+                return Err(rc_err(198, format!("invalid initial({inner}) specification")));
+            }
+            for pair in toks.chunks_exact(2) {
+                let name = pair[0].trim();
+                let val: f64 = pair[1]
+                    .trim()
+                    .parse()
+                    .map_err(|_| rc_err(198, format!("invalid initial() value '{}'", pair[1])))?;
+                if !val.is_finite() {
+                    return Err(rc_err(198, format!("invalid initial() value '{}'", pair[1])));
+                }
+                out.init_map.insert(name.to_string(), val);
+                if let Some(bare) = name.strip_prefix('/') {
+                    out.init_map.insert(bare.to_string(), val);
                 }
             }
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["tsinit"]) {
@@ -614,13 +619,20 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
             out.show_variance = true;
             out.show_variance_explicit = Some(true);
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["iterate", "iter"]) {
-            if let Ok(n) = inner.trim().parse::<usize>() {
-                out.iterate = Some(n);
-            }
+            let n = inner
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| rc_err(198, format!("invalid iterate({inner})")))?;
+            out.iterate = Some(n);
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["level", "l"]) {
-            if let Ok(v) = inner.trim().parse::<f64>() {
-                out.level = v;
+            let v = inner
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+            if !v.is_finite() || !(10.0..=99.99).contains(&v) {
+                return Err(rc_err(198, "level() must be between 10 and 99.99"));
             }
+            out.level = v;
         } else if low == "noheader" || low == "nohead" {
             out.noheader = true;
         } else if low == "nogroup" || low == "nogr" {
@@ -1382,7 +1394,29 @@ impl<'a, 'b> ExprParser<'a, 'b> {
                 return Err(rc_err(198, format!("expected ')' after {ident}(...)")));
             }
             self.pos += 1;
-            return Ok(Expr::Call(ident.to_ascii_lowercase(), args));
+            let fn_low = ident.to_ascii_lowercase();
+            match fn_low.as_str() {
+                "exp" | "ln" | "log" | "log10" | "sqrt" | "sin" | "cos" | "abs" => {
+                    if args.len() != 1 {
+                        return Err(rc_err(
+                            198,
+                            format!("{fn_low}() expects 1 argument, got {}", args.len()),
+                        ));
+                    }
+                }
+                "cond" => {
+                    if args.len() != 3 {
+                        return Err(rc_err(
+                            198,
+                            format!("cond() expects 3 arguments, got {}", args.len()),
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(rc_err(133, format!("unknown function {ident}()")));
+                }
+            }
+            return Ok(Expr::Call(fn_low, args));
         }
         // Plain variable
         let cv = self.comp.ensure_var(&ident)?;
@@ -1397,6 +1431,8 @@ impl<'a, 'b> ExprParser<'a, 'b> {
 struct EvalCtx<'a> {
     st: &'a MenlState,
     ds: &'a Dataset,
+    live_var_cols: &'a HashMap<String, usize>,
+    live_depvar_col: Option<usize>,
     beta: &'a [f64],
     /// Cluster-local RE vector: indexed by `re_idx` -> slice for this row's `sg_id`
     row_u: &'a [f64],
@@ -1411,11 +1447,61 @@ struct EvalCtx<'a> {
     col_shift: Option<(usize, f64)>,
 }
 
+fn validate_expr_refs(
+    expr: &Expr,
+    define_map: &HashMap<String, usize>,
+    depvar_name: &str,
+    out_edges: &mut Vec<String>,
+) -> Result<(), String> {
+    match expr {
+        Expr::Ref(name) => {
+            if !define_map.contains_key(name) {
+                return Err(rc_err(111, format!("named expression '{{{name}:}}' not found")));
+            }
+            out_edges.push(name.clone());
+        }
+        Expr::LagRef(name) => {
+            if !define_map.contains_key(name) && name != depvar_name {
+                return Err(rc_err(111, format!("named expression '{{{name}:}}' not found")));
+            }
+        }
+        Expr::Neg(a) => validate_expr_refs(a, define_map, depvar_name, out_edges)?,
+        Expr::Bin(_, a, b) => {
+            validate_expr_refs(a, define_map, depvar_name, out_edges)?;
+            validate_expr_refs(b, define_map, depvar_name, out_edges)?;
+        }
+        Expr::Call(_, args) => {
+            for a in args {
+                validate_expr_refs(a, define_map, depvar_name, out_edges)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn expr_uses_ts(expr: &Expr) -> bool {
+    match expr {
+        Expr::LagRef(_) | Expr::DiffVar(_) => true,
+        Expr::Neg(a) => expr_uses_ts(a),
+        Expr::Bin(_, a, b) => expr_uses_ts(a) || expr_uses_ts(b),
+        Expr::Call(_, args) => args.iter().any(expr_uses_ts),
+        _ => false,
+    }
+}
+
+fn resolve_live_var_cols(st: &MenlState, ds: &Dataset) -> HashMap<String, usize> {
+    st.var_cols
+        .keys()
+        .filter_map(|nm| ds.column_index(nm).ok().map(|c| (nm.clone(), c)))
+        .collect()
+}
+
 fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
     match expr {
         Expr::Num(v) => *v,
         Expr::Var(name) => {
-            if let Some(&c) = ctx.st.var_cols.get(name) {
+            if let Some(&c) = ctx.live_var_cols.get(name) {
                 let mut v = if let Some(&(_, ov)) = ctx.overrides.iter().find(|&&(col, _)| col == c) {
                     ov
                 } else {
@@ -1432,7 +1518,7 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
             }
         }
         Expr::FactorInd { var, level } => {
-            if let Some(&c) = ctx.st.var_cols.get(var) {
+            if let Some(&c) = ctx.live_var_cols.get(var) {
                 let mut val_opt = ctx
                     .overrides
                     .iter()
@@ -1469,8 +1555,8 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
             } else if *name == ctx.st.depvar_name {
                 if let Some(ov) = ctx.depvar_override {
                     ov
-                } else if let Some(pr) = ctx.prev_row_idx {
-                    ctx.ds.rows[pr][ctx.st.depvar_col]
+                } else if let (Some(pr), Some(dc)) = (ctx.prev_row_idx, ctx.live_depvar_col) {
+                    ctx.ds.rows[pr][dc]
                         .as_number()
                         .unwrap_or(0.0)
                 } else {
@@ -1484,7 +1570,7 @@ fn eval_expr(expr: &Expr, ctx: &EvalCtx<'_>) -> f64 {
             let Some(pr) = ctx.prev_row_idx else {
                 return 0.0;
             };
-            if let Some(&c) = ctx.st.var_cols.get(name) {
+            if let Some(&c) = ctx.live_var_cols.get(name) {
                 let cur = ctx.ds.rows[ctx.row_idx][c].as_number().unwrap_or(0.0);
                 let prev = ctx.ds.rows[pr][c].as_number().unwrap_or(0.0);
                 cur - prev
@@ -1596,6 +1682,8 @@ fn eval_cluster_rows_ov(
     let mut prev_refs: HashMap<String, f64> = HashMap::new();
     let mut row_u = vec![0.0; n_re];
     let is_ts = !st.tsinit.is_empty() || st.tsorder_var.is_some();
+    let live_var_cols = resolve_live_var_cols(st, ds);
+    let live_depvar_col = ds.column_index(&st.depvar_name).ok();
 
     for (pos, &r) in rows.iter().enumerate() {
         let sg_ids = &row_sg_ids[&r];
@@ -1621,6 +1709,8 @@ fn eval_cluster_rows_ov(
                     let ctx = EvalCtx {
                         st,
                         ds,
+                        live_var_cols: &live_var_cols,
+                        live_depvar_col,
                         beta,
                         row_u: &row_u,
                         row_idx: r,
@@ -1643,6 +1733,8 @@ fn eval_cluster_rows_ov(
                     let ctx = EvalCtx {
                         st,
                         ds,
+                        live_var_cols: &live_var_cols,
+                        live_depvar_col,
                         beta,
                         row_u: &row_u,
                         row_idx: r,
@@ -1662,6 +1754,8 @@ fn eval_cluster_rows_ov(
                     let ctx = EvalCtx {
                         st,
                         ds,
+                        live_var_cols: &live_var_cols,
+                        live_depvar_col,
                         beta,
                         row_u: &row_u,
                         row_idx: r,
@@ -1684,6 +1778,8 @@ fn eval_cluster_rows_ov(
                 let ctx = EvalCtx {
                     st,
                     ds,
+                    live_var_cols: &live_var_cols,
+                    live_depvar_col,
                     beta,
                     row_u: &row_u,
                     row_idx: r,
@@ -1708,6 +1804,8 @@ fn eval_cluster_rows_ov(
                 let ctx = EvalCtx {
                     st,
                     ds,
+                    live_var_cols: &live_var_cols,
+                    live_depvar_col,
                     beta,
                     row_u: &row_u,
                     row_idx: r,
@@ -1724,6 +1822,8 @@ fn eval_cluster_rows_ov(
             let ctx = EvalCtx {
                 st,
                 ds,
+                live_var_cols: &live_var_cols,
+                live_depvar_col,
                 beta,
                 row_u: &row_u,
                 row_idx: r,
@@ -1766,7 +1866,7 @@ fn eval_menl_fixed_mean_shift(
     overrides: &[(usize, f64)],
     col_shift: Option<(usize, f64)>,
 ) -> f64 {
-    let (cluster_rows, row_sg_ids) = build_live_clusters(st, ds);
+    let (cluster_rows, row_sg_ids) = build_live_clusters(st, ds, true);
     let zero_u: Vec<Vec<f64>> = st
         .re_names
         .iter()
@@ -1935,10 +2035,13 @@ fn build_r_corr_or_var(
                 r[i][i] = (sigma2 * sd * sd).max(1e-14);
             }
         }
-        MenlResType::Ar1 { .. } => {
+        MenlResType::Ar1 { t_var, group_var } => {
             let rho = theta_r[1].clamp(-10.0, 10.0).tanh();
-            let tc = st.res_t_col;
-            let gc = st.res_group_col;
+            let tc = ds.column_index(t_var).ok().or(st.res_t_col);
+            let gc = group_var
+                .as_deref()
+                .and_then(|g| ds.column_index(g).ok())
+                .or(st.res_group_col);
             for i in 0..n {
                 let ti = tc.and_then(|c| ds.rows[obs_rows[i]][c].as_number()).unwrap_or(i as f64);
                 let gi = gc.map(|c| cell_key(&ds.rows[obs_rows[i]][c]));
@@ -1951,10 +2054,13 @@ fn build_r_corr_or_var(
                 }
             }
         }
-        MenlResType::Ctar1 { .. } => {
+        MenlResType::Ctar1 { t_var, group_var } => {
             let rho = sigmoid(theta_r[1].clamp(-12.0, 12.0)).clamp(1e-5, 1.0 - 1e-5);
-            let tc = st.res_t_col;
-            let gc = st.res_group_col;
+            let tc = ds.column_index(t_var).ok().or(st.res_t_col);
+            let gc = group_var
+                .as_deref()
+                .and_then(|g| ds.column_index(g).ok())
+                .or(st.res_group_col);
             for i in 0..n {
                 let ti = tc.and_then(|c| ds.rows[obs_rows[i]][c].as_number()).unwrap_or(i as f64);
                 let gi = gc.map(|c| cell_key(&ds.rows[obs_rows[i]][c]));
@@ -1967,13 +2073,17 @@ fn build_r_corr_or_var(
                 }
             }
         }
-        MenlResType::Exchangeable { .. } => {
+        MenlResType::Exchangeable { group_var } => {
             let rho = theta_r[1].clamp(-10.0, 10.0).tanh().clamp(-0.99, 0.999);
-            let gc = st.res_group_col;
+            let gc = if !group_var.is_empty() {
+                ds.column_index(group_var).ok().or(st.res_group_col)
+            } else {
+                st.res_group_col
+            };
             for i in 0..n {
                 let gi = gc.map(|c| cell_key(&ds.rows[obs_rows[i]][c]));
                 for j in 0..n {
-                    if gc.is_some() && gi != gc.map(|c| cell_key(&ds.rows[obs_rows[j]][c])) {
+                    if gi.is_some() && gi != gc.map(|c| cell_key(&ds.rows[obs_rows[j]][c])) {
                         continue;
                     }
                     r[i][j] = if i == j { sigma2 } else { sigma2 * rho };
@@ -2190,6 +2300,43 @@ pub fn fit_menl_model(
     for (nm, rhs) in &parsed.tsinit {
         let ex = comp.parse_expr(rhs)?;
         tsinit_map.insert(nm.clone(), ex);
+    }
+
+    // Validate all `{name:}` references and reject non-lag cyclic `define()` definitions.
+    let mut main_edges = Vec::new();
+    validate_expr_refs(&main_expr, &define_map, &depvar_name, &mut main_edges)?;
+    let mut adj: HashMap<String, Vec<String>> = HashMap::new();
+    for def in &defines {
+        let mut edges = Vec::new();
+        validate_expr_refs(&def.expr, &define_map, &depvar_name, &mut edges)?;
+        adj.insert(def.name.clone(), edges);
+    }
+    for ex in tsinit_map.values() {
+        let mut edges = Vec::new();
+        validate_expr_refs(ex, &define_map, &depvar_name, &mut edges)?;
+    }
+    let mut dfs_state: HashMap<String, u8> = HashMap::new();
+    fn visit_def_cycle(
+        node: &str,
+        adj: &HashMap<String, Vec<String>>,
+        state: &mut HashMap<String, u8>,
+    ) -> Result<(), String> {
+        match state.get(node).copied().unwrap_or(0) {
+            1 => return Err(rc_err(198, format!("cyclic definition involving '{{{node}:}}'"))),
+            2 => return Ok(()),
+            _ => {}
+        }
+        state.insert(node.to_string(), 1);
+        if let Some(nexts) = adj.get(node) {
+            for nx in nexts {
+                visit_def_cycle(nx, adj, state)?;
+            }
+        }
+        state.insert(node.to_string(), 2);
+        Ok(())
+    }
+    for def in &defines {
+        visit_def_cycle(&def.name, &adj, &mut dfs_state)?;
     }
 
     let tsorder_col = if let Some(ref tv) = parsed.tsorder_var {
@@ -2469,6 +2616,12 @@ pub fn fit_menl_model(
             });
             theta_off += 1;
         }
+    }
+    cov_blocks.sort_by_key(|b| b.lvl_idx);
+    let mut sorted_off = 0usize;
+    for blk in &mut cov_blocks {
+        blk.theta_offset = sorted_off;
+        sorted_off += blk.n_params;
     }
 
     let mut st = MenlState {
@@ -2916,6 +3069,8 @@ pub fn fit_menl_model(
                 let ctx = EvalCtx {
                     st: &st,
                     ds: dataset,
+                    live_var_cols: &st.var_cols,
+                    live_depvar_col: Some(st.depvar_col),
                     beta: b,
                     row_u: &row_u,
                     row_idx: first_row,
@@ -2934,6 +3089,8 @@ pub fn fit_menl_model(
             let ctx = EvalCtx {
                 st: &st,
                 ds: dataset,
+                live_var_cols: &st.var_cols,
+                live_depvar_col: Some(st.depvar_col),
                 beta: b,
                 row_u: &row_u,
                 row_idx: first_row,
@@ -4603,33 +4760,89 @@ pub enum MenlPredictMode {
     NamedExpr(String),
 }
 
-/// Rebuild live cluster row lists and level `sg_id` mappings from the current `ds`,
-/// so `predict` stays accurate even after `sort` / `by ..., sort:`.
+/// Rebuild live cluster row lists and level `sg_id` mappings from the current `ds`
+/// by resolving variable names dynamically, supporting out-of-sample rows when `fixedonly`
+/// and matching `!st.tsmissing` row exclusion when evaluating recursive/lagged models.
 fn build_live_clusters(
     st: &MenlState,
     ds: &Dataset,
+    fixedonly: bool,
 ) -> (Vec<Vec<usize>>, HashMap<usize, Vec<usize>>) {
     let mut cluster_map: BTreeMap<String, usize> = BTreeMap::new();
     let mut cluster_rows: Vec<Vec<usize>> = Vec::new();
     let mut row_sg_ids: HashMap<usize, Vec<usize>> = HashMap::new();
     let n_lvls = st.level_paths.len();
-    let top_cols = &st.level_cols[0];
+
+    let live_var_cols = resolve_live_var_cols(st, ds);
+    if live_var_cols.len() < st.var_cols.len() {
+        return (cluster_rows, row_sg_ids);
+    }
+    let live_depvar_col = ds.column_index(&st.depvar_name).ok();
+    let live_tsorder_col = st
+        .tsorder_var
+        .as_deref()
+        .and_then(|v| ds.column_index(v).ok());
+    let uses_ts = !st.tsinit.is_empty()
+        || st.tsorder_var.is_some()
+        || expr_uses_ts(&st.main_expr)
+        || st.defines.iter().any(|d| expr_uses_ts(&d.expr));
+
+    let mut live_level_cols: Vec<Option<Vec<usize>>> = Vec::with_capacity(n_lvls);
+    for lp in &st.level_paths {
+        if lp.len() == 1 && lp[0] == "_all" {
+            live_level_cols.push(None);
+        } else {
+            let mut cols = Vec::with_capacity(lp.len());
+            let mut missing_col = false;
+            for nm in lp {
+                if let Ok(c) = ds.column_index(nm) {
+                    cols.push(c);
+                } else {
+                    missing_col = true;
+                    break;
+                }
+            }
+            if missing_col {
+                if !fixedonly {
+                    return (cluster_rows, row_sg_ids);
+                }
+                live_level_cols.push(None);
+            } else {
+                live_level_cols.push(Some(cols));
+            }
+        }
+    }
 
     for r in 0..ds.row_count() {
+        if !st.tsmissing && uses_ts {
+            let has_y = live_depvar_col
+                .is_some_and(|dc| ds.rows[r][dc].as_number().is_some());
+            if !has_y {
+                continue;
+            }
+        }
         let mut sgs = Vec::with_capacity(n_lvls);
         let mut ok = true;
         for li in 0..n_lvls {
-            let key = if st.level_cols[li].first() == Some(&usize::MAX) {
-                "_all".to_string()
-            } else {
-                st.level_cols[li]
+            let key = if let Some(ref cols) = live_level_cols[li] {
+                if cols
                     .iter()
+                    .any(|&c| matches!(ds.rows[r][c], Cell::Missing | Cell::ExtendedMissing(_)))
+                {
+                    ok = false;
+                    break;
+                }
+                cols.iter()
                     .map(|&c| cell_key(&ds.rows[r][c]))
                     .collect::<Vec<_>>()
                     .join("\x1f")
+            } else {
+                "_all".to_string()
             };
             if let Some(&sg) = st.level_group_maps[li].get(&key) {
                 sgs.push(sg);
+            } else if fixedonly {
+                sgs.push(usize::MAX);
             } else {
                 ok = false;
                 break;
@@ -4638,21 +4851,20 @@ fn build_live_clusters(
         if !ok {
             continue;
         }
-        if st
-            .var_cols
+        if live_var_cols
             .values()
             .any(|&c| matches!(ds.rows[r][c], Cell::Missing | Cell::ExtendedMissing(_)))
         {
             continue;
         }
-        let ckey = if top_cols.first() == Some(&usize::MAX) {
-            "_all".to_string()
-        } else {
+        let ckey = if let Some(ref top_cols) = live_level_cols[0] {
             top_cols
                 .iter()
                 .map(|&c| cell_key(&ds.rows[r][c]))
                 .collect::<Vec<_>>()
                 .join("\x1f")
+        } else {
+            "_all".to_string()
         };
         let ci = if let Some(&id) = cluster_map.get(&ckey) {
             id
@@ -4665,7 +4877,7 @@ fn build_live_clusters(
         cluster_rows[ci].push(r);
         row_sg_ids.insert(r, sgs);
     }
-    if let Some(tc) = st.tsorder_col {
+    if let Some(tc) = live_tsorder_col {
         for rows in &mut cluster_rows {
             rows.sort_by(|&a, &b| {
                 let va = ds.rows[a][tc].as_number().unwrap_or(0.0);
@@ -4713,7 +4925,15 @@ pub fn predict_menl_vec(
             MenlResType::Ar1 { .. } | MenlResType::Ctar1 { .. } | MenlResType::Exchangeable { .. }
         );
 
-    let (cluster_rows, row_sg_ids) = build_live_clusters(st, ds);
+    let live_depvar_col = ds.column_index(&st.depvar_name).ok();
+    let live_res_t_col = match &st.res_type {
+        MenlResType::Ar1 { t_var, .. } | MenlResType::Ctar1 { t_var, .. } => {
+            ds.column_index(t_var).ok().or(st.res_t_col)
+        }
+        _ => st.res_t_col,
+    };
+
+    let (cluster_rows, row_sg_ids) = build_live_clusters(st, ds, fixedonly);
     for rows in &cluster_rows {
         let vals = eval_cluster_rows(
             st,
@@ -4731,7 +4951,7 @@ pub fn predict_menl_vec(
             let mut raw_r = Vec::new();
             for (pos, &r) in rows.iter().enumerate() {
                 let v = vals[pos];
-                if let Some(y) = ds.rows[r][st.depvar_col].as_number() {
+                if let Some(y) = live_depvar_col.and_then(|dc| ds.rows[r][dc].as_number()) {
                     if v.is_finite() {
                         obs_rows.push(r);
                         yhat_obs.push(v);
@@ -4743,7 +4963,7 @@ pub fn predict_menl_vec(
                 continue;
             }
             if matches!(st.res_type, MenlResType::Ar1 { .. } | MenlResType::Ctar1 { .. }) {
-                if let Some(tc) = st.res_t_col {
+                if let Some(tc) = live_res_t_col {
                     let mut perm: Vec<usize> = (0..obs_rows.len()).collect();
                     perm.sort_by(|&a, &b| {
                         let ta = ds.rows[obs_rows[a]][tc].as_number().unwrap_or(0.0);
@@ -4781,11 +5001,11 @@ pub fn predict_menl_vec(
                 MenlPredictMode::Yhat | MenlPredictMode::NamedExpr(_) => {
                     if v.is_finite() { Some(v) } else { None }
                 }
-                MenlPredictMode::Residuals => ds.rows[r][st.depvar_col]
-                    .as_number()
+                MenlPredictMode::Residuals => live_depvar_col
+                    .and_then(|dc| ds.rows[r][dc].as_number())
                     .and_then(|y| if v.is_finite() { Some(y - v) } else { None }),
-                MenlPredictMode::Rstandard => ds.rows[r][st.depvar_col]
-                    .as_number()
+                MenlPredictMode::Rstandard => live_depvar_col
+                    .and_then(|dc| ds.rows[r][dc].as_number())
                     .and_then(|y| {
                         if !v.is_finite() {
                             return None;
@@ -4827,7 +5047,7 @@ pub fn predict_menl_reffects(
     };
 
     let n = ds.row_count();
-    let (_, row_sg_ids) = build_live_clusters(st, ds);
+    let (_, row_sg_ids) = build_live_clusters(st, ds, false);
     let mut cols = Vec::new();
     for ri in 0..st.re_names.len() {
         let li = st.re_lvl_idx[ri];

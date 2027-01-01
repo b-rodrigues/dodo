@@ -263,11 +263,11 @@ impl Interpreter {
             if let Some(sv) = parsed.show_variance_explicit {
                 disp.show_variance = sv;
             }
-            if parsed.show_eform {
-                disp.show_eform = true;
-                disp.eform_label = parsed.eform_label.clone();
-            } else if parsed.nohr {
-                disp.show_eform = false;
+            if let Some(se) = parsed.show_eform_explicit {
+                disp.show_eform = se;
+                if se {
+                    disp.eform_label = parsed.eform_label.clone();
+                }
             }
             if parsed.dftable.is_some() {
                 disp.dftable = parsed.dftable.clone();
@@ -441,8 +441,8 @@ impl Interpreter {
         };
         let n_rows = dataset.row_count();
         let psu_col = match psu {
-            Some(pv) => Some(dataset.column_index(pv)?),
-            None => None,
+            Some(pv) if pv != "_n" => Some(dataset.column_index(pv)?),
+            _ => None,
         };
         let strata_col = match strata {
             Some(sv) => Some(dataset.column_index(sv)?),
@@ -547,7 +547,7 @@ impl Interpreter {
                 Ok(true)
             }
             "group" | "grou" | "gro" | "gr" => {
-                let (out, r_s, r_m) = exec_estat_group(&model, quiet);
+                let (out, r_s, r_m) = exec_estat_group(&model, opts, quiet)?;
                 if !quiet {
                     print!("{out}");
                 }
@@ -1087,7 +1087,7 @@ impl Interpreter {
             } else if matches!(model.cmd, MeCommand::Metobit | MeCommand::Meintreg) {
                 GlmmPredictMode::Eta { cond: cond_mode }
             } else if model.cmd == MeCommand::Mestreg {
-                GlmmPredictMode::Median { cond: cond_mode }
+                GlmmPredictMode::Mean { cond: cond_mode }
             } else {
                 GlmmPredictMode::Mu { cond: cond_mode, outcome_idx }
             };
@@ -1431,9 +1431,14 @@ impl Interpreter {
                     at_groups.push(pairs);
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["level", "l"]) {
-                if let Ok(lv) = inner.trim().parse::<f64>() {
-                    level = lv;
+                let lv = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+                if !lv.is_finite() || !(10.0..=99.99).contains(&lv) {
+                    return Err(rc_err(198, "level() must be between 10 and 99.99"));
                 }
+                level = lv;
             } else {
                 return Err(rc_err(
                     198,
@@ -1497,47 +1502,50 @@ impl Interpreter {
         );
         #[derive(Clone, Copy)]
         enum MarginsMePred {
-            PrInterval { lo: Option<f64>, hi: Option<f64> },
-            ExpectedInterval { lo: Option<f64>, hi: Option<f64> },
-            YstarInterval { lo: Option<f64>, hi: Option<f64> },
-            SurvMean,
-            SurvMedian,
-            SurvProb,
-            SurvHazard,
+            PrInterval { lo: Option<f64>, hi: Option<f64>, fixedonly: bool },
+            ExpectedInterval { lo: Option<f64>, hi: Option<f64>, fixedonly: bool },
+            YstarInterval { lo: Option<f64>, hi: Option<f64>, fixedonly: bool },
+            SurvMean { fixedonly: bool },
+            SurvMedian { fixedonly: bool },
+            SurvProb { fixedonly: bool },
+            SurvHazard { fixedonly: bool },
             GlmmMu { outcome_idx: usize, fixedonly: bool },
             MenlPred,
             Eta,
         }
+        if p_low.contains("ebmean") || p_low.contains("ebmode") || p_low.contains("reff") {
+            return Err(rc_err(198, "prediction option not appropriate with margins"));
+        }
+        let fixedonly = p_low.contains("fixedonly") || p_low.contains("fixed");
         let mut ordinal_all_outcomes = false;
         let pred_kind = if m.cmd == MeCommand::Menl {
             MarginsMePred::MenlPred
         } else if matches!(m.cmd, MeCommand::Metobit | MeCommand::Meintreg) {
             if let Some((lo, hi)) = parse_bounds(&pred_raw, "pr(")? {
-                MarginsMePred::PrInterval { lo, hi }
+                MarginsMePred::PrInterval { lo, hi, fixedonly }
             } else if let Some((lo, hi)) = parse_bounds(&pred_raw, "e(")? {
-                MarginsMePred::ExpectedInterval { lo, hi }
+                MarginsMePred::ExpectedInterval { lo, hi, fixedonly }
             } else if let Some((lo, hi)) = parse_bounds(&pred_raw, "ystar(")? {
-                MarginsMePred::YstarInterval { lo, hi }
+                MarginsMePred::YstarInterval { lo, hi, fixedonly }
             } else {
                 MarginsMePred::Eta
             }
         } else if m.cmd == MeCommand::Mestreg {
             if p_low.contains("median") {
-                MarginsMePred::SurvMedian
+                MarginsMePred::SurvMedian { fixedonly }
             } else if p_low.contains("surv") {
-                MarginsMePred::SurvProb
+                MarginsMePred::SurvProb { fixedonly }
             } else if p_low.contains("haz") {
-                MarginsMePred::SurvHazard
+                MarginsMePred::SurvHazard { fixedonly }
             } else if p_low.contains("xb") || p_low.contains("eta") {
                 MarginsMePred::Eta
             } else {
-                MarginsMePred::SurvMean
+                MarginsMePred::SurvMean { fixedonly }
             }
         } else if is_glmm {
             if p_low.contains("xb") || p_low.contains("eta") {
                 MarginsMePred::Eta
             } else {
-                let fixedonly = p_low.contains("fixedonly") || p_low.contains("fixed");
                 let mut outcome_idx: Option<usize> = None;
                 for tok in split_option_tokens(&pred_raw) {
                     if let Some(oi) = parse_paren_option(&tok, &["outcome", "out"]) {
@@ -1659,11 +1667,26 @@ impl Interpreter {
             } else {
                 b_vec
             };
-            let v_re = eval_row_re_var(&row_buf, v_re_src);
+            let pred_fixedonly = match pred_kind {
+                MarginsMePred::PrInterval { fixedonly, .. }
+                | MarginsMePred::ExpectedInterval { fixedonly, .. }
+                | MarginsMePred::YstarInterval { fixedonly, .. }
+                | MarginsMePred::SurvMean { fixedonly }
+                | MarginsMePred::SurvMedian { fixedonly }
+                | MarginsMePred::SurvProb { fixedonly }
+                | MarginsMePred::SurvHazard { fixedonly }
+                | MarginsMePred::GlmmMu { fixedonly, .. } => fixedonly,
+                _ => false,
+            };
+            let v_re = if pred_fixedonly {
+                0.0
+            } else {
+                eval_row_re_var(&row_buf, v_re_src)
+            };
             match pred_kind {
-                MarginsMePred::PrInterval { lo, hi }
-                | MarginsMePred::ExpectedInterval { lo, hi }
-                | MarginsMePred::YstarInterval { lo, hi } => {
+                MarginsMePred::PrInterval { lo, hi, .. }
+                | MarginsMePred::ExpectedInterval { lo, hi, .. }
+                | MarginsMePred::YstarInterval { lo, hi, .. } => {
                     let sig_e = m
                         .resid
                         .as_ref()
@@ -1677,18 +1700,18 @@ impl Interpreter {
                         _ => crate::me::glmm::normal_pred_ystar(xb, s, lo, hi),
                     }
                 }
-                MarginsMePred::SurvMean => {
+                MarginsMePred::SurvMean { .. } => {
                     let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
                     let dist = m.surv_dist.unwrap_or(crate::me::MeSurvDist::Weibull);
                     surv_cond_mean(dist, m.surv_aft, xb, &aux_v) * (0.5 * v_re).exp()
                 }
-                MarginsMePred::SurvMedian => {
+                MarginsMePred::SurvMedian { .. } => {
                     let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
                     let dist = m.surv_dist.unwrap_or(crate::me::MeSurvDist::Weibull);
                     let sd_re = v_re.max(0.0).sqrt();
                     crate::me::glmm::surv_marg_median(dist, m.surv_aft, xb, sd_re, &aux_v, &gh_z, &gh_w)
                 }
-                MarginsMePred::SurvProb | MarginsMePred::SurvHazard => {
+                MarginsMePred::SurvProb { .. } | MarginsMePred::SurvHazard { .. } => {
                     let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
                     let dist = m.surv_dist.unwrap_or(crate::me::MeSurvDist::Weibull);
                     let t_val = m
@@ -1699,7 +1722,7 @@ impl Interpreter {
                         .unwrap_or(1.0)
                         .max(1e-6);
                     let sd_re = v_re.max(0.0).sqrt();
-                    if matches!(pred_kind, MarginsMePred::SurvProb) {
+                    if matches!(pred_kind, MarginsMePred::SurvProb { .. }) {
                         surv_marg_surv(dist, m.surv_aft, t_val, xb, sd_re, &aux_v, &gh_z, &gh_w)
                     } else {
                         surv_marg_hazard(dist, m.surv_aft, t_val, xb, sd_re, &aux_v, &gh_z, &gh_w)
@@ -2416,6 +2439,8 @@ impl Interpreter {
             row_eqs: vec![String::new(); 9],
             col_eqs: vec![String::new(); mm],
         };
+        self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("cmd".to_string(), Cell::String("margins".to_string()));
         self.r_results.insert("level".to_string(), Cell::Number(level));
         self.r_results.insert("N".to_string(), Cell::Number(n_obs_disp as f64));

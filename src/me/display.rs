@@ -379,7 +379,13 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
         if !m.nofetable {
         out.push('\n');
         let coef_hdr = if m.show_eform {
-            m.eform_label.as_deref().unwrap_or("exp(b)")
+            m.eform_label.as_deref().unwrap_or_else(|| {
+                if m.cmd == MeCommand::Mestreg && !m.surv_aft {
+                    "Haz. ratio"
+                } else {
+                    "exp(b)"
+                }
+            })
         } else {
             "Coefficient"
         };
@@ -656,16 +662,33 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 let nm = &m.aux_names[i];
                 let val = m.aux_vals[i];
                 let se = m.aux_ses[i];
-                let lo = val - z_crit * se;
-                let hi = val + z_crit * se;
-                out.push_str(&format!(
-                    "{:>14} | {} {}                 {} {}\n",
-                    nm,
-                    fmt_stata_num(val, 11),
-                    fmt_stata_num(se, 10),
-                    fmt_stata_num(lo, 11),
-                    fmt_stata_num(hi, 11)
-                ));
+                if m.coeflegend {
+                    let leg = m
+                        .aux_b_indices
+                        .get(i)
+                        .and_then(|&bi| {
+                            let eq = m.b_eqs.get(bi).map(|s| s.as_str()).unwrap_or("");
+                            let bn = m.b_names.get(bi).map(|s| s.as_str()).unwrap_or("");
+                            Some(if eq.is_empty() {
+                                format!("_b[{bn}]")
+                            } else {
+                                format!("_b[{eq}:{bn}]")
+                            })
+                        })
+                        .unwrap_or_else(|| format!("_b[{nm}]"));
+                    out.push_str(&format!("{:>14} | {}  {leg}\n", nm, fmt_stata_num(val, 11)));
+                } else {
+                    let lo = val - z_crit * se;
+                    let hi = val + z_crit * se;
+                    out.push_str(&format!(
+                        "{:>14} | {} {}                 {} {}\n",
+                        nm,
+                        fmt_stata_num(val, 11),
+                        fmt_stata_num(se, 10),
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11)
+                    ));
+                }
             }
         }
         } // !m.nofetable
@@ -674,12 +697,31 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
         if !m.noretable && (!m.re_covs.is_empty() || m.resid.is_some()) {
             out.push_str("---------------+----------------------------------------------------------------\n");
             if m.cmd == MeCommand::Mixed {
-                out.push_str(&format!(
-                    "  Random-effects parameters  |   Estimate   Std. err.     [{}% conf. interval]\n",
-                    level_lbl
-                ));
-                out.push_str("-----------------------------+--------------------------------------------------\n");
+                if m.coeflegend {
+                    out.push_str("  Random-effects parameters  |   Estimate  Legend\n");
+                    out.push_str("-----------------------------+--------------------------------------------------\n");
+                } else {
+                    out.push_str(&format!(
+                        "  Random-effects parameters  |   Estimate   Std. err.     [{}% conf. interval]\n",
+                        level_lbl
+                    ));
+                    out.push_str("-----------------------------+--------------------------------------------------\n");
+                }
             }
+            let fmt_b_legend = |bi_opt: Option<usize>, fallback: &str| -> String {
+                if let Some(bi) = bi_opt {
+                    let eq = m.b_eqs.get(bi).map(|s| s.as_str()).unwrap_or("");
+                    let bn = m.b_names.get(bi).map(|s| s.as_str()).unwrap_or("");
+                    if !bn.is_empty() {
+                        return if eq.is_empty() {
+                            format!("_b[{bn}]")
+                        } else {
+                            format!("_b[{eq}:{bn}]")
+                        };
+                    }
+                }
+                format!("_b[{fallback}]")
+            };
             for blk in &m.re_covs {
                 if m.cmd == MeCommand::Mixed {
                     out.push_str(&format!("{}: {}\n", blk.label, blk.cov_type.label()));
@@ -699,14 +741,22 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         let sd_lo = lo.max(0.0).sqrt();
                         let sd_hi = hi.max(0.0).sqrt();
                         let sd_lbl = lbl.replacen("var(", "sd(", 1);
-                        out.push_str(&format!(
-                            "{:>28} | {} {}   {} {}\n",
-                            sd_lbl,
-                            fmt_stata_num(sd, 11),
-                            fmt_stata_num(sd_se, 10),
-                            fmt_stata_num(sd_lo, 11),
-                            fmt_stata_num(sd_hi, 11)
-                        ));
+                        if m.coeflegend {
+                            let leg = fmt_b_legend(blk.b_indices.get(i).copied(), &sd_lbl);
+                            out.push_str(&format!("{:>28} | {}  {leg}\n", sd_lbl, fmt_stata_num(sd, 11)));
+                        } else {
+                            out.push_str(&format!(
+                                "{:>28} | {} {}   {} {}\n",
+                                sd_lbl,
+                                fmt_stata_num(sd, 11),
+                                fmt_stata_num(sd_se, 10),
+                                fmt_stata_num(sd_lo, 11),
+                                fmt_stata_num(sd_hi, 11)
+                            ));
+                        }
+                    } else if m.coeflegend {
+                        let leg = fmt_b_legend(blk.b_indices.get(i).copied(), lbl);
+                        out.push_str(&format!("{:>28} | {}  {leg}\n", lbl, fmt_stata_num(est, 11)));
                     } else {
                         out.push_str(&format!(
                             "{:>28} | {} {}   {} {}\n",
@@ -726,20 +776,32 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                     let se = res.param_ses[i];
                     let lo = res.param_ci_lo[i];
                     let hi = res.param_ci_hi[i];
-                    if !m.show_variance && lbl.starts_with("var(") {
+                    if !m.show_variance && (lbl.starts_with("var(") || lbl == "sigma2") {
                         let sd = est.max(0.0).sqrt();
                         let sd_se = if sd > 0.0 { se / (2.0 * sd) } else { 0.0 };
                         let sd_lo = lo.max(0.0).sqrt();
                         let sd_hi = hi.max(0.0).sqrt();
-                        let sd_lbl = lbl.replacen("var(", "sd(", 1);
-                        out.push_str(&format!(
-                            "{:>28} | {} {}   {} {}\n",
-                            sd_lbl,
-                            fmt_stata_num(sd, 11),
-                            fmt_stata_num(sd_se, 10),
-                            fmt_stata_num(sd_lo, 11),
-                            fmt_stata_num(sd_hi, 11)
-                        ));
+                        let sd_lbl = if lbl == "sigma2" {
+                            "sigma".to_string()
+                        } else {
+                            lbl.replacen("var(", "sd(", 1)
+                        };
+                        if m.coeflegend {
+                            let leg = fmt_b_legend(res.b_indices.get(i).copied(), &sd_lbl);
+                            out.push_str(&format!("{:>28} | {}  {leg}\n", sd_lbl, fmt_stata_num(sd, 11)));
+                        } else {
+                            out.push_str(&format!(
+                                "{:>28} | {} {}   {} {}\n",
+                                sd_lbl,
+                                fmt_stata_num(sd, 11),
+                                fmt_stata_num(sd_se, 10),
+                                fmt_stata_num(sd_lo, 11),
+                                fmt_stata_num(sd_hi, 11)
+                            ));
+                        }
+                    } else if m.coeflegend {
+                        let leg = fmt_b_legend(res.b_indices.get(i).copied(), lbl);
+                        out.push_str(&format!("{:>28} | {}  {leg}\n", lbl, fmt_stata_num(est, 11)));
                     } else {
                         out.push_str(&format!(
                             "{:>28} | {} {}   {} {}\n",
@@ -756,19 +818,21 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
         }
 
         // LR test footer
-        if let (Some(c2c), Some(pc)) = (m.chi2_c, m.p_c) {
-            if m.df_c == 1 && m.lr_is_chibar {
-                out.push_str(&format!(
-                    "LR test vs. {}: chibar2(01) = {:>8.2}   Prob >= chibar2 = {:.4}\n",
-                    m.c_model_label, c2c, pc
-                ));
-            } else {
-                out.push_str(&format!(
-                    "LR test vs. {}: chi2({}) = {:>8.2}        Prob > chi2 = {:.4}\n",
-                    m.c_model_label, m.df_c, c2c, pc
-                ));
-                if m.lr_is_chibar || m.df_c > 1 {
-                    out.push_str("Note: LR test is conservative and provided only for reference.\n");
+        if !m.noretable {
+            if let (Some(c2c), Some(pc)) = (m.chi2_c, m.p_c) {
+                if m.df_c == 1 && m.lr_is_chibar {
+                    out.push_str(&format!(
+                        "LR test vs. {}: chibar2(01) = {:>8.2}   Prob >= chibar2 = {:.4}\n",
+                        m.c_model_label, c2c, pc
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "LR test vs. {}: chi2({}) = {:>8.2}        Prob > chi2 = {:.4}\n",
+                        m.c_model_label, m.df_c, c2c, pc
+                    ));
+                    if m.lr_is_chibar || m.df_c > 1 {
+                        out.push_str("Note: LR test is conservative and provided only for reference.\n");
+                    }
                 }
             }
         }

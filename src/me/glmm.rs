@@ -829,7 +829,8 @@ fn obs_ll_d1_nd2(
         }
         MeFamily::Gamma => {
             let mu = inv_link(link, eta).max(1e-12);
-            let k = (-aux_vals.first().copied().unwrap_or(0.0).clamp(-15.0, 15.0)).exp();
+            let logs = aux_vals.first().copied().unwrap_or(0.0).clamp(-10.0, 10.0);
+            let k = (-2.0 * logs).exp();
             let y = obs.y.max(1e-12);
             let ll = k * (k * y / mu).ln() - ln_gamma(k) - y.ln() - k * y / mu;
             if link == MeLink::Log {
@@ -2502,22 +2503,22 @@ pub fn predict_glmm(
         }
         if !nooffset {
             if let Some(oc) = cache.offset_col {
-                if let Some(ov) = row[oc].as_number() {
-                    if cache.offset_is_log && ov <= 0.0 {
-                        return None;
-                    }
-                    s += if cache.offset_is_log { ov.ln() } else { ov };
+                let ov = row[oc].as_number()?;
+                if cache.offset_is_log && ov <= 0.0 {
+                    return None;
                 }
+                s += if cache.offset_is_log { ov.ln() } else { ov };
             }
         }
         Some(s)
     };
 
-    let eval_n_trials = |row: &[Cell]| -> f64 {
+    let eval_n_trials = |row: &[Cell]| -> Option<f64> {
         if let Some(bc) = cache.binomial_col {
-            row[bc].as_number().unwrap_or(1.0).max(1.0)
+            let v = row[bc].as_number()?;
+            (v.is_finite() && v > 0.0).then_some(v)
         } else {
-            cache.binomial_const.unwrap_or(1.0).max(1.0)
+            cache.binomial_const.filter(|&v| v.is_finite() && v > 0.0).or(Some(1.0))
         }
     };
 
@@ -2592,36 +2593,46 @@ pub fn predict_glmm(
     }
 
     // Helper: compute `z*u` for ANY dataset row `r` (robust to `sort` and `drop` after estimation!)
-    let build_zu_for_rows = |use_modes: bool| -> Vec<f64> {
+    let build_zu_for_rows = |use_modes: bool| -> Vec<Option<f64>> {
         let (u_by_eq, _) = compute_glmm_eb(cache, use_modes);
-        let mut out = vec![0.0; n_total];
+        let mut out = vec![Some(0.0); n_total];
         for r in 0..n_total {
             let row = &dataset.rows[r];
             let mut z_tot = 0.0;
+            let mut row_ok = true;
             for (ei, lay) in cache.re_layouts.iter().enumerate() {
+                let sp = &m.re_specs[lay.eq_idx];
+                let mut zv = Vec::new();
+                if sp.r_var.is_none() {
+                    for t in &m.re_terms[lay.eq_idx] {
+                        let Some(val) = t.eval(row) else {
+                            row_ok = false;
+                            break;
+                        };
+                        zv.push(val);
+                    }
+                    if !row_ok {
+                        break;
+                    }
+                    if m.re_term_names[lay.eq_idx].last().map(|s| s.as_str()) == Some("_cons") {
+                        zv.push(1.0);
+                    }
+                }
                 let li = eq_lvl_idx[ei];
                 let key = live_eq_key(row, lay.eq_idx, li);
                 if let Some(&gid) = eq_key_maps[ei].get(&key) {
                     if let Some(uv) = u_by_eq.get(lay.eq_idx).and_then(|v| v.get(gid)) {
-                        let sp = &m.re_specs[lay.eq_idx];
                         if sp.r_var.is_some() {
                             if let Some(&u0) = uv.first() {
                                 z_tot += u0;
                             }
                         } else {
-                            let mut zv: Vec<f64> = m.re_terms[lay.eq_idx]
-                                .iter()
-                                .map(|t| t.eval(row).unwrap_or(0.0))
-                                .collect();
-                            if m.re_term_names[lay.eq_idx].last().map(|s| s.as_str()) == Some("_cons") {
-                                zv.push(1.0);
-                            }
                             z_tot += dot(&zv, uv);
                         }
                     }
                 }
             }
-            out[r] = z_tot;
+            out[r] = if row_ok { Some(z_tot) } else { None };
         }
         out
     };
@@ -2658,19 +2669,19 @@ pub fn predict_glmm(
         }
         GlmmPredictMode::Eta { cond } => {
             let zu_rows = if *cond == GlmmCondMode::FixedOnly || *cond == GlmmCondMode::Marginal {
-                vec![0.0; n_total]
+                vec![Some(0.0); n_total]
             } else {
                 build_zu_for_rows(*cond == GlmmCondMode::EbModes)
             };
             let vals: Vec<Option<f64>> = (0..n_total)
-                .map(|r| Some(eval_xb(r)? + zu_rows[r]))
+                .map(|r| Some(eval_xb(r)? + zu_rows[r]?))
                 .collect();
             Ok(vec![("Linear prediction".to_string(), vals)])
         }
         GlmmPredictMode::Mu { cond, outcome_idx } => {
             let is_marg = *cond == GlmmCondMode::Marginal;
             let zu_rows = match cond {
-                GlmmCondMode::FixedOnly | GlmmCondMode::Marginal => vec![0.0; n_total],
+                GlmmCondMode::FixedOnly | GlmmCondMode::Marginal => vec![Some(0.0); n_total],
                 GlmmCondMode::EbModes => build_zu_for_rows(true),
                 GlmmCondMode::EbMeans => build_zu_for_rows(false),
             };
@@ -2698,7 +2709,7 @@ pub fn predict_glmm(
                         .map(|r| {
                             let xb = eval_xb(r)?;
                             if is_marg {
-                                let v_re = row_re_var_from_gmats(m, &dataset.rows[r], &g_mats);
+                                let v_re = row_re_var_from_gmats(m, &dataset.rows[r], &g_mats)?;
                                 Some(eval_glmm_marginal_mu(
                                     cache.family,
                                     cache.link,
@@ -2711,7 +2722,7 @@ pub fn predict_glmm(
                                     &gh_w,
                                 ))
                             } else {
-                                let eta = xb + zu_rows[r];
+                                let eta = xb + zu_rows[r]?;
                                 let fh = if c_idx >= aux_vals.len() {
                                     1.0
                                 } else {
@@ -2734,12 +2745,12 @@ pub fn predict_glmm(
                 .map(|r| {
                     let xb = eval_xb(r)?;
                     let nt = if cache.family == MeFamily::Binomial {
-                        eval_n_trials(&dataset.rows[r])
+                        eval_n_trials(&dataset.rows[r])?
                     } else {
                         1.0
                     };
                     if is_marg {
-                        let v_re = row_re_var_from_gmats(m, &dataset.rows[r], &g_mats);
+                        let v_re = row_re_var_from_gmats(m, &dataset.rows[r], &g_mats)?;
                         Some(eval_glmm_marginal_mu(
                             cache.family,
                             cache.link,
@@ -2752,7 +2763,7 @@ pub fn predict_glmm(
                             &gh_w,
                         ))
                     } else {
-                        let eta = xb + zu_rows[r];
+                        let eta = xb + zu_rows[r]?;
                         let mu = inv_link(cache.link, eta);
                         Some(if cache.family == MeFamily::Binomial {
                             mu * nt
@@ -2812,7 +2823,7 @@ pub fn predict_glmm(
             let zu_rows = build_zu_for_rows(false);
             let mut vals = vec![None; n_total];
             for r in 0..n_total {
-                let Some(xb) = eval_xb(r) else {
+                let (Some(xb), Some(zu)) = (eval_xb(r), zu_rows[r]) else {
                     continue;
                 };
                 let Some(raw_y) = dataset.rows[r][cache.depvar_col].as_number() else {
@@ -2824,11 +2835,14 @@ pub fn predict_glmm(
                     raw_y
                 };
                 let n_trials = if cache.family == MeFamily::Binomial {
-                    eval_n_trials(&dataset.rows[r])
+                    let Some(nt) = eval_n_trials(&dataset.rows[r]) else {
+                        continue;
+                    };
+                    nt
                 } else {
                     1.0
                 };
-                let eta = xb + zu_rows[r];
+                let eta = xb + zu;
                 let mu = inv_link(cache.link, eta);
                 let v = match mode {
                     GlmmPredictMode::Pearson => match cache.family {
@@ -2838,6 +2852,7 @@ pub fn predict_glmm(
                             (y - n_trials * p) / (n_trials * p * (1.0 - p)).sqrt()
                         }
                         MeFamily::Poisson => (y - mu) / mu.max(1e-12).sqrt(),
+                        MeFamily::Gamma => (y - mu) / mu.max(1e-12),
                         _ => y - mu,
                     },
                     GlmmPredictMode::Deviance => {
@@ -2861,6 +2876,10 @@ pub fn predict_glmm(
                                 let m_exp = mu.max(1e-15);
                                 if y > 0.0 { 2.0 * (y * (y / m_exp).ln() - (y - m_exp)) } else { 2.0 * m_exp }
                             }
+                            MeFamily::Gamma => {
+                                let m_exp = mu.max(1e-15);
+                                2.0 * ((y - m_exp) / m_exp - (y.max(1e-15) / m_exp).ln())
+                            }
                             _ => (y - mu).powi(2),
                         };
                         let m_cmp = if cache.family == MeFamily::Binomial { n_trials * mu } else { mu };
@@ -2882,6 +2901,10 @@ pub fn predict_glmm(
                             1.5 * (y.powf(2.0 / 3.0) - mu.max(1e-12).powf(2.0 / 3.0))
                                 / mu.max(1e-12).powf(1.0 / 6.0)
                         }
+                        MeFamily::Gamma => {
+                            let m_c = mu.max(1e-12).cbrt();
+                            3.0 * (y.max(0.0).cbrt() - m_c) / m_c
+                        }
                         _ => y - mu,
                     },
                     _ => unreachable!(),
@@ -2894,7 +2917,7 @@ pub fn predict_glmm(
         | GlmmPredictMode::Expected { cond, lo, hi }
         | GlmmPredictMode::Ystar { cond, lo, hi } => {
             let zu_rows = if *cond == GlmmCondMode::FixedOnly || *cond == GlmmCondMode::Marginal {
-                vec![0.0; n_total]
+                vec![Some(0.0); n_total]
             } else {
                 build_zu_for_rows(*cond == GlmmCondMode::EbModes)
             };
@@ -2911,10 +2934,10 @@ pub fn predict_glmm(
                     let mu = if *cond == GlmmCondMode::Marginal {
                         xb
                     } else {
-                        xb + zu_rows[r]
+                        xb + zu_rows[r]?
                     };
                     let s = if *cond == GlmmCondMode::Marginal {
-                        let v_re = row_re_var_from_gmats(m, &dataset.rows[r], &g_mats);
+                        let v_re = row_re_var_from_gmats(m, &dataset.rows[r], &g_mats)?;
                         (sigma_e * sigma_e + v_re).max(1e-24).sqrt()
                     } else {
                         sigma_e.max(1e-12)
@@ -2941,7 +2964,7 @@ pub fn predict_glmm(
             let dist = cache.surv_dist.unwrap_or(MeSurvDist::Weibull);
             let aft = cache.surv_aft;
             let zu_rows = if *cond == GlmmCondMode::FixedOnly || *cond == GlmmCondMode::Marginal {
-                vec![0.0; n_total]
+                vec![Some(0.0); n_total]
             } else {
                 build_zu_for_rows(*cond == GlmmCondMode::EbModes)
             };
@@ -2955,9 +2978,13 @@ pub fn predict_glmm(
             let vals: Vec<Option<f64>> = (0..n_total)
                 .map(|r| {
                     let xb = eval_xb(r)?;
-                    let v_re = row_re_var_from_gmats(m, &dataset.rows[r], &g_mats);
+                    let v_re = if *cond == GlmmCondMode::Marginal {
+                        row_re_var_from_gmats(m, &dataset.rows[r], &g_mats)?
+                    } else {
+                        0.0
+                    };
                     let sd_re = v_re.max(0.0).sqrt();
-                    let eta_c = xb + zu_rows[r];
+                    let eta_c = xb + zu_rows[r]?;
                     let t_opt = cache.t_col.and_then(|c| dataset.rows[r][c].as_number());
                     match mode {
                         GlmmPredictMode::Mean { .. } => {
@@ -3213,17 +3240,17 @@ pub fn surv_marg_hazard(
     }
 }
 
-fn row_re_var_from_gmats(m: &MeFittedModel, row: &[Cell], g_mats: &[Vec<Vec<f64>>]) -> f64 {
+fn row_re_var_from_gmats(m: &MeFittedModel, row: &[Cell], g_mats: &[Vec<Vec<f64>>]) -> Option<f64> {
     let mut v_tot = 0.0;
     for (eq_idx, g) in g_mats.iter().enumerate() {
         let sp = &m.re_specs[eq_idx];
         if sp.r_var.is_some() {
             v_tot += g[0][0];
         } else {
-            let mut zv: Vec<f64> = m.re_terms[eq_idx]
-                .iter()
-                .map(|t| t.eval(row).unwrap_or(0.0))
-                .collect();
+            let mut zv = Vec::new();
+            for t in &m.re_terms[eq_idx] {
+                zv.push(t.eval(row)?);
+            }
             if m.re_term_names[eq_idx].last().map(|s| s.as_str()) == Some("_cons") {
                 zv.push(1.0);
             }
@@ -3234,7 +3261,7 @@ fn row_re_var_from_gmats(m: &MeFittedModel, row: &[Cell], g_mats: &[Vec<Vec<f64>
             }
         }
     }
-    v_tot.max(0.0)
+    Some(v_tot.max(0.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -3400,7 +3427,7 @@ fn opt_to_stata_est(
             aux_idxs.push(b.len());
             b.push(aux_vals[0]);
             eqs.push("/".to_string());
-            names.push("lnsig".to_string());
+            names.push("logs".to_string());
         }
         MeFamily::Survival if ka > 0 => {
             aux_idxs.push(b.len());
@@ -4689,6 +4716,18 @@ pub fn fit_glmm_model(
         if n_aux == 1 {
             base_init[p_fe] = -1.0;
         }
+    } else if family == MeFamily::Gamma {
+        let mean_y: f64 = cache.obs.iter().map(|o| o.y).sum::<f64>() / n_obs.max(1) as f64;
+        if has_intercept {
+            base_init[p_fe - 1] = if link == MeLink::Log {
+                mean_y.max(1e-6).ln()
+            } else {
+                mean_y.max(1e-6)
+            };
+        }
+        if n_aux == 1 {
+            base_init[p_fe] = 0.0;
+        }
     } else if has_intercept && matches!(family, MeFamily::Bernoulli | MeFamily::Binomial) {
         let mean_p: f64 = cache.obs.iter().map(|o| o.y / o.n_trials.max(1.0)).sum::<f64>() / n_obs.max(1) as f64;
         base_init[p_fe - 1] = logit_clamped(mean_p);
@@ -4748,47 +4787,59 @@ pub fn fit_glmm_model(
             if t.is_empty() {
                 continue;
             }
-            let Ok(cid) = t.parse::<usize>() else {
-                continue;
-            };
+            let cid = t
+                .parse::<usize>()
+                .map_err(|_| rc_err(198, format!("invalid constraint '{t}'")))?;
             let Some(cstr) = constraints.get(&cid) else {
                 return Err(rc_err(111, format!("constraint {cid} not found")));
             };
-            if let Some((lhs, rhs)) = cstr.split_once('=') {
-                let lhs = lhs.trim();
-                let rhs = rhs.trim();
-                if let Ok(val) = rhs.parse::<f64>() {
-                    if let Some(inner) = lhs
-                        .strip_prefix("_b[/var(")
-                        .and_then(|s| s.strip_suffix(")]"))
+            let Some((lhs_raw, rhs_raw)) = cstr.split_once('=') else {
+                return Err(rc_err(198, format!("constraint {cid} not supported")));
+            };
+            let lhs = lhs_raw.trim();
+            let rhs = rhs_raw.trim();
+            let val = rhs
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("constraint {cid} invalid rhs '{rhs}'")))?;
+            if !val.is_finite() {
+                return Err(rc_err(198, format!("constraint {cid} invalid rhs '{rhs}'")));
+            }
+            let Some(inner) = lhs
+                .strip_prefix("_b[/var(")
+                .and_then(|s| s.strip_suffix(")]"))
+            else {
+                return Err(rc_err(198, format!("constraint {cid} '{cstr}' not supported")));
+            };
+            let Some((term, lvl_rest)) = inner.split_once('[') else {
+                return Err(rc_err(198, format!("constraint {cid} '{cstr}' not supported")));
+            };
+            let lvl = lvl_rest.trim_end_matches(']').trim();
+            let term = term.trim();
+            let mut matched = false;
+            for lay in &cache.re_layouts {
+                let sp = &parsed.re_levels[lay.eq_idx];
+                if sp.level_var.eq_ignore_ascii_case(lvl) {
+                    if let Some(pos) = re_term_names[lay.eq_idx]
+                        .iter()
+                        .position(|tn| tn.eq_ignore_ascii_case(term))
                     {
-                        if let Some((term, lvl_rest)) = inner.split_once('[') {
-                            let lvl = lvl_rest.trim_end_matches(']').trim();
-                            let term = term.trim();
-                            for lay in &cache.re_layouts {
-                                let sp = &parsed.re_levels[lay.eq_idx];
-                                if sp.level_var.eq_ignore_ascii_case(lvl) {
-                                    if let Some(pos) = re_term_names[lay.eq_idx]
-                                        .iter()
-                                        .position(|tn| tn.eq_ignore_ascii_case(term))
-                                    {
-                                        let lns_val = 0.5 * val.max(1e-16).ln();
-                                        let opt_idx = match &lay.cov_type {
-                                            ReCovType::Identity => Some(p_fe + n_aux + lay.offset),
-                                            ReCovType::Independent if pos < lay.n_params => {
-                                                Some(p_fe + n_aux + lay.offset + pos)
-                                            }
-                                            _ => None,
-                                        };
-                                        if let Some(oi) = opt_idx {
-                                            fixed_opt_map.insert(oi, lns_val);
-                                        }
-                                    }
-                                }
+                        let lns_val = 0.5 * val.max(1e-16).ln();
+                        let opt_idx = match &lay.cov_type {
+                            ReCovType::Identity => Some(p_fe + n_aux + lay.offset),
+                            ReCovType::Independent if pos < lay.n_params => {
+                                Some(p_fe + n_aux + lay.offset + pos)
                             }
+                            _ => None,
+                        };
+                        if let Some(oi) = opt_idx {
+                            fixed_opt_map.insert(oi, lns_val);
+                            matched = true;
                         }
                     }
                 }
+            }
+            if !matched {
+                return Err(rc_err(111, format!("constraint {cid}: parameter not found or cannot be constrained")));
             }
         }
     }
@@ -5031,6 +5082,29 @@ pub fn fit_glmm_model(
 
             let mut meat = vec![vec![0.0; k_tot]; k_tot];
             let (vce_kind, cv_nm, n_cl_out) = if let Some(svy) = svy_info {
+                if !is_crossed
+                    && !cache.top_nodes.is_empty()
+                    && ivars.first().is_some_and(|v| !v.eq_ignore_ascii_case("_all"))
+                {
+                    let mut obs_buf = Vec::new();
+                    for node in &cache.top_nodes {
+                        obs_buf.clear();
+                        collect_obs_indices(node, &mut obs_buf);
+                        if let Some(&first_oi) = obs_buf.first() {
+                            let r0 = cache.obs[first_oi].row;
+                            let sk0 = svy.strata_keys.get(r0).map(|s| s.as_str()).unwrap_or("");
+                            let pk0 = svy.psu_keys.get(r0).map(|s| s.as_str()).unwrap_or("");
+                            for &oi in &obs_buf[1..] {
+                                let rr = cache.obs[oi].row;
+                                let skr = svy.strata_keys.get(rr).map(|s| s.as_str()).unwrap_or("");
+                                let pkr = svy.psu_keys.get(rr).map(|s| s.as_str()).unwrap_or("");
+                                if skr != sk0 || pkr != pk0 {
+                                    return Err(rc_err(459, "RE groups are not nested within PSUs"));
+                                }
+                            }
+                        }
+                    }
+                }
                 // Stratified Taylor-linearized sandwich: include all design strata/PSUs
                 // (PSUs with zero subpop observations contribute a zero score vector).
                 let mut by_stratum: BTreeMap<String, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
@@ -5358,6 +5432,11 @@ pub fn fit_glmm_model(
         });
         aux_vals_disp.push(b_est[bi]);
         aux_ses_disp.push(vcov[bi][bi].max(0.0).sqrt());
+    } else if family == MeFamily::Gamma && !aux_b_idxs.is_empty() {
+        let bi = aux_b_idxs[0];
+        aux_names.push("/logs".to_string());
+        aux_vals_disp.push(b_est[bi]);
+        aux_ses_disp.push(vcov[bi][bi].max(0.0).sqrt());
     } else if family == MeFamily::Survival && !aux_b_idxs.is_empty() {
         let bi = aux_b_idxs[0];
         aux_names.push(match surv_dist.unwrap_or(MeSurvDist::Weibull) {
@@ -5523,6 +5602,19 @@ pub fn fit_glmm_model(
         }
         if svy_info.is_some_and(|s| s.subpop_mask.is_some()) {
             extra_e.insert("N_sub".to_string(), Cell::Number(n_obs as f64));
+            let subpop_w: f64 = sample_rows
+                .iter()
+                .map(|&r| {
+                    let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+                    let b = re_weights_by_eq
+                        .first()
+                        .and_then(|opt| opt.as_ref())
+                        .and_then(|v| v.get(r).and_then(|x| *x))
+                        .unwrap_or(1.0);
+                    a * b
+                })
+                .sum();
+            extra_e.insert("N_subpop".to_string(), Cell::Number(subpop_w));
         }
     }
 
@@ -5570,6 +5662,8 @@ pub fn fit_glmm_model(
             });
         }
         (tot_fw, fw_groups)
+    } else if svy_info.is_some_and(|s| s.subpop_mask.is_some()) {
+        (full_svy_rows.len(), groups)
     } else {
         (n_obs, groups)
     };

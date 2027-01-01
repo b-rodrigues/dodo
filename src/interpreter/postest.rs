@@ -9484,6 +9484,7 @@ impl Interpreter {
                         let fv = w * sc;
                         (fv, crate::regression::f_sf(fv, 1.0, ddf))
                     } else {
+                        me_small_ddfs.borrow_mut().push(f64::NAN);
                         (w, crate::regression::chi2_sf(w, 1.0))
                     }
                 } else if use_f {
@@ -9547,6 +9548,7 @@ impl Interpreter {
                     let f_val = (w / (rank as f64)) * sc;
                     (f_val, crate::regression::f_sf(f_val, rank as f64, ddf))
                 } else {
+                    me_small_ddfs.borrow_mut().push(f64::NAN);
                     (w, crate::regression::chi2_sf(w, rank as f64))
                 }
             } else if use_f {
@@ -11473,17 +11475,44 @@ impl Interpreter {
             .filter(|r| !r.is_denominator)
             .map(|r| if r.testable { r.df as f64 } else { f64::NAN })
             .collect();
-        let w_df2_vec: Vec<f64> = wald_rows
-            .iter()
-            .filter(|r| !r.is_denominator)
-            .map(|r| {
-                if r.testable {
-                    r.df_den.unwrap_or(effective_df_r) as f64
-                } else {
-                    f64::NAN
-                }
-            })
-            .collect();
+        let me_ddfs_borrowed = me_small_ddfs.borrow();
+        let w_df2_vec: Vec<f64> = if me_small_model.is_some() {
+            let mut cursor = 0usize;
+            wald_rows
+                .iter()
+                .filter(|r| !r.is_denominator)
+                .map(|r| {
+                    if r.testable {
+                        let d = me_ddfs_borrowed.get(cursor).copied().unwrap_or(f64::NAN);
+                        cursor += 1;
+                        d
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect()
+        } else {
+            wald_rows
+                .iter()
+                .filter(|r| !r.is_denominator)
+                .map(|r| {
+                    if r.testable {
+                        r.df_den.unwrap_or(effective_df_r) as f64
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect()
+        };
+        let eff_df_r_out: f64 = if me_small_model.is_some() {
+            w_df2_vec
+                .iter()
+                .copied()
+                .find(|v| v.is_finite())
+                .unwrap_or(effective_df_r as f64)
+        } else {
+            effective_df_r as f64
+        };
 
         let cv_ok_for_mat = stored_contrast_vecs.iter().all(|cv| cv.len() == p);
         let m_len = if cv_ok_for_mat { stored_contrast_vecs.len() } else { 0 };
@@ -11611,7 +11640,7 @@ impl Interpreter {
             Cell::String(if do_overall { "overall" } else { "" }.to_string()),
         );
         if use_f {
-            self.r_results.insert("df_r".to_string(), Cell::Number(reg.df_r as f64));
+            self.r_results.insert("df_r".to_string(), Cell::Number(eff_df_r_out));
         }
 
         self.r_matrices.clear();
@@ -11638,7 +11667,7 @@ impl Interpreter {
                 if emptycells_reweight {
                     println!("Empty cells: reweight");
                 }
-                let me_ddfs_vec = me_small_ddfs.borrow();
+                let me_ddfs_vec = &me_ddfs_borrowed;
                 let me_small_active = me_small_model.is_some();
                 let mut me_ddf_cursor = 0usize;
                 let line_w = if has_mcompare && me_small_active {
@@ -11833,7 +11862,7 @@ impl Interpreter {
                 Cell::String(if do_overall { "overall" } else { "" }.to_string()),
             );
             if use_f {
-                self.e_results.insert("df_r".to_string(), Cell::Number(reg.df_r as f64));
+                self.e_results.insert("df_r".to_string(), Cell::Number(eff_df_r_out));
                 self.e_matrices.remove("chi2");
                 self.e_matrices.insert("F".to_string(), r_stat_mat);
                 self.e_matrices.insert("df2".to_string(), r_df2_mat);

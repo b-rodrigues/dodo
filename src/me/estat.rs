@@ -16,7 +16,7 @@ use crate::regression::{f_sf, normal_inv_cdf};
 
 use super::display::{fmt_stata_num, format_group_table};
 use super::mixed::{compute_cluster_wcov, compute_df_for_method};
-use super::{DfMethod, MeCommand, MeFamily, MeFittedModel, MeLink, ReCovType};
+use super::{DfMethod, MeCommand, MeFamily, MeFittedModel, MeLink, ReCovType, ResidualCovType};
 
 fn fmt_with_stata_fmt(val: f64, fmt: Option<&str>) -> String {
     let Some(f) = fmt else {
@@ -60,8 +60,12 @@ fn format_sig(v: f64, sig: usize) -> String {
 /// `estat group`
 pub fn exec_estat_group(
     m: &MeFittedModel,
+    opts_str: &str,
     quiet: bool,
-) -> (String, HashMap<String, Cell>, HashMap<String, Matrix>) {
+) -> Result<(String, HashMap<String, Cell>, HashMap<String, Matrix>), String> {
+    if !opts_str.trim().is_empty() {
+        return Err(rc_err(198, format!("option {} not allowed", opts_str.trim())));
+    }
     let mut out = String::new();
     let mut r_scalars = HashMap::new();
     let mut r_mats = HashMap::new();
@@ -106,7 +110,7 @@ pub fn exec_estat_group(
         );
     }
     let _ = &mut r_scalars;
-    (out, r_scalars, r_mats)
+    Ok((out, r_scalars, r_mats))
 }
 
 /// `estat icc [, level(#)]`
@@ -129,8 +133,19 @@ pub fn exec_estat_icc(
             return Err(rc_err(198, format!("option {opt} not allowed")));
         }
     }
+    if m.cmd == MeCommand::Menl {
+        return Err(rc_err(321, "estat icc not allowed after menl"));
+    }
     if m.is_crossed {
         return Err(rc_err(321, "estat icc not allowed after crossed-effects models"));
+    }
+    if let Some(ref res) = m.resid {
+        if res.spec.cov_type != ResidualCovType::Independent || res.spec.by_var.is_some() {
+            return Err(rc_err(
+                321,
+                "estat icc not allowed with correlated or heteroskedastic residuals",
+            ));
+        }
     }
     let alpha = (100.0 - level) / 100.0;
     let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
@@ -138,6 +153,14 @@ pub fn exec_estat_icc(
         format!("{}", level.round() as i64)
     } else {
         format!("{level:.1}")
+    };
+
+    let find_var_e_b_idx = |res: &crate::me::MeResidualResult| -> Option<usize> {
+        res.param_labels
+            .iter()
+            .position(|l| l.starts_with("var("))
+            .and_then(|i| res.b_indices.get(i).copied())
+            .or_else(|| res.b_indices.first().copied())
     };
 
     // Level-1 variance depending on family/link
@@ -148,10 +171,7 @@ pub fn exec_estat_icc(
                 .as_ref()
                 .and_then(|r| r.sigma2.first().copied())
                 .ok_or_else(|| rc_err(321, "estat icc requires residual variance"))?;
-            let bi = m
-                .resid
-                .as_ref()
-                .and_then(|r| r.b_indices.first().copied());
+            let bi = m.resid.as_ref().and_then(find_var_e_b_idx);
             (v, bi)
         }
         _ => match (m.family, m.link) {
@@ -164,10 +184,7 @@ pub fn exec_estat_icc(
                     .as_ref()
                     .and_then(|r| r.sigma2.first().copied())
                     .unwrap_or(1.0);
-                let bi = m
-                    .resid
-                    .as_ref()
-                    .and_then(|r| r.b_indices.first().copied());
+                let bi = m.resid.as_ref().and_then(find_var_e_b_idx);
                 (v, bi)
             }
             _ => {
@@ -807,7 +824,7 @@ pub fn exec_estat_sd(
             let se = res.param_ses[i];
             let lo = res.param_ci_lo[i];
             let hi = res.param_ci_hi[i];
-            if !show_var && lbl.starts_with("var(") {
+            if !show_var && (lbl.starts_with("var(") || lbl == "sigma2") {
                 let bi = res.b_indices.get(i).copied();
                 let (sd, sd_se, sd_lo, sd_hi) = if let Some(b_i) = bi {
                     let lns = m.b[b_i];
@@ -824,7 +841,11 @@ pub fn exec_estat_sd(
                     let s_se = if s > 0.0 { se / (2.0 * s) } else { 0.0 };
                     (s, s_se, lo.max(0.0).sqrt(), hi.max(0.0).sqrt())
                 };
-                let sd_lbl = lbl.replacen("var(", "sd(", 1);
+                let sd_lbl = if lbl == "sigma2" {
+                    "sigma".to_string()
+                } else {
+                    lbl.replacen("var(", "sd(", 1)
+                };
                 push_sd_row(&mut out, "Residual", &sd_lbl, sd, sd_se, sd_lo, sd_hi);
                 b_vals.push(sd);
                 b_eqs.push("Residual".to_string());
@@ -841,7 +862,7 @@ pub fn exec_estat_sd(
                 b_names.push(lbl.clone());
                 let mut g = vec![0.0; nb];
                 if let Some(&b_i) = res.b_indices.get(i) {
-                    if lbl.starts_with("var(") {
+                    if lbl.starts_with("var(") || lbl == "sigma2" {
                         g[b_i] = 2.0 * est;
                     } else {
                         let se_b = m.vcov[b_i][b_i].max(0.0).sqrt();
@@ -1037,6 +1058,8 @@ pub fn exec_estat_wcorrelation(
             show_list = true;
         } else if low == "all" {
             show_all = true;
+        } else if low == "nosort" || low == "nosor" || low == "noso" || low == "nos" {
+            // Observation order within clusters already follows cluster storage order.
         } else if let Some(f) = parse_paren_option(&opt, &["format", "fmt"]) {
             fmt_str = Some(f.trim().to_string());
         } else if let Some(a) = parse_paren_option(&opt, &["at"]) {
@@ -1057,7 +1080,13 @@ pub fn exec_estat_wcorrelation(
 
     let target_indices: Vec<usize> = if show_all {
         (0..cache.clusters.len()).collect()
-    } else if let Some((_, ref val_s)) = at_val {
+    } else if let Some((ref var_s, ref val_s)) = at_val {
+        if !var_s.eq_ignore_ascii_case(&cache.top_level_var) {
+            return Err(rc_err(
+                198,
+                format!("level variable '{var_s}' does not match '{}'", cache.top_level_var),
+            ));
+        }
         let pos = cache
             .clusters
             .iter()
@@ -1080,7 +1109,7 @@ pub fn exec_estat_wcorrelation(
     let lvl_name = &cache.top_level_var;
 
     for ci in target_indices {
-        let (id_lbl, ds_rows, cov) = compute_cluster_wcov(m, ci)
+        let (id_lbl, _ds_rows, cov) = compute_cluster_wcov(m, ci)
             .ok_or_else(|| rc_err(321, "could not compute within-cluster covariance"))?;
         let n = cov.len();
         let sds: Vec<f64> = (0..n).map(|i| cov[i][i].max(0.0).sqrt()).collect();
@@ -1128,10 +1157,9 @@ pub fn exec_estat_wcorrelation(
 
         if show_list {
             out.push_str("\nData:\n");
-            let dep_col = m.depvar_cols[0];
+            let _ = dataset;
             out.push_str(&format!("{:>6} {:>10} {:>10}\n", "obs", lvl_name, m.depvars[0]));
-            for (k, &dr) in ds_rows.iter().enumerate() {
-                let yv = dataset.rows[dr][dep_col].as_number().unwrap_or(f64::NAN);
+            for (k, &yv) in cache.clusters[ci].y.iter().enumerate() {
                 out.push_str(&format!("{:>6} {:>10} {:>10.4}\n", k + 1, id_lbl, yv));
             }
         }
