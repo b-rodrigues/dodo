@@ -176,16 +176,10 @@ pub fn fit_ols_with_hascons(
         }
     }
 
-    // Place `_cons` first during QR collinearity detection so redundant regressors
-    // (e.g. `x = race`) are omitted rather than the intercept, matching Stata.
-    let col_order: Vec<usize> = if !noconstant {
-        let mut ord = Vec::with_capacity(p);
-        ord.push(p - 1);
-        ord.extend(0..(p - 1));
-        ord
-    } else {
-        (0..p).collect()
-    };
+    // Place `_cons` first, then main effects, then higher-order interactions (stably
+    // preserving left-to-right order within each degree) during QR collinearity detection,
+    // matching Stata's omission hierarchy.
+    let col_order = collinearity_sweep_order(&terms, noconstant);
     let a_w_ord: Vec<Vec<f64>> = a_w
         .iter()
         .map(|row| col_order.iter().map(|&c| row[c]).collect())

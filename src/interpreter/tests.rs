@@ -2908,6 +2908,62 @@ assert "$ran_child" == "1"
 }
 
 #[test]
+fn regress_collinearity_omission_order_matches_stata_hierarchy() {
+    let dir = std::env::temp_dir().join(format!("dodo_reg_collin_order_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 48
+gen g = 1 + mod(_n-1, 2)
+gen p = 1 + mod(floor((_n-1)/2), 2)
+gen id = 1 + mod(_n-1, 12)
+replace g = 1 + (id > 6)
+gen v = mod(_n*7, 11) + 2*(g==2)
+gen y = mod(_n*13, 17) + v
+regress y i.p#i.g i.id v, vce(cluster id)
+assert abs(e(r2) - 0.3870) < 1e-3
+assert abs(_b[v] - 0.8507822) < 1e-6
+assert _b[1.p#2.g] == 0
+assert _se[1.p#2.g] == 0
+assert _b[2.p#1.g] == 0
+assert _se[2.p#1.g] == 0
+assert _b[2.p#2.g] == 0
+assert _se[2.p#2.g] == 0
+forvalues k = 2/12 {
+    assert _se[`k'.id] > 0
+}
+
+// Plain left-to-right order is still preserved among main effects.
+clear
+set obs 20
+gen x1 = _n
+gen x2 = x1
+gen y = 2*x1 + mod(_n, 3)
+regress y x1 x2
+assert _se[x1] > 0
+assert _b[x2] == 0
+assert _se[x2] == 0
+
+// With constant and bn.g, the last level is omitted.
+clear
+set obs 20
+gen g = 1 + mod(_n, 2)
+gen x = _n
+gen y = x + g + mod(_n, 3)
+regress y x bn.g
+assert _se[1.g] > 0
+assert _b[2.g] == 0
+assert _se[2.g] == 0
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",
