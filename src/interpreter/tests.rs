@@ -2844,6 +2844,28 @@ assert "$S_1" == "24064"
 }
 
 #[test]
+fn mata_function_declared_with_organization_only() {
+    let dir = std::env::temp_dir().join(format!("dodo_mata_org_return_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+mata:
+matrix double_it(matrix X) {
+    return(2 * X)
+}
+A = double_it((1,2))
+assert(A == (2,4))
+end
+"#).unwrap();
+    for org in ["matrix", "vector", "rowvector", "colvector", "scalar"] {
+        interp.exec_snippet(&format!(
+            "mata:\n{org} f(X) return(X)\nA = f(3)\nassert(A == 3)\nend"
+        )).unwrap();
+    }
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",
