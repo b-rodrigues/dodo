@@ -348,7 +348,14 @@ impl FittedRegression {
                 map.insert("mss".to_string(), Cell::Number(self.mss));
                 map.insert("rss".to_string(), Cell::Number(self.rss));
                 map.insert("r2".to_string(), Cell::Number(self.r2));
-                map.insert("r2_a".to_string(), Cell::Number(self.r2_a));
+                map.insert(
+                    "r2_a".to_string(),
+                    if self.r2_a.is_finite() {
+                        Cell::Number(self.r2_a)
+                    } else {
+                        Cell::Missing
+                    },
+                );
                 map.insert("rmse".to_string(), Cell::Number(self.rmse));
                 if let Some(f) = self.f_stat {
                     map.insert("F".to_string(), Cell::Number(f));

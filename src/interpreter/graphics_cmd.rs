@@ -521,6 +521,22 @@ impl Interpreter {
         (None, false)
     }
 
+    pub(super) fn placeholder_svg() -> String {
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 600 400\" width=\"600\" height=\"400\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/></svg>".to_string()
+    }
+
+    pub(super) fn register_noop_graph_name(&mut self, rest: &str) {
+        let (_main, opts_str) = super::irt_cmds::split_comma_outside_parens(rest);
+        let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
+        let svg = Self::placeholder_svg();
+        if let Some(gn) = name_opt {
+            if replace || !self.named_graphs.contains_key(&gn) {
+                self.named_graphs.insert(gn, svg.clone());
+            }
+        }
+        self.last_graph_svg = Some(svg);
+    }
+
     pub(super) fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
         let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
         if let Some(gn) = name_opt {
@@ -563,7 +579,7 @@ impl Interpreter {
                 };
                 if let Some(kind) = ap_kind {
                     let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
-                    if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                    if let Ok(cols) = expand_varlist_columns_allow_dups(ds, &ap_vars) {
                         if cols.len() >= 2 {
                             let x_col = *cols.last().unwrap();
                             let mask = self.selected_mask(ds, &ap_quals)?;
@@ -1128,7 +1144,7 @@ impl Interpreter {
                         if !quiet {
                             println!("[dodo] skipping unsupported twoway plot type: {ptype}");
                         }
-                        return Ok(());
+                        continue;
                     }
                     return Err(format!(
                         "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar, rarea, rcap; pass --allow-gui-noop to skip)"
@@ -1151,7 +1167,7 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let cols = expand_varlist_columns(ds, &var_str)?;
+            let cols = expand_varlist_columns_allow_dups(ds, &var_str)?;
             if kind == crate::graphics::PlotKind::RArea || kind == crate::graphics::PlotKind::RCap {
                 if cols.len() < 3 {
                     return Err(format!("twoway {} requires y1var y2var xvar", ptype_low));
@@ -1262,6 +1278,12 @@ impl Interpreter {
 
         if has_kdensity && !has_non_kdensity && gopts.ytitle.is_none() {
             gopts.ytitle = Some("Density".to_string());
+        }
+        if all_series.is_empty() && self.options.allow_gui_noop {
+            let svg = Self::placeholder_svg();
+            self.maybe_save_svg(&svg, saving)?;
+            self.store_rendered_graph(svg, &trailing_opts)?;
+            return Ok(());
         }
         Self::apply_legend_labels(&mut all_series, &trailing_opts);
         let svg = crate::graphics::render_twoway_svg(&all_series, &x_label, &gopts)?;
@@ -1971,7 +1993,7 @@ impl Interpreter {
                 if let Some(kind) = ap_kind {
                     if let Some(ds) = self.dataset.as_ref() {
                         let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
-                        if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                        if let Ok(cols) = expand_varlist_columns_allow_dups(ds, &ap_vars) {
                             if cols.len() >= 2 {
                                 let x_col = *cols.last().unwrap();
                                 let mask = self.selected_mask(ds, &ap_quals)?;

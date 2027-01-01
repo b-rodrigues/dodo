@@ -1164,25 +1164,30 @@ impl Interpreter {
                         let t_df = if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None };
                         let stat = if t_df.is_some() { "t" } else { "z" };
                         let names = fitted.param_names();
-                        // Compute sample SD of y and each term over e(sample).
-                        let (sd_y, sd_x) = if let Some(d) = ds {
-                            let y_vals: Vec<f64> = fitted.sample_mask.iter().enumerate()
-                                .filter(|&(_, &k)| k)
-                                .filter_map(|(r, _)| d.rows[r][fitted.depvar_col].as_number())
-                                .collect();
-                            let n = y_vals.len().max(1) as f64;
-                            let ym = y_vals.iter().sum::<f64>() / n;
-                            let sdy = (y_vals.iter().map(|v| (v - ym) * (v - ym)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
-                            let sdx: Vec<f64> = fitted.terms.iter().map(|term| {
-                                let xv: Vec<f64> = fitted.sample_mask.iter().enumerate()
+                        // Prefer precomputed e(beta) so replay works even after TS temp columns are dropped.
+                        let pre_beta = self.e_matrices.get("beta");
+                        let (sd_y, sd_x) = if pre_beta.is_none() {
+                            if let Some(d) = ds {
+                                let y_vals: Vec<f64> = fitted.sample_mask.iter().enumerate()
                                     .filter(|&(_, &k)| k)
-                                    .filter_map(|(r, _)| term.eval(&d.rows[r]))
+                                    .filter_map(|(r, _)| d.rows.get(r).and_then(|row| row.get(fitted.depvar_col)).and_then(Cell::as_number))
                                     .collect();
-                                let nx = xv.len().max(1) as f64;
-                                let xm = xv.iter().sum::<f64>() / nx;
-                                (xv.iter().map(|v| (v - xm) * (v - xm)).sum::<f64>() / (nx - 1.0).max(1.0)).sqrt()
-                            }).collect();
-                            (sdy, sdx)
+                                let n = y_vals.len().max(1) as f64;
+                                let ym = y_vals.iter().sum::<f64>() / n;
+                                let sdy = (y_vals.iter().map(|v| (v - ym) * (v - ym)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
+                                let sdx: Vec<f64> = fitted.terms.iter().map(|term| {
+                                    let xv: Vec<f64> = fitted.sample_mask.iter().enumerate()
+                                        .filter(|&(_, &k)| k)
+                                        .filter_map(|(r, _)| d.rows.get(r).and_then(|row| term.eval(row)))
+                                        .collect();
+                                    let nx = xv.len().max(1) as f64;
+                                    let xm = xv.iter().sum::<f64>() / nx;
+                                    (xv.iter().map(|v| (v - xm) * (v - xm)).sum::<f64>() / (nx - 1.0).max(1.0)).sqrt()
+                                }).collect();
+                                (sdy, sdx)
+                            } else {
+                                (1.0, vec![1.0; fitted.terms.len()])
+                            }
                         } else {
                             (1.0, vec![1.0; fitted.terms.len()])
                         };
@@ -1200,7 +1205,15 @@ impl Interpreter {
                                 Some(df) => crate::regression::f_sf(tv * tv, 1.0, df),
                                 None => 2.0 * (1.0 - crate::regression::normal_cdf(tv.abs())),
                             };
-                            let beta_s = if nm == "_cons" || sd_y <= 0.0 {
+                            let beta_s = if nm == "_cons" {
+                                ".".to_string()
+                            } else if let Some(bm) = pre_beta {
+                                if let Some(cidx) = bm.col_names.iter().position(|cn| cn == nm) {
+                                    coef_table::fmt_g(bm.get(0, cidx), 9)
+                                } else {
+                                    ".".to_string()
+                                }
+                            } else if sd_y <= 0.0 {
                                 ".".to_string()
                             } else {
                                 coef_table::fmt_g(b * sd_x.get(i).copied().unwrap_or(1.0) / sd_y, 9)
@@ -1317,50 +1330,43 @@ impl Interpreter {
             None => None,
         };
 
-        let fitted = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            let weight = match &eff_weight_clause {
-                Some((kind, var_name)) => Some(WeightSpec {
-                    kind: *kind,
-                    col: dataset.column_index(var_name)?,
-                }),
-                None => None,
+        let run_res: Result<(), String> = (|| {
+            let fitted = {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mask = self.selected_mask(dataset, &qualifiers)?;
+                let weight = match &eff_weight_clause {
+                    Some((kind, var_name)) => Some(WeightSpec {
+                        kind: *kind,
+                        col: dataset.column_index(var_name)?,
+                    }),
+                    None => None,
+                };
+                crate::regression::fit_ols_with_hascons(dataset, depvar, rhs_tokens, &mask, noconstant, hascons, vce, weight)
             };
-            crate::regression::fit_ols_with_hascons(dataset, depvar, rhs_tokens, &mask, noconstant, hascons, vce, weight)
-        };
-        let sum_w: f64 = match (&fitted, &eff_weight_clause) {
-            (Ok(fit_ok), Some((_, wvar))) => self
-                .dataset
-                .as_ref()
-                .and_then(|ds| {
-                    let wc = ds.column_index(wvar).ok()?;
-                    Some(
-                        fit_ok
-                            .sample_mask
-                            .iter()
-                            .enumerate()
-                            .filter(|&(_, &k)| k)
-                            .filter_map(|(r, _)| ds.rows[r][wc].as_number())
-                            .sum(),
-                    )
-                })
-                .unwrap_or(fit_ok.n_obs as f64),
-            (Ok(fit_ok), None) => fit_ok.n_obs as f64,
-            (Err(_), _) => 0.0,
-        };
-        if let Some(ds) = self.dataset.as_mut() {
-            for (tmp_name, _) in &ts_temp_map {
-                let _ = ds.drop_variable(tmp_name);
-            }
-            if let Some(ref wtmp) = weight_temp_col {
-                let _ = ds.drop_variable(wtmp);
-            }
-        }
-        let mut fitted = fitted?;
+            let sum_w: f64 = match (&fitted, &eff_weight_clause) {
+                (Ok(fit_ok), Some((_, wvar))) => self
+                    .dataset
+                    .as_ref()
+                    .and_then(|ds| {
+                        let wc = ds.column_index(wvar).ok()?;
+                        Some(
+                            fit_ok
+                                .sample_mask
+                                .iter()
+                                .enumerate()
+                                .filter(|&(_, &k)| k)
+                                .filter_map(|(r, _)| ds.rows[r][wc].as_number())
+                                .sum(),
+                        )
+                    })
+                    .unwrap_or(fit_ok.n_obs as f64),
+                (Ok(fit_ok), None) => fit_ok.n_obs as f64,
+                (Err(_), _) => 0.0,
+            };
+            let mut fitted = fitted?;
         for (tmp_name, orig_name) in &ts_temp_map {
             if fitted.depvar_name == *tmp_name {
                 fitted.depvar_name = orig_name.clone();
@@ -1876,7 +1882,12 @@ impl Interpreter {
                     .iter()
                     .enumerate()
                     .filter(|&(_, &k)| k)
-                    .filter_map(|(r, _)| ds.rows[r][fitted.depvar_col].as_number())
+                    .filter_map(|(r, _)| {
+                        ds.rows
+                            .get(r)
+                            .and_then(|row| row.get(fitted.depvar_col))
+                            .and_then(Cell::as_number)
+                    })
                     .collect();
                 if y_vals.len() < 2 {
                     return None;
@@ -1933,18 +1944,28 @@ impl Interpreter {
         } else {
             None
         };
-        self.store_fitted_regression(fitted);
-        self.e_matrices.insert("b".to_string(), b_mat);
-        self.e_matrices.insert("V".to_string(), v_mat);
-        if let Some(bm) = beta_mat {
-            self.e_matrices.insert("beta".to_string(), bm);
+            self.store_fitted_regression(fitted);
+            self.e_matrices.insert("b".to_string(), b_mat);
+            self.e_matrices.insert("V".to_string(), v_mat);
+            if let Some(bm) = beta_mat {
+                self.e_matrices.insert("beta".to_string(), bm);
+            }
+            self.e_results.insert(
+                "cmdline".to_string(),
+                Cell::String(format!("regress {}", rest.trim())),
+            );
+            Ok(())
+        })();
+        if let Some(ds) = self.dataset.as_mut() {
+            for (tmp_name, _) in &ts_temp_map {
+                let _ = ds.drop_variable(tmp_name);
+            }
+            if let Some(ref wtmp) = weight_temp_col {
+                let _ = ds.drop_variable(wtmp);
+            }
         }
         restore_cformat(prev_cformat);
-        self.e_results.insert(
-            "cmdline".to_string(),
-            Cell::String(format!("regress {}", rest.trim())),
-        );
-        Ok(())
+        run_res
     }
 
     pub(super) fn exec_areg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -3299,16 +3320,10 @@ impl Interpreter {
                 .map(|(xr, &sw)| xr.iter().map(|&x| x * sw).collect())
                 .collect();
 
-            // Place `_cons` first during QR collinearity detection so redundant regressors
-            // are omitted rather than the intercept, matching Stata.
-            let col_order: Vec<usize> = if !noconstant {
-                let mut ord = Vec::with_capacity(p);
-                ord.push(p - 1);
-                ord.extend(0..(p - 1));
-                ord
-            } else {
-                (0..p).collect()
-            };
+            // Place `_cons` first, then main effects, then higher-order interactions (stably
+            // preserving left-to-right order within each degree) during QR collinearity detection,
+            // matching Stata's omission hierarchy.
+            let col_order = crate::regression::collinearity_sweep_order(&terms, noconstant);
             let a_w_ord: Vec<Vec<f64>> = a_w
                 .iter()
                 .map(|row| col_order.iter().map(|&c| row[c]).collect())

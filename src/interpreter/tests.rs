@@ -459,6 +459,37 @@ fn runs_intro_cleaning_script_and_preserves_cleaning_rules() {
     fs::remove_dir_all(&target).ok();
 }
 
+#[test]
+fn svy_total_stores_survey_weight_variable() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_total_wvar_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 40
+generate psu = ceil(_n/4)
+generate w = 1 + mod(_n, 5)
+generate y = _n
+svyset psu [pweight = w]
+svy: total y
+assert "`e(wvar)'" == "w"
+assert "`e(wtype)'" == "pweight"
+assert "`e(wexp)'" == "= w"
+assert abs(e(b)[1,1] - 2460) < 1e-10
+
+rename w survey_weight
+svyset psu [pweight=survey_weight]
+svy, subpop(if y <= 20): total y
+assert "`e(wvar)'" == "survey_weight"
+
+svyset psu
+svy: total y
+assert "`e(wvar)'" == ""
+assert abs(e(b)[1,1] - 820) < 1e-10
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
 fn classroom_interpreter(workdir: PathBuf) -> Interpreter {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("corpus/projects/intro-to-stata/files/classroom/wage_survey.dta");
@@ -2791,6 +2822,398 @@ end
         .unwrap();
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn query_born_stores_date_in_s1() {
+    let dir = std::env::temp_dir().join(format!("dodo_query_born_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+qui query born
+assert "$S_1" == "24064"
+assert td(19nov2025) == 24064
+assert cond($S_1 < td(16oct2019), 0, 1) == 1
+global S_1 "old"
+query born
+assert "$S_1" == "24064"
+qui query memory
+assert "$S_1" == "24064"
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn mata_function_declared_with_organization_only() {
+    let dir = std::env::temp_dir().join(format!("dodo_mata_org_return_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+mata:
+matrix double_it(matrix X) {
+    return(2 * X)
+}
+A = double_it((1,2))
+assert(A == (2,4))
+end
+"#).unwrap();
+    for org in ["matrix", "vector", "rowvector", "colvector", "scalar"] {
+        interp.exec_snippet(&format!(
+            "mata:\n{org} f(X) return(X)\nA = f(3)\nassert(A == 3)\nend"
+        )).unwrap();
+    }
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn windows_verbatim_prefix_stripped_from_pwd_and_paths() {
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\me\proj")),
+        PathBuf::from(r"C:\Users\me\proj")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\me\proj/sub/child.do")),
+        PathBuf::from(r"C:\Users\me\proj/sub/child.do")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\dir")),
+        PathBuf::from(r"\\server\share\dir")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from(r"\\?\Volume{123}\foo")),
+        PathBuf::from(r"\\?\Volume{123}\foo")
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(PathBuf::from("/tmp/proj")),
+        PathBuf::from("/tmp/proj")
+    );
+
+    let dir = std::env::temp_dir().join(format!("dodo_pwd_verbatim_{}", std::process::id()));
+    let sub = dir.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("child.do"), "global ran_child 1\n").unwrap();
+
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+global root "`c(pwd)'"
+assert strpos("$root", "\\?\") != 1
+do "$root/sub/child.do"
+assert "$ran_child" == "1"
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn regress_collinearity_omission_order_matches_stata_hierarchy() {
+    let dir = std::env::temp_dir().join(format!("dodo_reg_collin_order_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 48
+gen g = 1 + mod(_n-1, 2)
+gen p = 1 + mod(floor((_n-1)/2), 2)
+gen id = 1 + mod(_n-1, 12)
+replace g = 1 + (id > 6)
+gen v = mod(_n*7, 11) + 2*(g==2)
+gen y = mod(_n*13, 17) + v
+regress y i.p#i.g i.id v, vce(cluster id)
+assert abs(e(r2) - 0.3870) < 1e-3
+assert abs(_b[v] - 0.8507822) < 1e-6
+assert _b[1.p#2.g] == 0
+assert _se[1.p#2.g] == 0
+assert _b[2.p#1.g] == 0
+assert _se[2.p#1.g] == 0
+assert _b[2.p#2.g] == 0
+assert _se[2.p#2.g] == 0
+forvalues k = 2/12 {
+    assert _se[`k'.id] > 0
+}
+
+// Plain left-to-right order is still preserved among main effects.
+clear
+set obs 20
+gen x1 = _n
+gen x2 = x1
+gen y = 2*x1 + mod(_n, 3)
+regress y x1 x2
+assert _se[x1] > 0
+assert _b[x2] == 0
+assert _se[x2] == 0
+
+// With constant and bn.g, the last level is omitted.
+clear
+set obs 20
+gen g = 1 + mod(_n, 2)
+gen x = _n
+gen y = x + g + mod(_n, 3)
+regress y x bn.g
+assert _se[1.g] > 0
+assert _b[2.g] == 0
+assert _se[2.g] == 0
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn twoway_same_var_for_y_and_x() {
+    let dir = std::env::temp_dir().join(format!("dodo_twoway_same_var_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 5
+gen x = _n
+gen y = _n + 1
+twoway (scatter x x), name(x, replace)
+graph combine x
+twoway (line x x)
+twoway (connected x x)
+twoway (rcap y x x)
+"#,
+        )
+        .unwrap();
+    assert!(interp.named_graphs.contains_key("x"));
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn gui_noop_graph_combine_registers_placeholders_and_skips_missing() {
+    let dir = std::env::temp_dir().join(format!("dodo_gui_noop_gc_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut noop_interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: true,
+        username: "tester".to_string(),
+        quiet: false,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: true,
+        sandbox: false,
+        max_obs: 100_000,
+        max_loop_iters: 100_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+        no_profile: true,
+    });
+    noop_interp
+        .exec_snippet(
+            r#"
+clear
+set obs 20
+gen x = _n
+gen y = mod(_n, 7)
+foreach v in x y {
+  twoway (rcap y x x) (connected y x), title("`v'") name(`v', replace)
+}
+graph combine x y
+twoway (pcarrow y x y x), name(g1, replace)
+graph combine g1
+graph combine nonexistent
+"#,
+        )
+        .unwrap();
+    assert!(noop_interp.named_graphs.contains_key("x"));
+    assert!(noop_interp.named_graphs.contains_key("y"));
+    assert!(noop_interp.named_graphs.contains_key("g1"));
+
+    let mut strict_interp = classroom_interpreter(dir.clone());
+    let err = strict_interp
+        .exec_snippet("graph combine nonexistent")
+        .unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 111, "unexpected error: {err}");
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn dasp_and_poverty_compatibility_issue39() {
+    let dir = std::env::temp_dir().join(format!("dodo_issue39_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+// 1. svy: ratio (with and without over() and subpop()), verified against
+//    direct Taylor-linearized PSU scores.
+clear
+set obs 40
+gen psu = ceil(_n / 4)
+gen s = 1 + (psu > 6)
+gen w = 1 + mod(_n * 3, 5)
+gen double y = mod(_n * 7, 13) + _n / 10
+gen double x = 1 + mod(_n * 5, 7)
+gen g = 1 + (_n > 20)
+svyset psu [pweight = w], strata(s)
+
+svy: ratio y/x
+assert "`e(cmd)'" == "ratio"
+assert "`e(prefix)'" == "svy"
+assert "`e(wvar)'" == "w"
+assert "`e(wtype)'" == "pweight"
+assert "`e(wexp)'" == "= w"
+assert "`e(vce)'" == "linearized"
+assert e(N) == 40
+assert e(N_strata) == 2
+assert e(N_psu) == 10
+assert e(df_r) == 8
+scalar r_est = e(b)[1,1]
+scalar r_se = sqrt(e(V)[1,1])
+assert abs(r_est - _b[_ratio_1]) < 1e-12
+assert abs(r_se - _se[_ratio_1]) < 1e-12
+
+// Verify ratio point estimate against svy: total y and svy: total x.
+qui svy: total y
+scalar ty = e(b)[1,1]
+qui svy: total x
+scalar tx = e(b)[1,1]
+assert abs(r_est - ty / tx) < 1e-10
+
+// Verify ratio with named spec, over(), and subpop().
+svy: ratio (myrat: y/x), over(g)
+assert colsof(e(b)) == 2
+assert "`e(over)'" == "g"
+assert e(N_over) == 2
+assert "`e(namelist)'" == "myrat"
+assert abs(e(V)[1,2] - e(V)[2,1]) < 1e-12
+scalar rg2 = e(b)[1,2]
+
+svy, subpop(if g == 2): ratio (myrat: y/x)
+assert colsof(e(b)) == 1
+assert abs(e(b)[1,1] - rg2) < 1e-10
+assert e(N_sub) == 20
+
+// 2. set tracedepth and c(tracedepth)
+set tracedepth 5
+assert c(tracedepth) == 5
+set traceexpand on
+set tracesep off
+set traceindent on
+set tracenumber on
+set tracehilite "hello"
+
+// 3. Extended macro functions (data label, label maxlength, permname,
+//    constraint, sysdir, adosubdir, all, properties, colnumb, tsnorm, list scope)
+label data "Synthetic poverty survey"
+local dlabel : data label
+assert "`dlabel'" == "Synthetic poverty survey"
+label define grplbl 1 "Rural" 2 "Urban area"
+label values g grplbl
+local ml1 : label grplbl maxlength
+local ml2 : label (g) maxlength
+assert `ml1' == 10
+assert `ml2' == 10
+local ml3 : la grplbl 1
+assert "`ml3'" == "Rural"
+local pn : permname y
+assert "`pn'" == "y1"
+local pn8 : permname verylongvarnamehere, length(8)
+assert "`pn8'" == "verylong"
+constraint define 1 x = 0
+local c1 : constraint 1
+assert "`c1'" != ""
+local cdir : constraint dir
+assert "`cdir'" == "1"
+local adir : adosubdir "ifgt.ado"
+assert "`adir'" == "i"
+local sdir : sysdir PLUS
+assert "`sdir'" != ""
+local prop : properties regress
+assert strpos("`prop'", "svyr") > 0
+global DODO_TEST_G1 "abc"
+local ag : all globals "DODO_TEST_*"
+assert "`ag'" == "DODO_TEST_G1"
+scalar dodo_s1 = 42
+scalar dodo_s2 = "hi"
+local ans : all numeric scalars "dodo_s*"
+local ass : all string scalars "dodo_s*"
+assert "`ans'" == "dodo_s1"
+assert "`ass'" == "dodo_s2"
+matrix M = (1, 2 \ 3, 4)
+matrix colnames M = c1 c2
+matrix rownames M = r1 r2
+local cn : colnumb M c2
+local rn : rownumb M r2
+assert `cn' == 2
+assert `rn' == 2
+local ts1 : tsnorm l.ldl.y, varname
+assert "`ts1'" == "L3D.y"
+local ulen : ustrlen local dlabel
+assert `ulen' == 24
+local la "a b a c"
+local lb "c b a"
+local lu : list uniq local la
+assert "`lu'" == "a b c"
+local lpos : list posof "c" in local lu
+assert `lpos' == 3
+local leq : list lu == lb
+local leq_strict : list lu === lb
+assert `leq' == 1
+assert `leq_strict' == 0
+assert `: isalias y' == 0
+
+// 4. Single-line prefixed `if` (povdeco, bygroup() pattern)
+capture unknown_cmd_xyz
+qui if _rc != 0 local caught_rc = 1
+assert "`caught_rc'" == "1"
+qui if 1 == 1 display "hidden"
+qui if 1 == 0 if 1 == 1 local should_not = 1
+assert "`should_not'" == ""
+
+// 5. Stata 5 `parse` command syntax parsing (poverty.ado pattern)
+capture program drop my_pov_test
+program define my_pov_test, rclass
+    version 5.0
+    local varlist "req ex min(1) max(1)"
+    loc if "opt"
+    loc in "opt"
+    loc weight "fweight aweight"
+    loc options "Line(real -1) All"
+    parse "`*'"
+    return local varlist "`varlist'"
+    return local line "`line'"
+    return local all "`all'"
+    return local weight "`weight'"
+    return local if "`if'"
+end
+my_pov_test y if g == 1, line(5.5) all
+assert "`r(varlist)'" == "y"
+assert abs(`r(line)' - 5.5) < 1e-10
+assert "`r(all)'" == "all"
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn import_sas_error_handling() {
+    let dir = std::env::temp_dir().join(format!("dodo_import_sas_err_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+capture import sas using "does_not_exist.sas7bdat", clear
+assert _rc == 601
+capture import sas using "does_not_exist.sas7bdat"
+assert _rc == 4
+capture import sas using "does_not_exist.sas7bdat", clear case(bogus)
+assert _rc == 198
+capture import sas using "does_not_exist.sas7bdat", clear bcat(labels)
+assert _rc == 601
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -8183,4 +8606,520 @@ fn xi_prefixes_factor_terms_egen_rowpctile_stset_and_case_if() {
         .unwrap_err();
     assert!(err.contains("collinear"), "unexpected error: {err}");
     fs::remove_dir_all(&target).ok();
+}
+
+#[test]
+fn svy_mean_over_estimates_each_group() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_mean_over_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 40
+generate psu = ceil(_n/4)
+generate w = 1 + mod(_n, 5)
+generate y = _n
+generate g = 1 + (_n > 20)
+svyset psu [pweight = w]
+svy: mean y, over(g)
+assert colsof(e(b)) == 2
+assert abs(e(b)[1,1] - 10.5) < 1e-10
+assert abs(e(b)[1,2] - 30.5) < 1e-10
+assert abs(sqrt(e(V)[1,1]) - 2.768400839812859) < 1e-9
+assert abs(sqrt(e(V)[2,2]) - 2.768400839812859) < 1e-9
+assert "`e(over)'" == "g"
+assert e(N_over) == 2
+assert e(N) == 40
+assert e(df_r) == 9
+assert abs(_b[c.y@1.g] - 10.5) < 1e-10
+assert abs(_b[c.y@2.g] - 30.5) < 1e-10
+
+svy: mean y
+assert colsof(e(b)) == 1
+assert abs(e(b)[1,1] - 20.5) < 1e-10
+assert abs(sqrt(e(V)[1,1]) - 3.885544) < 1e-6
+assert "`e(over)'" == ""
+
+capture noisily svy: mean y, over()
+assert _rc != 0
+capture noisily svy: mean y, over(unknown_group)
+assert _rc == 111
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn svy_mean_over_stratified_missing_and_multiple_variables() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_mean_over_strata_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 40
+generate psu = ceil(_n/4)
+generate s = 1 + (psu > 6)
+generate w = 1 + mod(_n*3, 5)
+generate double y = mod(_n*7, 13) + _n/10
+generate g = mod(_n, 3)
+replace g = . in 4
+replace y = . in 9
+svyset psu [pweight=w], strata(s)
+
+// Independent Python calculation of the stratified Taylor-linearized variance.
+svy: mean y, over(g)
+assert e(N) == 38
+assert e(N_strata) == 2
+assert e(N_psu) == 10
+assert colsof(e(b)) == 3
+assert abs(e(b)[1,1] - 8.497435897435897) < 1e-9
+assert abs(e(b)[1,2] - 7.62972972972973) < 1e-9
+assert abs(e(b)[1,3] - 7.5894736842105255) < 1e-9
+assert abs(sqrt(e(V)[1,1]) - 1.0804303529711003) < 1e-9
+assert abs(sqrt(e(V)[2,2]) - 1.2561135742167848) < 1e-9
+assert abs(sqrt(e(V)[3,3]) - 1.1126768279133694) < 1e-9
+assert abs(e(V)[1,2] - e(V)[2,1]) < 1e-12
+assert abs(e(V)[1,2]) > 1e-8
+matrix joint = e(b)
+matrix jointV = e(V)
+
+generate double y2 = 2*y
+svy: mean y y2, over(g)
+assert colsof(e(b)) == 6
+assert abs(e(b)[1,4] - 2*joint[1,1]) < 1e-9
+assert abs(e(V)[1,4] - 2*jointV[1,1]) < 1e-9
+
+// Groups absent from a prefix subpopulation are left out.
+svy, subpop(if g == 1): mean y, over(g)
+assert colsof(e(b)) == 1
+assert abs(e(b)[1,1] - joint[1,2]) < 1e-9
+
+generate h = _n > 20
+svy: mean y, over(h g)
+assert colsof(e(b)) == 6
+assert "`e(over)'" == "h g"
+assert e(N_over) == 6
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn matrix_all_dots_slice_and_diag_empty_guard() {
+    assert!(StataMatrix::new(1, 0, vec![]).diag().is_err());
+    assert!(StataMatrix::new(0, 1, vec![]).diag().is_err());
+    assert!(StataMatrix::new(0, 0, vec![]).diag().is_err());
+
+    let dir = std::env::temp_dir().join(format!("dodo_mat_dots_diag_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+matrix M = (1, 2, 3 \ 4, 5, 6)
+matrix a = M[2,....]
+assert rowsof(a) == 1
+assert colsof(a) == 3
+assert a[1,1] == 4
+assert a[1,2] == 5
+assert a[1,3] == 6
+matrix d = diag(M[2,....])
+assert rowsof(d) == 3
+assert colsof(d) == 3
+assert d[1,1] == 4
+assert d[2,2] == 5
+assert d[3,3] == 6
+assert d[1,2] == 0
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn parser_allows_comment_lines_before_else() {
+    let dir = std::env::temp_dir().join(format!("dodo_comment_else_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+local out = 0
+if 0 == 1 {
+    local out = 1
+}
+* comment between closing brace and else
+// another comment line
+else {
+    local out = 2
+}
+assert `out' == 2
+
+local out2 = 0
+if 1 == 1 {
+    local out2 = 10
+}
+* comment after if block with no else
+local out2 = `out2' + 5
+assert `out2' == 15
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn regress_ts_depvar_beta_and_replay() {
+    let dir = std::env::temp_dir().join(format!("dodo_reg_ts_beta_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 12
+generate t = _n
+generate double x = _n + mod(_n, 3)
+generate double y = 2 * x + mod(_n, 5)
+tsset t
+regress F1.y L1.x
+assert e(N) == 10
+matrix B = e(beta)
+assert rowsof(B) == 1
+assert colsof(B) == 1
+assert abs(B[1,1]) > 0
+regress, beta
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn xtreg_fe_stores_adjusted_r2() {
+    let dir = std::env::temp_dir().join(format!("dodo_xtreg_r2a_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 20
+generate id = ceil(_n / 5)
+generate t = mod(_n - 1, 5) + 1
+generate double x = _n + mod(_n * 3, 7)
+generate double y = 2 * x + id * 3 + mod(_n, 4)
+xtset id t
+xtreg y x, fe
+assert e(r2_a) < e(r2)
+scalar expected = 1 - (1 - e(r2)) * (e(N) - 1) / (e(N) - e(N_g) - e(df_m))
+assert abs(e(r2_a) - expected) < 1e-12
+
+xtreg y x, fe robust
+scalar expected_rob = 1 - (1 - e(r2)) * (e(N) - 1) / (e(N) - e(df_m) - 1)
+assert abs(e(r2_a) - expected_rob) < 1e-12
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn estcoef_single_letter_factor_and_ts_terms() {
+    let dir = std::env::temp_dir().join(format!("dodo_estcoef_single_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 20
+generate t = _n
+generate g = mod(_n, 2)
+generate double x = _n + mod(_n, 3)
+generate double z = _n * 0.5 + mod(_n, 4)
+generate double y = 2 * x + 3 * z + g + mod(_n, 5)
+tsset t
+regress y c.x c.z i.g L.x D.z
+assert abs(_b[c.x] - _b[x]) < 1e-12
+assert !missing(_b[c.x])
+assert !missing(_b[1.g])
+assert !missing(_b[L.x])
+assert !missing(_b[D.z])
+assert _se[c.x] > 0
+regress y c.x#c.z
+assert !missing(_b[c.x#c.z])
+capture scalar bad = _b[.a]
+assert _rc != 0
+capture scalar bad = _b[.a@1.g]
+assert _rc != 0
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn strip_windows_verbatim_utf8_no_panic() {
+    let p = r"\\?\日本語\file.do";
+    assert_eq!(strip_windows_verbatim_str(p), p);
+    assert_eq!(strip_windows_verbatim_str(r"\\?\UNC\server\share\x.do"), r"\\server\share\x.do");
+    assert_eq!(strip_windows_verbatim_str(r"\\?\C:\foo\bar.do"), r"C:\foo\bar.do");
+}
+
+#[test]
+fn regress_error_after_fit_drops_temp_columns() {
+    let dir = std::env::temp_dir().join(format!("dodo_reg_leak_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 10
+generate t = _n
+generate double x = _n
+generate double y = 2 * x
+tsset t
+capture regress F1.y L1.x [aw=x], vce(cluster nonexistent)
+assert _rc != 0
+assert c(k) == 3
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn stata5_parse_after_syntax_and_modifiers() {
+    let dir = std::env::temp_dir().join(format!("dodo_stata5_parse_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 5
+generate x = _n
+generate y = _n * 2
+
+program define modern_uses_parse
+    syntax varlist [aw] [, *]
+    local s "alpha beta gamma"
+    parse "`s'"
+    assert "`1'" == "alpha"
+    assert "`2'" == "beta"
+    assert "`3'" == "gamma"
+end
+modern_uses_parse x [aw=y], foo bar
+
+program define legacy_none_num
+    local varlist "opt ex none num max(1)"
+    parse "`*'"
+    assert "`varlist'" == ""
+end
+legacy_none_num
+
+program define legacy_num_ok
+    local varlist "req ex num max(1)"
+    parse "`*'"
+    assert "`varlist'" == "x"
+end
+legacy_num_ok x
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn svy_over_total_prop_ratio_multi_zero_denom_and_singleunit() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_review_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 20
+generate psu = ceil(_n / 2)
+generate s = 1 + (psu > 5)
+generate w = 1 + mod(_n, 3)
+generate g = mod(_n, 2)
+generate cat = mod(_n, 3)
+generate double y1 = _n * 1.5
+generate double x1 = 1 + mod(_n, 4)
+generate double y2 = _n * 0.5
+generate double x2 = 2
+generate double z0 = 0
+generate double fpc_v = 100
+
+svyset psu [pweight=w], strata(s) fpc(fpc_v)
+
+svy: mean y1, over(g)
+matrix rt = r(table)
+assert rowsof(rt) == 9
+assert colsof(rt) == 2
+
+svy: total y1, over(g)
+assert e(N_over) == 2
+assert colsof(e(b)) == 2
+assert abs(e(b)[1,1] + e(b)[1,2] - 0) > 10
+
+svy: proportion cat, over(g)
+assert e(N_over) == 2
+assert colsof(e(b)) == 6
+
+svy: ratio y1/x1 y2/x2
+assert colsof(e(b)) == 2
+assert e(b)[1,1] > 0
+assert e(b)[1,2] > 0
+
+svy: ratio y1/x1 (r2: y2/x2)
+assert colsof(e(b)) == 2
+
+svy: ratio y1/z0
+assert missing(e(b)[1,1])
+assert missing(sqrt(e(V)[1,1]))
+
+// Unweighted svy clears e(wtype) and e(wexp)
+svyset psu, strata(s)
+svy: mean y1
+assert "`e(wvar)'" == ""
+assert "`e(wtype)'" == ""
+assert "`e(wexp)'" == ""
+
+// Singleton stratum under default singleunit(missing) produces missing SE;
+// singleunit(certainty) produces 0 contribution; singleunit(centered/scaled) produce finite SE.
+clear
+set obs 6
+generate psu = _n
+generate s = cond(_n <= 4, 1, 2)
+replace psu = 1 in 1/2
+replace psu = 2 in 3/4
+replace psu = 3 in 5/6
+generate double y = _n * 2.0
+
+svyset psu, strata(s)
+svy: mean y
+assert missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(certainty)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(centered)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(scaled)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(certainty) dof(42)
+svy: mean y
+assert e(df_r) == 42
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn low_severity_review_fixes() {
+    let dir = std::env::temp_dir().join(format!("dodo_low_rev_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.options.allow_gui_noop = true;
+    interp.exec_snippet(r#"
+set tracedepth 5
+assert c(tracedepth) == 5
+quietly set_defaults trace
+assert c(tracedepth) == 32000
+capture set tracedepth 0
+assert _rc == 198
+
+local t1 : tsnorm s1.y, varname
+assert "`t1'" == "D.y"
+local t2 : tsnorm s.s.y, varname
+assert "`t2'" == "D2.y"
+local t3 : tsnorm s4.y, varname
+assert "`t3'" == "S4.y"
+
+local s = "é"
+local bl : strlen local s
+local ul : ustrlen local s
+assert `bl' == 2
+assert `ul' == 1
+local w = "日本"
+local dw : udstrlen local w
+assert `dw' == 4
+
+scalar myperm = 1
+local p : permname myperm
+assert "`p'" != "myperm"
+
+mata:
+class Foo {
+    matrix bar()
+}
+matrix Foo::bar() {
+    return((1, 2 \ 3, 4))
+}
+end
+mata: f = Foo(); st_matrix("MBAR", f.bar())
+assert MBAR[2,2] == 4
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn second_pass_review_fixes() {
+    let dir = std::env::temp_dir().join(format!("dodo_second_pass_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.options.allow_gui_noop = true;
+    interp.exec_snippet(r#"
+// 1. svy, subpop(): mean/ratio, over() retains out-of-subpop rows with missing over()
+clear
+set obs 12
+generate psu = ceil(_n / 2)
+generate s = 1 + (psu > 3)
+generate emp = _n <= 8
+generate sector = cond(emp, mod(_n, 2), .)
+generate double y = _n * 2.0
+generate double x = 1 + mod(_n, 3)
+
+svyset psu, strata(s)
+svy, subpop(emp): mean y, over(sector)
+assert e(N) == 12
+assert e(N_psu) == 6
+assert e(N_strata) == 2
+assert e(df_r) == 4
+
+svy, subpop(emp): ratio y/x, over(sector)
+assert e(N) == 12
+assert e(N_psu) == 6
+assert e(df_r) == 4
+
+// 2. svy: ratio slashless pair, 9-row r(table), option validation, level precedence, nohead
+svy: ratio y x
+assert colsof(e(b)) == 1
+matrix rt = r(table)
+assert rowsof(rt) == 9
+assert colsof(rt) == 1
+capture svy: ratio y/x, bogusopt
+assert _rc == 198
+
+svy, level(90): mean y, level(99) nohead
+matrix rt2 = r(table)
+assert abs(rt2[8,1] - invttail(4, 0.005)) < 1e-9
+
+// 3. Stata 5 parse preserves non-grammar locals and handles compound quotes + literal "parse ("
+program define s5_keep_using
+    local using "input.dta"
+    local varlist "opt ex"
+    local options "NOTE(string)"
+    parse `"`*'"'
+    assert "`using'" == "input.dta"
+    assert "`note'" == "parse (literal)"
+end
+s5_keep_using y, note(parse (literal))
+
+// 4. singleunit(centered) excludes certainty FPC strata from grand mean
+clear
+set obs 6
+generate psu = _n
+generate s = cond(_n <= 4, 1, 2)
+replace psu = 1 in 1/2
+replace psu = 2 in 3/4
+replace psu = 3 in 5/6
+generate double fpc_v = cond(s == 1, 1.0, 0.0)
+generate double y = cond(s == 1, 100.0, 10.0)
+svyset psu, strata(s) fpc(fpc_v) singleunit(centered)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+assert sqrt(e(V)[1,1]) < 1e-12
+"#).unwrap();
+
+    // 5. browse under --allow-gui-noop must not clobber last_graph_svg
+    interp.exec_snippet("clear\nset obs 5\ngenerate x = _n\ngenerate y = x^2\ntwoway scatter y x\n").unwrap();
+    let before = interp.last_graph_svg.clone().unwrap();
+    assert!(!before.is_empty());
+    interp.exec_snippet("browse\n").unwrap();
+    let after = interp.last_graph_svg.clone().unwrap();
+    assert_eq!(before, after);
+
+    // 6. noisily if inside quietly block restores quiet = false while running body
+    interp.options.quiet = true;
+    interp.exec_command("noisily if 1 == 1 display \"visible\"", false).unwrap();
+    assert!(interp.options.quiet);
+
+    fs::remove_dir_all(&dir).ok();
 }

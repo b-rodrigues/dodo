@@ -79,6 +79,8 @@ pub struct EvalEnv<'a> {
     pub logtype: &'a str,
     /// Whether default log open/close banners are shown (`c(logmsg)`).
     pub logmsg: bool,
+    /// Current trace depth set by `set tracedepth` (`c(tracedepth)`).
+    pub tracedepth: usize,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -132,6 +134,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -185,6 +188,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -246,6 +250,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -1284,6 +1289,18 @@ impl Parser {
                                 Token::Dot => term_parts.push('.'),
                                 Token::Hash => term_parts.push('#'),
                                 Token::At => term_parts.push('@'),
+                                // In coefficient names such as c.x, i.g, L.y, or c.y@1.g, the
+                                // lexer reads `.x` as an extended missing value. Accept it only
+                                // when it follows an identifier/number character (factor/TS dot).
+                                Token::ExtendedMissing(value) => {
+                                    if !term_parts.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                                        return Err(format!(
+                                            "unexpected token {:?} inside {name}[...]",
+                                            Token::ExtendedMissing(value)
+                                        ));
+                                    }
+                                    term_parts.push_str(&value.to_string());
+                                }
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
@@ -1782,6 +1799,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "linesize" => Ok(Cell::Number(env.linesize as f64)),
                 "logtype" => Ok(Cell::String(env.logtype.to_string())),
                 "logmsg" => Ok(Cell::String(if env.logmsg { "on" } else { "off" }.to_string())),
+                "tracedepth" => Ok(Cell::Number(env.tracedepth as f64)),
                 "processors" | "processors_max" | "processors_lic" | "processors_mach" => {
                     Ok(Cell::Number(1.0))
                 }

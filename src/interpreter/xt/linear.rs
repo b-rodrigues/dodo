@@ -1811,7 +1811,7 @@ impl Interpreter {
             mss: 0.0,
             rss: 0.0,
             r2: out.r2,
-            r2_a: out.r2,
+            r2_a: out.r2_a,
             rmse: out.rmse,
             f_stat: out.f_stat,
             ll: out.ll,

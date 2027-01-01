@@ -487,7 +487,9 @@ test_that("corpus: stata-omnibus-packt Card & Krueger 1994 DiD runs end-to-end",
   expect_equal(get_tagged_num(res$output, "CK_N"), 780)
   expect_equal(get_tagged_num(res$output, "CK_R2"), 0.0083, tolerance = 1e-4)
   expect_equal(get_tagged_num(res$output, "CK2_R2"), 0.1908, tolerance = 1e-4)
-  expect_true(grepl("1\\.nj#1\\.t\\s+2\\.939176", res$output))
+  expect_equal(get_tagged_num(res$output, "CK_DID"), 2.939176, tolerance = 1e-5)
+  expect_equal(get_tagged_num(res$output, "CK2_DID"), 2.939176, tolerance = 1e-5)
+  expect_true(grepl("1#1\\s+2\\.939176", res$output))
   expect_equal(get_tagged_num(res$output, "CK2_KFC"), -10.180914, tolerance = 1e-5)
 })
 

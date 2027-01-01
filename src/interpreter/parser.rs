@@ -2,6 +2,29 @@ use super::*;
 use crate::output::println;
 
 
+pub(crate) fn strip_windows_verbatim_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(..4).is_some_and(|p| p.eq_ignore_ascii_case(br"UNC\")) {
+            return std::borrow::Cow::Owned(format!(r"\\{}", &rest[4..]));
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return std::borrow::Cow::Borrowed(rest);
+        }
+    }
+    std::borrow::Cow::Borrowed(s)
+}
+
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(s) = path.to_str() else {
+        return path;
+    };
+    match strip_windows_verbatim_str(s) {
+        std::borrow::Cow::Borrowed(stripped) if stripped.len() == s.len() => path,
+        stripped => PathBuf::from(stripped.into_owned()),
+    }
+}
+
 pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String> {
     use std::path::Component;
     let mut lex = PathBuf::new();
@@ -37,7 +60,7 @@ pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String>
     for part in tail.into_iter().rev() {
         resolved.push(part);
     }
-    Ok(resolved)
+    Ok(strip_windows_verbatim_prefix(resolved))
 }
 
 fn brace_delta_mata(line: &str) -> i32 {
@@ -689,6 +712,49 @@ fn parse_statements_inner(
                 continue;
             }
         }
+        // Single-line prefixed `if`, e.g. `qui if _rc levels ...` or `cap noi if x==1 di "hi"`.
+        if !line.ends_with('{') {
+            if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {
+                if strip_if_prefix(&inner_line).is_some() {
+                    if let Some((cond, cmd)) = split_single_line_if(&inner_line) {
+                        *index += 1;
+                        let else_body = parse_else_chain(lines, index, depth + 1)?;
+                        let mut inner = Stmt::Command(cmd);
+                        let mut stack = vec![cond];
+                        while let Stmt::Command(ref c) = inner {
+                            if strip_if_prefix(c).is_some()
+                                && split_single_line_if(c).is_some()
+                            {
+                                let (c2, cmd2) = split_single_line_if(c).unwrap();
+                                stack.push(c2);
+                                inner = Stmt::Command(cmd2);
+                            } else {
+                                break;
+                            }
+                        }
+                        let mut cur = inner;
+                        while let Some(c_cond) = stack.pop() {
+                            let eb = if stack.is_empty() {
+                                else_body.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            cur = Stmt::If {
+                                condition: c_cond,
+                                then_body: vec![cur],
+                                else_body: eb,
+                            };
+                        }
+                        statements.push(Stmt::PrefixBlock {
+                            capture,
+                            quiet,
+                            body: vec![cur],
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
         if let Some(after_else) = line.strip_prefix("else").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim_start) {
             if strip_if_prefix(after_else).is_some() && line.ends_with('{') {
                 let nested_line = after_else.to_string();
@@ -744,8 +810,12 @@ pub(super) fn parse_else_chain(
     index: &mut usize,
     depth: usize,
 ) -> Result<Vec<Stmt>, String> {
+    let is_blank_or_comment = |l: &str| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with('*') || t.starts_with("//")
+    };
     let mut scan = *index;
-    while scan < lines.len() && lines[scan].trim().is_empty() {
+    while scan < lines.len() && is_blank_or_comment(&lines[scan]) {
         scan += 1;
     }
     if scan >= lines.len() {
@@ -788,7 +858,7 @@ pub(super) fn parse_else_chain(
         // Bare `else` followed by a command or `{` block on the next non-empty line
         // (e.g. `if cond /// \n cmd1 \n else \n cmd2`).
         let mut scan2 = scan + 1;
-        while scan2 < lines.len() && lines[scan2].trim().is_empty() {
+        while scan2 < lines.len() && is_blank_or_comment(&lines[scan2]) {
             scan2 += 1;
         }
         if scan2 >= lines.len() {
@@ -1405,6 +1475,38 @@ pub(super) fn expand_varlist_columns(dataset: &Dataset, text: &str) -> Result<Ve
             if !columns.contains(&index) {
                 columns.push(index);
             }
+        }
+    }
+    Ok(columns)
+}
+
+pub(super) fn expand_varlist_columns_allow_dups(
+    dataset: &Dataset,
+    text: &str,
+) -> Result<Vec<usize>, String> {
+    let mut columns = Vec::new();
+    for name in split_names(text) {
+        if name == "_all" || name == "*" {
+            columns.extend(0..dataset.variables.len());
+        } else if let Some((start_name, end_name)) = name.split_once('-') {
+            if !start_name.is_empty() && !end_name.is_empty() && !end_name.contains('-') {
+                let start_idx = dataset.column_index(start_name)?;
+                let end_idx = dataset.column_index(end_name)?;
+                if start_idx > end_idx {
+                    return Err(format!("variables out of order in varlist range: {name}"));
+                }
+                columns.extend(start_idx..=end_idx);
+            } else {
+                columns.push(dataset.column_index(&name)?);
+            }
+        } else if name.contains('*') || name.contains('?') {
+            for (index, variable) in dataset.variables.iter().enumerate() {
+                if wildcard_match(&name, &variable.name) {
+                    columns.push(index);
+                }
+            }
+        } else {
+            columns.push(dataset.column_index(&name)?);
         }
     }
     Ok(columns)

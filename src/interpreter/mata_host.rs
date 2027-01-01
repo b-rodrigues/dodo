@@ -348,7 +348,8 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     fn chdir(&mut self, raw: &str) -> Result<(), String> {
         let p = self.interp.resolve_path(raw)?;
         if p.is_dir() {
-            self.interp.cwd = fs::canonicalize(&p).unwrap_or(p);
+            self.interp.cwd =
+                crate::interpreter::strip_windows_verbatim_prefix(fs::canonicalize(&p).unwrap_or(p));
             Ok(())
         } else {
             Err(crate::errors::rc_err(170, format!("unable to chdir to {}", p.display())))

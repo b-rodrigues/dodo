@@ -52,6 +52,7 @@ mod mata_host;
 mod tab_object;
 mod options;
 mod parser;
+pub(crate) use parser::{strip_windows_verbatim_prefix, strip_windows_verbatim_str};
 mod pk_cmds;
 mod prefix_cmds;
 mod diag_cmds;
@@ -614,6 +615,7 @@ pub struct Interpreter {
     more_on: bool,
     pagesize: usize,
     linesize: usize,
+    tracedepth: usize,
     httpproxy: bool,
     httpproxyhost: String,
     httpproxyport: u16,
@@ -720,7 +722,7 @@ impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
         coef_table::reset_display_settings();
-        let cwd = options.workdir.clone();
+        let cwd = strip_windows_verbatim_prefix(options.workdir.clone());
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
         globals.insert("S_level".to_string(), "95".to_string());
@@ -852,6 +854,7 @@ impl Interpreter {
             more_on: false,
             pagesize: 24,
             linesize: 80,
+            tracedepth: 32000,
             httpproxy: false,
             httpproxyhost: String::new(),
             httpproxyport: 8080,
@@ -2613,7 +2616,7 @@ impl Interpreter {
                 let raw = strip_quotes(rest.trim());
                 let target = self.resolve_path(raw)?;
                 if target.is_dir() {
-                    self.cwd = std::fs::canonicalize(&target).unwrap_or(target);
+                    self.cwd = strip_windows_verbatim_prefix(std::fs::canonicalize(&target).unwrap_or(target));
                     Ok(Flow::Normal)
                 } else {
                     Err(format!("directory not found: {}", target.display()))
@@ -3596,9 +3599,39 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "parse" => {
-                let normalized = rest.replace("parse (", "parse(");
-                self.exec_tokenize(&normalized)?;
+                self.exec_stata5_parse(rest)?;
                 Ok(Flow::Normal)
+            }
+            "if" => {
+                let if_line = format!("if {rest}");
+                if let Some((cond, cmd)) = split_single_line_if(&if_line) {
+                    let mut inner = Stmt::Command(cmd);
+                    let mut stack = vec![cond];
+                    while let Stmt::Command(ref c) = inner {
+                        if strip_if_prefix(c).is_some() && split_single_line_if(c).is_some() {
+                            let (c2, cmd2) = split_single_line_if(c).unwrap();
+                            stack.push(c2);
+                            inner = Stmt::Command(cmd2);
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut cur = inner;
+                    while let Some(c_cond) = stack.pop() {
+                        cur = Stmt::If {
+                            condition: c_cond,
+                            then_body: vec![cur],
+                            else_body: Vec::new(),
+                        };
+                    }
+                    let saved_quiet = self.options.quiet;
+                    self.options.quiet = quiet;
+                    let res = self.exec_block(std::slice::from_ref(&cur));
+                    self.options.quiet = saved_quiet;
+                    res
+                } else {
+                    Err(rc_err(198, format!("invalid if syntax: {if_line}")))
+                }
             }
             "_get_diopts" => {
                 self.exec_get_diopts(rest)?;
@@ -5455,6 +5488,7 @@ impl Interpreter {
             "histogram" | "hist" => {
                 if let Err(err) = self.exec_histogram(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5467,6 +5501,7 @@ impl Interpreter {
             "scatter" | "sc" => {
                 if let Err(err) = self.exec_twoway(&format!("scatter {rest}"), quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5479,6 +5514,7 @@ impl Interpreter {
             "line" => {
                 if let Err(err) = self.exec_twoway(&format!("line {rest}"), quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5491,6 +5527,7 @@ impl Interpreter {
             "tsline" => {
                 if let Err(err) = self.exec_tsline(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5503,6 +5540,7 @@ impl Interpreter {
             "twoway" | "tw" => {
                 if let Err(err) = self.exec_twoway(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5901,6 +5939,9 @@ impl Interpreter {
             }
             "browse" | "br" | "edit" | "ed" | "qqplot" | "varmanage" => {
                 if self.options.allow_gui_noop {
+                    if command == "qqplot" {
+                        self.register_noop_graph_name(rest);
+                    }
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
                     }
@@ -6174,6 +6215,7 @@ impl Interpreter {
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.linesize = self.linesize;
+        env.tracedepth = self.tracedepth;
         env.logtype = self.default_logtype.as_str();
         env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
@@ -6287,6 +6329,7 @@ impl Interpreter {
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.linesize = self.linesize;
+        env.tracedepth = self.tracedepth;
         env.logtype = self.default_logtype.as_str();
         env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
@@ -6449,13 +6492,18 @@ impl Interpreter {
         Ok(())
     }
 
-    fn exec_query(&self, rest: &str, quiet: bool) {
-        if quiet {
-            return;
-        }
+    fn exec_query(&mut self, rest: &str, quiet: bool) {
         let topic = rest.trim().trim_start_matches(',').trim().to_ascii_lowercase();
         if topic.starts_with("born") {
+            // 19 Nov 2025, as days since 1 Jan 1960. Store it even when output is suppressed.
+            self.globals.insert("S_1".to_string(), "24064".to_string());
+            if quiet {
+                return;
+            }
             println!("19 Nov 2025 (Dodo runtime)");
+            return;
+        }
+        if quiet {
             return;
         }
         let show_all = topic.is_empty();
@@ -6532,9 +6580,10 @@ impl Interpreter {
 
     fn exec_set_defaults(&mut self, rest: &str, quiet: bool) {
         let topic = rest.trim().to_ascii_lowercase();
-        if !quiet {
-            match topic.as_str() {
-                "trace" => {
+        match topic.as_str() {
+            "trace" => {
+                self.tracedepth = 32000;
+                if !quiet {
                     println!("-> set trace off");
                     println!("-> set tracedepth 32000");
                     println!("-> set traceexpand on");
@@ -6543,20 +6592,24 @@ impl Interpreter {
                     println!("-> set tracenumber off");
                     println!("-> set tracehilite");
                 }
-                _ => {
-                    self.more_on = false;
-                    self.pagesize = 24;
-                    self.linesize = 80;
-                    self.default_level = 95.0;
-                    self.default_logtype = LogFormat::Smcl;
-                    self.logmsg = true;
-                    coef_table::reset_display_settings();
+            }
+            _ => {
+                self.more_on = false;
+                self.pagesize = 24;
+                self.linesize = 80;
+                self.default_level = 95.0;
+                self.default_logtype = LogFormat::Smcl;
+                self.logmsg = true;
+                coef_table::reset_display_settings();
+                if !quiet {
                     println!("-> set more off");
                     println!("-> set linesize 80");
                     println!("-> set pagesize 24");
                     println!("-> set level 95");
                 }
             }
+        }
+        if !quiet {
             println!("(preferences reset)");
         }
     }
@@ -7331,9 +7384,20 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "trace" | "mem" | "memory"
+            "trace" | "traceexpand" | "tracesep" | "traceindent" | "tracenumber"
+            | "tracehilite" | "mem" | "memory"
             | "rmsg" | "segmentsize" | "sortseed" | "scheme"
             | "processors" | "processor" | "graphics" | "gr" => {
+                Ok(())
+            }
+            "tracedepth" => {
+                let depth = value.trim().parse::<usize>().map_err(|_| {
+                    rc_err(198, format!("invalid tracedepth '{value}'"))
+                })?;
+                if depth == 0 || depth > 32000 {
+                    return Err(rc_err(198, "tracedepth must be between 1 and 32000".to_string()));
+                }
+                self.tracedepth = depth;
                 Ok(())
             }
             "varabbrev" => {
@@ -7361,6 +7425,8 @@ impl Interpreter {
     }
 
     fn resolve_path(&self, raw: &str) -> Result<PathBuf, String> {
+        let clean_raw = strip_windows_verbatim_str(raw);
+        let raw = clean_raw.as_ref();
         let path = Path::new(raw);
         let mut candidate = if path.is_absolute() {
             path.to_path_buf()
@@ -7388,12 +7454,13 @@ impl Interpreter {
         if !self.options.sandbox {
             return Ok(candidate);
         }
-        let root = self
-            .options
-            .workdir
-            .canonicalize()
-            .unwrap_or_else(|_| self.options.workdir.clone());
-        let normalized = normalize_and_canonicalize(&candidate)?;
+        let root = strip_windows_verbatim_prefix(
+            self.options
+                .workdir
+                .canonicalize()
+                .unwrap_or_else(|_| self.options.workdir.clone()),
+        );
+        let normalized = strip_windows_verbatim_prefix(normalize_and_canonicalize(&candidate)?);
         if !normalized.starts_with(&root) {
             return Err(format!(
                 "sandbox violation: path '{}' escapes workdir '{}'",

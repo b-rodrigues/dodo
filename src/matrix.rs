@@ -317,6 +317,9 @@ impl StataMatrix {
     }
 
     pub fn diag(&self) -> Result<Self, String> {
+        if self.rows == 0 || self.cols == 0 {
+            return Err("diag() requires a non-empty row or column vector".to_string());
+        }
         if self.rows != 1 && self.cols != 1 {
             return Err("diag() requires a row or column vector".to_string());
         }

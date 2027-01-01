@@ -112,7 +112,7 @@ impl Interpreter {
                     Err(format!("extended macro function 'value {sub}' is not implemented"))
                 }
             }
-            "format" | "for" | "form" => {
+            "format" | "for" | "form" | "forma" => {
                 let vname = rest.trim();
                 if let Some(ds) = &self.dataset {
                     if let Ok(col) = ds.column_index(vname) {
@@ -153,8 +153,21 @@ impl Interpreter {
                     Ok(String::new())
                 }
             }
-            "label" => {
-                // Stata `[P] macro`: `: label {lblname|(varname)} # [#] [, strict]`
+            "data" => {
+                let (sub, _) = split_word(rest.trim());
+                let sub_low = sub.to_ascii_lowercase();
+                if !sub_low.is_empty() && "label".starts_with(&sub_low) {
+                    Ok(self
+                        .dataset
+                        .as_ref()
+                        .map(|ds| ds.dataset_label.clone())
+                        .unwrap_or_default())
+                } else {
+                    Err(format!("extended macro function 'data {sub}' is not implemented"))
+                }
+            }
+            "label" | "la" | "lab" | "labe" => {
+                // Stata `[P] macro`: `: label {lblname|(varname)} {maxlength | # [#]} [, strict]`
                 let (main, opts) = split_comma(rest.trim());
                 let strict = split_option_tokens(opts)
                     .iter()
@@ -165,6 +178,29 @@ impl Interpreter {
                 let (val_str, maxlen_str) = split_word(after_lbl.trim());
                 let val_str = val_str.trim();
                 let maxlen: Option<usize> = maxlen_str.trim().parse::<usize>().ok();
+                if val_str.eq_ignore_ascii_case("maxlength") {
+                    let mut best = 0usize;
+                    if let Some(ds) = &self.dataset {
+                        let resolved_lbl: Option<&str> = if is_var_lookup {
+                            ds.variable_index(inner_name)
+                                .map(|idx| ds.variables[idx].value_label.as_str())
+                                .filter(|s| !s.is_empty())
+                        } else {
+                            Some(inner_name)
+                        };
+                        if let Some(lblname) = resolved_lbl {
+                            if let Some(set) = ds.value_labels.iter().find(|s| s.name() == lblname) {
+                                best = set
+                                    .entries()
+                                    .iter()
+                                    .map(|e| e.label().chars().count())
+                                    .max()
+                                    .unwrap_or(0);
+                            }
+                        }
+                    }
+                    return Ok(best.to_string());
+                }
                 if let Ok(code) = val_str.parse::<i32>() {
                     if let Some(ds) = &self.dataset {
                         let resolved_lbl: Option<&str> = if is_var_lookup {
@@ -228,7 +264,7 @@ impl Interpreter {
                 }
             }
             "list" => self.eval_macro_list_fn(rest.trim()),
-            "length" | "strlen" => {
+            "length" | "strlen" | "ustrlen" | "udstrlen" => {
                 let (scope, after) = split_word(rest.trim());
                 let scope_low = scope.to_ascii_lowercase();
                 let text = if matches!(scope_low.as_str(), "local" | "loca" | "loc") {
@@ -238,7 +274,41 @@ impl Interpreter {
                 } else {
                     strip_quotes(rest.trim()).to_string()
                 };
-                Ok(text.chars().count().to_string())
+                let count = match func.to_ascii_lowercase().as_str() {
+                    "length" | "strlen" => text.len(),
+                    "ustrlen" => text.chars().count(),
+                    "udstrlen" => text
+                        .chars()
+                        .map(|ch| {
+                            let cp = ch as u32;
+                            // Combining marks (zero display width)
+                            if (0x0300..=0x036F).contains(&cp)
+                                || (0x1AB0..=0x1AFF).contains(&cp)
+                                || (0x1DC0..=0x1DFF).contains(&cp)
+                                || (0x20D0..=0x20FF).contains(&cp)
+                                || (0xFE20..=0xFE2F).contains(&cp)
+                            {
+                                0
+                            // East Asian Wide / Fullwidth / CJK / common emoji blocks (width 2)
+                            } else if (0x1100..=0x115F).contains(&cp)
+                                || (0x2E80..=0xA4CF).contains(&cp)
+                                || (0xAC00..=0xD7A3).contains(&cp)
+                                || (0xF900..=0xFAFF).contains(&cp)
+                                || (0xFE10..=0xFE6F).contains(&cp)
+                                || (0xFF01..=0xFF60).contains(&cp)
+                                || (0xFFE0..=0xFFE6).contains(&cp)
+                                || (0x1F300..=0x1FAFF).contains(&cp)
+                                || (0x20000..=0x3FFFD).contains(&cp)
+                            {
+                                2
+                            } else {
+                                1
+                            }
+                        })
+                        .sum(),
+                    _ => text.chars().count(),
+                };
+                Ok(count.to_string())
             }
             "subinstr" => {
                 let (main, options) = split_comma(rest.trim());
@@ -599,6 +669,278 @@ impl Interpreter {
                 Ok(formatted.join(" "))
             }
             "r(functions)" | "s(scalars)" | "s(matrices)" | "s(functions)" => Ok(String::new()),
+            "permname" => {
+                let (main, opts) = split_comma(rest.trim());
+                let mut max_len: usize = 32;
+                for opt in split_option_tokens(opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["length", "len", "l"]) {
+                        if let Ok(n) = inner.trim().parse::<usize>() {
+                            max_len = n.clamp(8, 32);
+                        }
+                    }
+                }
+                let raw = main.trim();
+                let mut base = String::new();
+                for (i, ch) in raw.chars().enumerate() {
+                    if ch.is_ascii_alphanumeric() || ch == '_' {
+                        if i == 0 && ch.is_ascii_digit() {
+                            base.push('_');
+                        }
+                        base.push(ch);
+                    } else {
+                        base.push('_');
+                    }
+                }
+                if base.is_empty() {
+                    base.push('_');
+                }
+                if base.len() > max_len {
+                    base.truncate(max_len);
+                }
+                let exists = |cand: &str, ds: Option<&Dataset>| -> bool {
+                    ds.is_some_and(|d| d.variables.iter().any(|v| v.name == cand))
+                        || self.scalars.contains_key(cand)
+                        || self.matrices.contains_key(cand)
+                };
+                let ds_ref = self.dataset.as_ref();
+                if !exists(&base, ds_ref) {
+                    return Ok(base);
+                }
+                let mut suffix = 1usize;
+                loop {
+                    let sfx = suffix.to_string();
+                    let keep = max_len.saturating_sub(sfx.len());
+                    let mut cand = base[..base.len().min(keep)].to_string();
+                    cand.push_str(&sfx);
+                    if !exists(&cand, ds_ref) {
+                        return Ok(cand);
+                    }
+                    suffix += 1;
+                }
+            }
+            "constraint" => {
+                let arg = rest.trim();
+                if arg.eq_ignore_ascii_case("dir") {
+                    let mut ids: Vec<usize> = self.constraints.keys().copied().collect();
+                    ids.sort_unstable();
+                    ids.reverse();
+                    return Ok(ids
+                        .into_iter()
+                        .map(|i| i.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" "));
+                }
+                match arg.parse::<i64>() {
+                    Ok(n) if n >= 0 => Ok(self
+                        .constraints
+                        .get(&(n as usize))
+                        .cloned()
+                        .unwrap_or_default()),
+                    _ => Err(rc_err(198, format!("invalid constraint reference: {arg}"))),
+                }
+            }
+            "sysdir" => {
+                let arg = rest.trim();
+                let sep = std::path::MAIN_SEPARATOR;
+                let base = match arg.to_ascii_uppercase().as_str() {
+                    "" | "STATA" | "BASE" | "SITE" | "PLUS" | "PERSONAL" | "OLDPLACE" => {
+                        self.cwd.display().to_string()
+                    }
+                    _ => arg.to_string(),
+                };
+                if base.ends_with('/') || base.ends_with('\\') {
+                    Ok(base)
+                } else {
+                    Ok(format!("{base}{sep}"))
+                }
+            }
+            "adosubdir" => {
+                let fname = strip_quotes(rest.trim());
+                let ch = fname.chars().next().unwrap_or('_');
+                if ch.is_ascii_alphanumeric() {
+                    Ok(ch.to_ascii_lowercase().to_string())
+                } else {
+                    Ok("_".to_string())
+                }
+            }
+            "all" => {
+                let toks = split_quoted_tokens(rest.trim());
+                if toks.is_empty() {
+                    return Ok(String::new());
+                }
+                let kind = toks[0].to_ascii_lowercase();
+                let (mut pat_idx, filter) = (1usize, "all");
+                let mut kind_eff = kind.as_str();
+                if (kind == "numeric" || kind == "string")
+                    && toks
+                        .get(1)
+                        .is_some_and(|t| t.to_ascii_lowercase().starts_with("scalar"))
+                {
+                    kind_eff = "scalars";
+                    pat_idx = 2;
+                    let _ = filter;
+                }
+                let num_only = kind == "numeric";
+                let str_only = kind == "string";
+                let pattern = toks.get(pat_idx).map(String::as_str).unwrap_or("*");
+                let mut out: Vec<String> = match kind_eff {
+                    "globals" | "global" | "glo" => self
+                        .globals
+                        .keys()
+                        .filter(|k| wildcard_match(pattern, k))
+                        .cloned()
+                        .collect(),
+                    "scalars" | "scalar" | "sca" => self
+                        .scalars
+                        .iter()
+                        .filter(|(k, v)| {
+                            wildcard_match(pattern, k)
+                                && (!num_only || !matches!(v, Cell::String(_)))
+                                && (!str_only || matches!(v, Cell::String(_)))
+                        })
+                        .map(|(k, _)| k.clone())
+                        .collect(),
+                    "matrices" | "matrix" | "mat" => self
+                        .matrices
+                        .keys()
+                        .filter(|k| wildcard_match(pattern, k))
+                        .cloned()
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                out.sort();
+                Ok(out.join(" "))
+            }
+            "properties" => {
+                let cmd = rest.trim().to_ascii_lowercase();
+                let props = match cmd.as_str() {
+                    "regress" | "reg" | "regr" | "regre" | "regres" | "logit" | "logistic"
+                    | "probit" | "poisson" | "nbreg" | "ologit" | "oprobit" | "mlogit"
+                    | "tobit" | "glm" | "stcox" | "streg" | "mean" | "total" | "proportion"
+                    | "prop" | "ratio" | "ivregress" | "xtreg" => "b V svyb svyj svyr",
+                    "mixed" | "xtmixed" | "meglm" | "melogit" | "meprobit" | "mepoisson" => {
+                        "b V svyb svyj svyr"
+                    }
+                    _ => "",
+                };
+                Ok(props.to_string())
+            }
+            "rownumb" | "colnumb" | "roweqnumb" | "coleqnumb" => {
+                let toks = split_quoted_tokens(rest.trim());
+                if toks.len() < 2 {
+                    return Ok(".".to_string());
+                }
+                let Some(mat) = resolve_matrix(
+                    &toks[0],
+                    &self.matrices,
+                    &self.r_matrices,
+                    &self.e_matrices,
+                    self.last_regression.as_ref(),
+                ) else {
+                    return Ok(".".to_string());
+                };
+                let target = toks[1..].join(" ");
+                let pos = match func.to_ascii_lowercase().as_str() {
+                    "rownumb" => mat
+                        .row_fullnames()
+                        .iter()
+                        .position(|n| n == &target)
+                        .or_else(|| mat.row_names.iter().position(|n| n == &target)),
+                    "colnumb" => mat
+                        .col_fullnames()
+                        .iter()
+                        .position(|n| n == &target)
+                        .or_else(|| mat.col_names.iter().position(|n| n == &target)),
+                    "roweqnumb" => mat.row_eqs.iter().position(|n| n == &target),
+                    _ => mat.col_eqs.iter().position(|n| n == &target),
+                };
+                Ok(pos.map(|i| (i + 1).to_string()).unwrap_or_else(|| ".".to_string()))
+            }
+            "tsnorm" => {
+                let (main, opts) = split_comma(rest.trim());
+                let is_varname = split_option_tokens(opts)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("varname") || o.eq_ignore_ascii_case("var"));
+                let raw = main.trim();
+                let (op_raw, var_tail) = if is_varname {
+                    match raw.rsplit_once('.') {
+                        Some((o, v)) => (o, Some(v)),
+                        None => return Ok(raw.to_string()),
+                    }
+                } else {
+                    (raw, None)
+                };
+                let mut l_cnt: i64 = 0;
+                let mut d_cnt: usize = 0;
+                let mut s_lags: Vec<usize> = Vec::new();
+                let bytes = op_raw.as_bytes();
+                let mut i = 0usize;
+                while i < bytes.len() {
+                    let ch = bytes[i] as char;
+                    if ch == '.' {
+                        i += 1;
+                        continue;
+                    }
+                    let op = ch.to_ascii_uppercase();
+                    i += 1;
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    let n: i64 = if i > start {
+                        op_raw[start..i].parse().unwrap_or(1)
+                    } else {
+                        1
+                    };
+                    match op {
+                        'L' => l_cnt += n,
+                        'F' => l_cnt -= n,
+                        'D' => d_cnt += n.max(0) as usize,
+                        'S' => {
+                            let lag = n.max(0) as usize;
+                            if lag == 1 {
+                                d_cnt += 1;
+                            } else if lag > 1 {
+                                s_lags.push(lag);
+                            }
+                        }
+                        _ => return Ok(raw.to_string()),
+                    }
+                }
+                let mut out = String::new();
+                if l_cnt > 0 {
+                    out.push('L');
+                    if l_cnt > 1 {
+                        out.push_str(&l_cnt.to_string());
+                    }
+                } else if l_cnt < 0 {
+                    out.push('F');
+                    if -l_cnt > 1 {
+                        out.push_str(&(-l_cnt).to_string());
+                    }
+                }
+                if d_cnt > 0 {
+                    out.push('D');
+                    if d_cnt > 1 {
+                        out.push_str(&d_cnt.to_string());
+                    }
+                }
+                for lag in s_lags {
+                    out.push('S');
+                    out.push_str(&lag.to_string());
+                }
+                if let Some(vt) = var_tail {
+                    if out.is_empty() {
+                        Ok(vt.to_string())
+                    } else {
+                        Ok(format!("{out}.{vt}"))
+                    }
+                } else {
+                    Ok(out)
+                }
+            }
+            "isalias" => Ok("0".to_string()),
+            "aliasframe" | "aliaslinkname" | "aliasvarname" => Ok(String::new()),
             other => Err(format!("extended macro function '{other}' is not implemented")),
         }
     }
@@ -626,6 +968,11 @@ impl Interpreter {
                     .get(g.trim())
                     .map(|v| split_quoted_tokens(v))
                     .unwrap_or_default()
+            } else if let Some(l) = trimmed.strip_prefix("local(").and_then(|s| s.strip_suffix(')')) {
+                self.locals
+                    .get(l.trim())
+                    .map(|v| split_quoted_tokens(v))
+                    .unwrap_or_default()
             } else {
                 self.locals
                     .get(trimmed)
@@ -633,34 +980,46 @@ impl Interpreter {
                     .unwrap_or_default()
             }
         };
+        let lookup_scoped = |tokens: &[String], idx: usize| -> Vec<String> {
+            let Some(tok) = tokens.get(idx) else {
+                return Vec::new();
+            };
+            if tok.eq_ignore_ascii_case("global") {
+                return tokens
+                    .get(idx + 1)
+                    .and_then(|n| self.globals.get(n.trim()))
+                    .map(|v| split_quoted_tokens(v))
+                    .unwrap_or_default();
+            }
+            if tok.eq_ignore_ascii_case("local") {
+                return tokens
+                    .get(idx + 1)
+                    .and_then(|n| self.locals.get(n.trim()))
+                    .map(|v| split_quoted_tokens(v))
+                    .unwrap_or_default();
+            }
+            lookup_list(tok)
+        };
         let tokens = split_quoted_tokens(rest);
         if tokens.is_empty() {
             return Ok(String::new());
         }
         match tokens[0].to_ascii_lowercase().as_str() {
-            "sizeof" => {
-                let target = tokens.get(1).map(String::as_str).unwrap_or("");
-                Ok(lookup_list(target).len().to_string())
-            }
+            "sizeof" => Ok(lookup_scoped(&tokens, 1).len().to_string()),
             "uniq" => {
-                let target = tokens.get(1).map(String::as_str).unwrap_or("");
                 let mut seen = Vec::new();
-                for item in lookup_list(target) {
+                for item in lookup_scoped(&tokens, 1) {
                     if !seen.contains(&item) {
                         seen.push(item);
                     }
                 }
                 Ok(join_list(&seen))
             }
-            "retok" | "retokenize" | "clean" => {
-                let target = tokens.get(1).map(String::as_str).unwrap_or("");
-                Ok(join_list(&lookup_list(target)))
-            }
+            "retok" | "retokenize" | "clean" => Ok(join_list(&lookup_scoped(&tokens, 1))),
             "dups" => {
-                let target = tokens.get(1).map(String::as_str).unwrap_or("");
                 let mut seen = Vec::new();
                 let mut dupes = Vec::new();
-                for item in lookup_list(target) {
+                for item in lookup_scoped(&tokens, 1) {
                     if seen.contains(&item) {
                         dupes.push(item);
                     } else {
@@ -670,16 +1029,15 @@ impl Interpreter {
                 Ok(join_list(&dupes))
             }
             "sort" => {
-                let target = tokens.get(1).map(String::as_str).unwrap_or("");
-                let mut items = lookup_list(target);
+                let mut items = lookup_scoped(&tokens, 1);
                 items.sort();
                 Ok(join_list(&items))
             }
             "posof" => {
-                // posof "elem" in macname
+                // posof "elem" in [local|global] macname
                 if tokens.len() >= 4 && tokens[2].eq_ignore_ascii_case("in") {
                     let needle = &tokens[1];
-                    let haystack = lookup_list(&tokens[3]);
+                    let haystack = lookup_scoped(&tokens, 3);
                     let pos = haystack
                         .iter()
                         .position(|x| x == needle)
@@ -692,22 +1050,36 @@ impl Interpreter {
             }
             _ => {
                 // Strip optional `local`/`global` scope keywords before macro names in `: list`.
-                let mut cleaned: Vec<String> = Vec::with_capacity(tokens.len());
+                let mut cleaned: Vec<(bool, String)> = Vec::with_capacity(tokens.len());
                 let mut i = 0;
                 while i < tokens.len() {
-                    if (tokens[i].eq_ignore_ascii_case("local")
-                        || tokens[i].eq_ignore_ascii_case("global"))
-                        && i + 1 < tokens.len()
-                    {
-                        i += 1;
+                    if tokens[i].eq_ignore_ascii_case("global") && i + 1 < tokens.len() {
+                        cleaned.push((true, tokens[i + 1].clone()));
+                        i += 2;
+                        continue;
                     }
-                    cleaned.push(tokens[i].clone());
+                    if tokens[i].eq_ignore_ascii_case("local") && i + 1 < tokens.len() {
+                        cleaned.push((false, tokens[i + 1].clone()));
+                        i += 2;
+                        continue;
+                    }
+                    cleaned.push((false, tokens[i].clone()));
                     i += 1;
                 }
                 if cleaned.len() == 3 {
-                    let lhs = lookup_list(&cleaned[0]);
-                    let op = cleaned[1].to_ascii_lowercase();
-                    let rhs = lookup_list(&cleaned[2]);
+                    let get_list = |&(is_g, ref name): &(bool, String)| -> Vec<String> {
+                        if is_g {
+                            self.globals
+                                .get(name.trim())
+                                .map(|v| split_quoted_tokens(v))
+                                .unwrap_or_default()
+                        } else {
+                            lookup_list(name)
+                        }
+                    };
+                    let lhs = get_list(&cleaned[0]);
+                    let op = cleaned[1].1.to_ascii_lowercase();
+                    let rhs = get_list(&cleaned[2]);
                     match op.as_str() {
                         "&" => {
                             let res: Vec<String> = lhs
@@ -736,9 +1108,14 @@ impl Interpreter {
                             let all_in = lhs.iter().all(|item| rhs.contains(item));
                             Ok(if all_in { "1" } else { "0" }.to_string())
                         }
-                        "==" | "===" => {
-                            Ok(if lhs == rhs { "1" } else { "0" }.to_string())
+                        "==" => {
+                            let mut a = lhs;
+                            let mut b = rhs;
+                            a.sort();
+                            b.sort();
+                            Ok(if a == b { "1" } else { "0" }.to_string())
                         }
+                        "===" => Ok(if lhs == rhs { "1" } else { "0" }.to_string()),
                         _ => Err(format!("unsupported list operator '{op}' in: {rest}")),
                     }
                 } else {
@@ -1348,6 +1725,221 @@ impl Interpreter {
                 .insert(mv, if matched_paren { "(" } else { "" }.to_string());
         }
         Ok(())
+    }
+
+    pub(super) fn exec_stata5_parse(&mut self, rest: &str) -> Result<(), String> {
+        let normalized = rest.replace("parse (", "parse(");
+        let (main_part, opts) = split_comma(&normalized);
+        let mt = main_part.trim();
+        let main_is_quoted = (mt.starts_with('"') && mt.ends_with('"') && mt.len() >= 2)
+            || (mt.starts_with("`\"") && mt.ends_with("\"'") && mt.len() >= 4);
+        let has_parse_opt = split_option_tokens(opts).iter().any(|o| {
+            let l = o.to_ascii_lowercase();
+            l.starts_with("parse(") || (main_is_quoted && l.starts_with("p("))
+        });
+        if has_parse_opt {
+            return self.exec_tokenize(&normalized);
+        }
+
+        let varlist_spec = self.locals.get("varlist").cloned();
+        let if_spec = self.locals.get("if").cloned();
+        let in_spec = self.locals.get("in").cloned();
+        let weight_spec = self.locals.get("weight").cloned();
+        let exp_spec = self.locals.get("exp").cloned();
+        let using_spec = self.locals.get("using").cloned();
+        let options_spec = self.locals.get("options").cloned();
+
+        let is_vl_grammar = varlist_spec.as_deref().is_some_and(|s| {
+            let low = s.to_ascii_lowercase();
+            low.split_whitespace().any(|w| {
+                matches!(w, "req" | "required" | "opt" | "optional" | "ex" | "existing" | "new")
+                    || w.starts_with("min(")
+                    || w.starts_with("max(")
+            })
+        });
+        let syntax_already_ran = varlist_spec
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty() && !is_vl_grammar)
+            || exp_spec.as_deref().is_some_and(|e| e.trim_start().starts_with('='))
+            || if_spec.as_deref().is_some_and(|s| {
+                let l = s.trim_start().to_ascii_lowercase();
+                l.starts_with("if ") || l.starts_with("if(")
+            })
+            || in_spec.as_deref().is_some_and(|s| {
+                s.trim_start().to_ascii_lowercase().starts_with("in ")
+            });
+        if syntax_already_ran {
+            return self.exec_tokenize(&normalized);
+        }
+
+        let is_if_grammar = if_spec
+            .as_deref()
+            .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "req" | "opt"));
+        let is_in_grammar = in_spec
+            .as_deref()
+            .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "req" | "opt"));
+        let is_exp_grammar = exp_spec
+            .as_deref()
+            .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "req" | "opt"));
+        let is_using_grammar = using_spec
+            .as_deref()
+            .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "req" | "opt"));
+        let is_weight_grammar = weight_spec.as_deref().is_some_and(|s| {
+            let low = s.to_ascii_lowercase();
+            low.split_whitespace()
+                .any(|w| matches!(w, "fweight" | "aweight" | "pweight" | "iweight" | "fw" | "aw" | "pw" | "iw"))
+        });
+        let has_other_grammar = is_vl_grammar
+            || is_if_grammar
+            || is_in_grammar
+            || is_exp_grammar
+            || is_using_grammar
+            || is_weight_grammar;
+        let has_options_grammar = options_spec.as_deref().is_some_and(|s| {
+            let t = s.trim();
+            if t.is_empty() {
+                return false;
+            }
+            if has_other_grammar {
+                return true;
+            }
+            // Only treat a standalone `local options` as Stata 5 option grammar when it
+            // looks like an option spec (contains uppercase abbrev chars, `*`, or a
+            // Stata option-argument type keyword inside parens).
+            let tl = t.to_ascii_lowercase();
+            t.contains('*')
+                || t.chars().any(|c| c.is_ascii_uppercase())
+                || ["(string", "(real", "(integer", "(numlist", "(varname", "(varlist"]
+                    .iter()
+                    .any(|kw| tl.contains(kw))
+        });
+
+        if !(has_other_grammar || has_options_grammar) {
+            return self.exec_tokenize(&normalized);
+        }
+
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(ref s) = varlist_spec.filter(|_| is_vl_grammar) {
+            let low = s.to_ascii_lowercase();
+            let toks: Vec<&str> = low.split_whitespace().collect();
+            let is_opt = toks.iter().any(|w| matches!(*w, "opt" | "optional"));
+            let is_new = toks.iter().any(|w| *w == "new");
+            let mut mods: Vec<String> = Vec::new();
+            let mut i = 0usize;
+            while i < toks.len() {
+                if let Some(v) = toks[i].strip_prefix("min(").and_then(|t| t.strip_suffix(')')) {
+                    mods.push(format!("min={v}"));
+                } else if let Some(v) = toks[i].strip_prefix("max(").and_then(|t| t.strip_suffix(')')) {
+                    mods.push(format!("max={v}"));
+                } else if toks[i] == "numeric" || toks[i] == "num" {
+                    mods.push("numeric".to_string());
+                } else if toks[i] == "string" || toks[i] == "str" {
+                    mods.push("string".to_string());
+                } else if toks[i] == "default=none" || toks[i] == "none" {
+                    mods.push("default=none".to_string());
+                }
+                i += 1;
+            }
+            let kw = if is_new { "newvarlist" } else { "varlist" };
+            let spec = if mods.is_empty() {
+                kw.to_string()
+            } else {
+                format!("{kw}({})", mods.join(" "))
+            };
+            if is_opt {
+                parts.push(format!("[{spec}]"));
+            } else {
+                parts.push(spec);
+            }
+        }
+        if let Some(ref s) = using_spec.filter(|_| is_using_grammar) {
+            if s.trim().eq_ignore_ascii_case("req") {
+                parts.push("using".to_string());
+            } else {
+                parts.push("[using]".to_string());
+            }
+        }
+        if let Some(ref s) = exp_spec.filter(|_| is_exp_grammar) {
+            if s.trim().eq_ignore_ascii_case("req") {
+                parts.push("=exp".to_string());
+            } else {
+                parts.push("[=exp]".to_string());
+            }
+        }
+        if let Some(ref s) = weight_spec.filter(|_| is_weight_grammar) {
+            let wt: Vec<&str> = s
+                .split_whitespace()
+                .filter(|w| {
+                    let l = w.to_ascii_lowercase();
+                    matches!(
+                        l.as_str(),
+                        "fweight" | "aweight" | "pweight" | "iweight" | "fw" | "aw" | "pw" | "iw"
+                    )
+                })
+                .collect();
+            if !wt.is_empty() {
+                parts.push(format!("[{}]", wt.join(" ")));
+            }
+        }
+        if let Some(ref s) = if_spec.filter(|_| is_if_grammar) {
+            if s.trim().eq_ignore_ascii_case("req") {
+                parts.push("if".to_string());
+            } else {
+                parts.push("[if]".to_string());
+            }
+        }
+        if let Some(ref s) = in_spec.filter(|_| is_in_grammar) {
+            if s.trim().eq_ignore_ascii_case("req") {
+                parts.push("in".to_string());
+            } else {
+                parts.push("[in]".to_string());
+            }
+        }
+        let mut syntax_spec = parts.join(" ");
+        if let Some(ref opts_s) = options_spec.filter(|_| has_options_grammar) {
+            let opt_str = opts_s.trim();
+            syntax_spec = if syntax_spec.is_empty() {
+                format!("[, {opt_str}]")
+            } else {
+                format!("{syntax_spec} [, {opt_str}]")
+            };
+        }
+
+        // Remove only the Stata 5 grammar locals that matched so non-grammar locals survive.
+        if is_vl_grammar {
+            self.locals.remove("varlist");
+        }
+        if is_if_grammar {
+            self.locals.remove("if");
+        }
+        if is_in_grammar {
+            self.locals.remove("in");
+        }
+        if is_weight_grammar {
+            self.locals.remove("weight");
+        }
+        if is_exp_grammar {
+            self.locals.remove("exp");
+        }
+        if is_using_grammar {
+            self.locals.remove("using");
+        }
+        if has_options_grammar {
+            self.locals.remove("options");
+        }
+
+        let input_args = strip_quotes(rest.trim()).to_string();
+        let saved_zero = self.locals.insert("0".to_string(), input_args);
+        let res = self.exec_syntax(&syntax_spec);
+        match saved_zero {
+            Some(prev) => {
+                self.locals.insert("0".to_string(), prev);
+            }
+            None => {
+                self.locals.remove("0");
+            }
+        }
+        res
     }
 
     pub(super) fn exec_tokenize(&mut self, rest: &str) -> Result<(), String> {
@@ -2478,12 +3070,14 @@ impl Interpreter {
                     let base = self.eval_matrix_expr(base_str)?;
                     let r_spec = inside[..comma].trim();
                     let c_spec = inside[comma + 1..].trim();
-                    let r_parts: Vec<&str> = r_spec.split("..").map(str::trim).collect();
-                    let c_parts: Vec<&str> = c_spec.split("..").map(str::trim).collect();
-                    if r_parts.len() > 2 || c_parts.len() > 2 {
-                        let r_idxs: Vec<usize> = if r_parts.len() > 2 {
-                            r_parts
-                                .iter()
+                    let is_all_dots = |s: &str| !s.is_empty() && s.bytes().all(|b| b == b'.');
+                    let r_multi = !is_all_dots(r_spec) && r_spec.split("..").count() > 2;
+                    let c_multi = !is_all_dots(c_spec) && c_spec.split("..").count() > 2;
+                    if r_multi || c_multi {
+                        let r_idxs: Vec<usize> = if r_multi {
+                            r_spec
+                                .split("..")
+                                .map(str::trim)
                                 .filter(|p| !p.is_empty())
                                 .map(|p| self.resolve_single_mat_idx(p, base.rows, &base, true))
                                 .collect::<Result<_, _>>()?
@@ -2491,9 +3085,10 @@ impl Interpreter {
                             let (r1, r2) = self.eval_matrix_slice_bound(r_spec, base.rows, &base, true)?;
                             (r1..=r2).collect()
                         };
-                        let c_idxs: Vec<usize> = if c_parts.len() > 2 {
-                            c_parts
-                                .iter()
+                        let c_idxs: Vec<usize> = if c_multi {
+                            c_spec
+                                .split("..")
+                                .map(str::trim)
                                 .filter(|p| !p.is_empty())
                                 .map(|p| self.resolve_single_mat_idx(p, base.cols, &base, false))
                                 .collect::<Result<_, _>>()?
@@ -3002,7 +3597,7 @@ impl Interpreter {
         is_row: bool,
     ) -> Result<(usize, usize), String> {
         let s = spec.trim();
-        if s == "." || s == "..." {
+        if !s.is_empty() && s.bytes().all(|b| b == b'.') {
             return Ok((0, dim.saturating_sub(1)));
         }
         // Equation slice: `"eq:"` selects all contiguous rows/columns belonging to `eq`.
