@@ -8215,3 +8215,97 @@ fn xi_prefixes_factor_terms_egen_rowpctile_stset_and_case_if() {
     assert!(err.contains("collinear"), "unexpected error: {err}");
     fs::remove_dir_all(&target).ok();
 }
+
+#[test]
+fn svy_mean_over_estimates_each_group() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_mean_over_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 40
+generate psu = ceil(_n/4)
+generate w = 1 + mod(_n, 5)
+generate y = _n
+generate g = 1 + (_n > 20)
+svyset psu [pweight = w]
+svy: mean y, over(g)
+assert colsof(e(b)) == 2
+assert abs(e(b)[1,1] - 10.5) < 1e-10
+assert abs(e(b)[1,2] - 30.5) < 1e-10
+assert abs(sqrt(e(V)[1,1]) - 2.768400839812859) < 1e-9
+assert abs(sqrt(e(V)[2,2]) - 2.768400839812859) < 1e-9
+assert "`e(over)'" == "g"
+assert e(N_over) == 2
+assert e(N) == 40
+assert e(df_r) == 9
+assert abs(_b[c.y@1.g] - 10.5) < 1e-10
+assert abs(_b[c.y@2.g] - 30.5) < 1e-10
+
+svy: mean y
+assert colsof(e(b)) == 1
+assert abs(e(b)[1,1] - 20.5) < 1e-10
+assert abs(sqrt(e(V)[1,1]) - 3.885544) < 1e-6
+assert "`e(over)'" == ""
+
+capture noisily svy: mean y, over()
+assert _rc != 0
+capture noisily svy: mean y, over(unknown_group)
+assert _rc == 111
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn svy_mean_over_stratified_missing_and_multiple_variables() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_mean_over_strata_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 40
+generate psu = ceil(_n/4)
+generate s = 1 + (psu > 6)
+generate w = 1 + mod(_n*3, 5)
+generate double y = mod(_n*7, 13) + _n/10
+generate g = mod(_n, 3)
+replace g = . in 4
+replace y = . in 9
+svyset psu [pweight=w], strata(s)
+
+// Independent Python calculation of the stratified Taylor-linearized variance.
+svy: mean y, over(g)
+assert e(N) == 38
+assert e(N_strata) == 2
+assert e(N_psu) == 10
+assert colsof(e(b)) == 3
+assert abs(e(b)[1,1] - 8.497435897435897) < 1e-9
+assert abs(e(b)[1,2] - 7.62972972972973) < 1e-9
+assert abs(e(b)[1,3] - 7.5894736842105255) < 1e-9
+assert abs(sqrt(e(V)[1,1]) - 1.0804303529711003) < 1e-9
+assert abs(sqrt(e(V)[2,2]) - 1.2561135742167848) < 1e-9
+assert abs(sqrt(e(V)[3,3]) - 1.1126768279133694) < 1e-9
+assert abs(e(V)[1,2] - e(V)[2,1]) < 1e-12
+assert abs(e(V)[1,2]) > 1e-8
+matrix joint = e(b)
+matrix jointV = e(V)
+
+generate double y2 = 2*y
+svy: mean y y2, over(g)
+assert colsof(e(b)) == 6
+assert abs(e(b)[1,4] - 2*joint[1,1]) < 1e-9
+assert abs(e(V)[1,4] - 2*jointV[1,1]) < 1e-9
+
+// Groups absent from a prefix subpopulation are left out.
+svy, subpop(if g == 1): mean y, over(g)
+assert colsof(e(b)) == 1
+assert abs(e(b)[1,1] - joint[1,2]) < 1e-9
+
+generate h = _n > 20
+svy: mean y, over(h g)
+assert colsof(e(b)) == 6
+assert "`e(over)'" == "h g"
+assert e(N_over) == 6
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}

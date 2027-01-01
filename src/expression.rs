@@ -1266,6 +1266,7 @@ impl Parser {
                         let is_se = name == "_se";
                         let mut term_parts = String::new();
                         let mut b_depth = 1usize;
+                        let mut coefficient_missing = None;
                         while let Some(tok) = self.next() {
                             match tok {
                                 Token::LBracket => {
@@ -1284,6 +1285,14 @@ impl Parser {
                                 Token::Dot => term_parts.push('.'),
                                 Token::Hash => term_parts.push('#'),
                                 Token::At => term_parts.push('@'),
+                                // In coefficient names such as c.y@1.g, the lexer reads .g
+                                // as an extended missing value.
+                                Token::ExtendedMissing(value) => {
+                                    if coefficient_missing.is_none() {
+                                        coefficient_missing = Some(value);
+                                    }
+                                    term_parts.push_str(&value.to_string());
+                                }
                                 Token::Slash => term_parts.push('/'),
                                 Token::Colon => term_parts.push(':'),
                                 Token::Minus => term_parts.push('-'),
@@ -1305,6 +1314,14 @@ impl Parser {
                         }
                         if b_depth != 0 {
                             return Err(format!("expected ']' after {name}[..."));
+                        }
+                        if let Some(value) = coefficient_missing {
+                            if !term_parts.contains('@') {
+                                return Err(format!(
+                                    "unexpected token {:?} inside {name}[...]",
+                                    Token::ExtendedMissing(value)
+                                ));
+                            }
                         }
                         return Ok(Expr::EstCoef {
                             is_se,

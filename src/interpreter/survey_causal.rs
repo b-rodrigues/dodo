@@ -1,6 +1,29 @@
 use super::*;
 use crate::output::println;
 
+#[derive(Default)]
+struct SvyOverResults {
+    vars: Vec<String>,
+    groups: usize,
+    labels: Vec<String>,
+    headers: Vec<String>,
+    covariance: Vec<f64>,
+    level: f64,
+    noheader: bool,
+}
+
+fn svy_over_key(ds: &Dataset, row: usize, cols: &[usize]) -> String {
+    let mut key = String::new();
+    for &c in cols {
+        let v = match &ds.rows[row][c] {
+            Cell::Number(x) if *x == 0.0 => "0".to_string(),
+            other => crate::regression::cell_key_string(other),
+        };
+        key.push_str(&format!("{}:{v}", v.len()));
+    }
+    key
+}
+
 impl Interpreter {
 
     pub(super) fn exec_svyset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -1398,16 +1421,60 @@ impl Interpreter {
             self.store_fitted_regression(fitted);
             Ok(())
         } else if low == "mean" || low == "total" || low == "proportion" || low == "prop" {
-            let (main, _opts) = split_comma(subrest);
+            let (main, opts) = split_comma(subrest);
             let (varlist_str, qualifiers) = split_qualifiers(main)?;
             let is_mean = low == "mean";
             let is_prop = low == "proportion" || low == "prop";
+            let mut over_spec: Option<String> = None;
+            let mut over_out = SvyOverResults {
+                level: self.default_level,
+                ..Default::default()
+            };
+            let mut over_nolabel = false;
+            if is_mean {
+                let tokens = split_option_tokens(opts);
+                for opt in &tokens {
+                    let name = opt.split('(').next().unwrap_or("").trim().to_ascii_lowercase();
+                    if name == "over" {
+                        if over_spec.is_some() {
+                            return Err(rc_err(198, "option over() not allowed more than once"));
+                        }
+                        over_spec = Some(parse_paren_option(opt, &["over"]).ok_or_else(|| {
+                            rc_err(198, "over() requires a list of variables")
+                        })?);
+                    }
+                }
+                if over_spec.is_some() {
+                    let prefix_opts = prefix_part.split_once(',').map(|(_, o)| o).unwrap_or("");
+                    for opt in split_option_tokens(prefix_opts).into_iter().chain(tokens) {
+                        if let Some(inner) = parse_paren_option(&opt, &["level"]) {
+                            over_out.level = inner.trim().parse::<f64>().map_err(|_| {
+                                rc_err(198, format!("invalid level({inner})"))
+                            })?;
+                            if !(over_out.level > 0.0 && over_out.level < 100.0) {
+                                return Err(rc_err(198, format!("invalid level({inner})")));
+                            }
+                        } else if opt.eq_ignore_ascii_case("noheader") {
+                            over_out.noheader = true;
+                        } else if opt.eq_ignore_ascii_case("nolabel") {
+                            over_nolabel = true;
+                        }
+                    }
+                }
+            }
             let (var_names, ests, ses, n_obs, n_strata, n_psu, pop_size, n_sub, n_subpop) = {
                 let ds = self
                     .dataset
                     .as_ref()
                     .ok_or_else(|| "no data in memory".to_string())?;
                 let cols = expand_varlist_columns(ds, &varlist_str)?;
+                let over_cols: Vec<usize> = match &over_spec {
+                    Some(spec) => expand_varlist_columns(ds, spec)?,
+                    None => Vec::new(),
+                };
+                if over_spec.is_some() && (over_cols.is_empty() || cols.is_empty()) {
+                    return Err(rc_err(100, "varlist required"));
+                }
                 let mut mask = self.selected_mask(ds, &qualifiers)?;
                 let sm = compute_subpop(self, ds, &mut mask)?;
                 let psu_col = match design.psu.as_deref() {
@@ -1430,6 +1497,25 @@ impl Interpreter {
                         continue;
                     }
                     let is_sub = sm.as_ref().map(|m| m[r]).unwrap_or(true);
+                    if over_cols.iter().any(|&c| {
+                        ds.rows[r][c].is_missing()
+                            || matches!(&ds.rows[r][c], Cell::String(v) if v.is_empty())
+                    }) {
+                        continue;
+                    }
+                    for &c in &over_cols {
+                        match ds.rows[r][c].as_number() {
+                            Some(v) if v >= 0.0 && v.fract() == 0.0 => {}
+                            Some(_) => return Err(rc_err(
+                                459,
+                                format!("{} must contain nonnegative integer values in over()", ds.variables[c].name),
+                            )),
+                            None => return Err(rc_err(
+                                109,
+                                format!("{}: over() requires numeric variables", ds.variables[c].name),
+                            )),
+                        }
+                    }
                     if is_sub && !cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
                         continue;
                     }
@@ -1551,6 +1637,142 @@ impl Interpreter {
                             ses.push(se);
                         }
                     }
+                } else if !over_cols.is_empty() {
+                    // Treat each level (or combination of levels) as a subpopulation.
+                    // Observations outside that subpopulation contribute a zero score.
+                    let mut group_map: HashMap<String, usize> = HashMap::new();
+                    let mut groups: Vec<usize> = Vec::new();
+                    let mut keys = Vec::with_capacity(rows_idx.len());
+                    for (i, &r) in rows_idx.iter().enumerate() {
+                        let key = svy_over_key(ds, r, &over_cols);
+                        if in_sub_v[i] && !group_map.contains_key(&key) {
+                            group_map.insert(key.clone(), groups.len());
+                            groups.push(r);
+                        }
+                        keys.push(key);
+                    }
+                    if groups.is_empty() {
+                        return Err(rc_err(2000, "no observations"));
+                    }
+                    groups.sort_by(|&a, &b| {
+                        for &c in &over_cols {
+                            let ord = crate::dataset::compare_cells(&ds.rows[a][c], &ds.rows[b][c]);
+                            if ord != std::cmp::Ordering::Equal {
+                                return ord;
+                            }
+                        }
+                        std::cmp::Ordering::Equal
+                    });
+                    for (g, &r) in groups.iter().enumerate() {
+                        group_map.insert(svy_over_key(ds, r, &over_cols), g);
+                    }
+                    let assignment: Vec<Option<usize>> = (0..rows_idx.len())
+                        .map(|i| if in_sub_v[i] { group_map.get(&keys[i]).copied() } else { None })
+                        .collect();
+                    let mut group_w = vec![0.0; groups.len()];
+                    for i in 0..rows_idx.len() {
+                        if let Some(g) = assignment[i] {
+                            group_w[g] += ws[i];
+                        }
+                    }
+                    if group_w.iter().any(|&w| w <= 0.0) {
+                        return Err(rc_err(2000, "no observations with positive weights in an over() group"));
+                    }
+
+                    // Index PSUs once so the joint covariance includes cross-group
+                    // covariance arising from PSUs shared by different groups.
+                    let mut stratum_ids: HashMap<String, usize> = HashMap::new();
+                    let mut psu_ids: HashMap<(usize, String), usize> = HashMap::new();
+                    let mut strata_members: Vec<Vec<usize>> = Vec::new();
+                    let mut row_psu = Vec::with_capacity(rows_idx.len());
+                    for &r in &rows_idx {
+                        let sk = strata_col
+                            .map(|sc| crate::regression::cell_key_string(&ds.rows[r][sc]))
+                            .unwrap_or_else(|| "1".to_string());
+                        let pk = psu_col
+                            .map(|pc| crate::regression::cell_key_string(&ds.rows[r][pc]))
+                            .unwrap_or_else(|| r.to_string());
+                        let next_s = stratum_ids.len();
+                        let sid = *stratum_ids.entry(sk).or_insert(next_s);
+                        if sid == strata_members.len() {
+                            strata_members.push(Vec::new());
+                        }
+                        let next_p = psu_ids.len();
+                        let pid = *psu_ids.entry((sid, pk)).or_insert(next_p);
+                        if pid == next_p {
+                            strata_members[sid].push(pid);
+                        }
+                        row_psu.push(pid);
+                    }
+                    n_st = strata_members.len();
+                    n_p = psu_ids.len();
+
+                    over_out.vars = over_cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+                    over_out.groups = groups.len();
+                    let mut centered: Vec<Vec<f64>> = Vec::new();
+                    for &c in &cols {
+                        let vname = &ds.variables[c].name;
+                        let mut sums = vec![0.0; groups.len()];
+                        for (i, &r) in rows_idx.iter().enumerate() {
+                            if let Some(g) = assignment[i] {
+                                sums[g] += ws[i] * ds.rows[r][c].as_number().unwrap();
+                            }
+                        }
+                        for (g, &gr) in groups.iter().enumerate() {
+                            let est = sums[g] / group_w[g];
+                            let mut agg = vec![0.0; n_p];
+                            for (i, &r) in rows_idx.iter().enumerate() {
+                                if assignment[i] == Some(g) {
+                                    let y = ds.rows[r][c].as_number().unwrap();
+                                    agg[row_psu[i]] += ws[i] * (y - est) / group_w[g];
+                                }
+                            }
+                            for members in &strata_members {
+                                if members.len() < 2 {
+                                    for &pid in members {
+                                        agg[pid] = 0.0;
+                                    }
+                                    continue;
+                                }
+                                let nh = members.len() as f64;
+                                let avg = members.iter().map(|&pid| agg[pid]).sum::<f64>() / nh;
+                                let scale = (nh / (nh - 1.0)).sqrt();
+                                for &pid in members {
+                                    agg[pid] = (agg[pid] - avg) * scale;
+                                }
+                            }
+                            let levels: Vec<String> = over_cols.iter()
+                                .map(|&oc| crate::regression::cell_key_string(&ds.rows[gr][oc]))
+                                .collect();
+                            let level_names: Vec<String> = levels.iter().zip(&over_out.vars)
+                                .map(|(l, v)| format!("{l}.{v}")).collect();
+                            let display: Vec<String> = levels.iter().zip(&over_out.vars)
+                                .map(|(l, v)| {
+                                    if over_nolabel {
+                                        l.clone()
+                                    } else {
+                                        coef_table::lookup_value_label(Some(ds), v, l)
+                                            .unwrap_or_else(|| l.clone())
+                                    }
+                                }).collect();
+                            names.push(format!("c.{vname}@{}", level_names.join("#")));
+                            ests.push(est);
+                            ses.push(agg.iter().map(|z| z * z).sum::<f64>().max(0.0).sqrt());
+                            over_out.labels.push(display.join("#"));
+                            over_out.headers.push(format!("c.{vname}@{}", over_out.vars.join("#")));
+                            centered.push(agg);
+                        }
+                    }
+                    let k = centered.len();
+                    over_out.covariance = vec![0.0; k * k];
+                    for a in 0..k {
+                        for b in a..k {
+                            let cov: f64 = centered[a].iter().zip(&centered[b])
+                                .map(|(x, y)| x * y).sum();
+                            over_out.covariance[a * k + b] = cov;
+                            over_out.covariance[b * k + a] = cov;
+                        }
+                    }
                 } else {
                     for &c in &cols {
                         let tot: f64 = rows_idx
@@ -1586,7 +1808,43 @@ impl Interpreter {
                 }
                 (names, ests, ses, rows_idx.len(), n_st, n_p, pop, sub_n, sub_pop)
             };
-            if !quiet {
+            if !quiet && over_spec.is_some() {
+                let df = n_psu.saturating_sub(n_strata).max(1) as f64;
+                let level = over_out.level;
+                let tcrit = crate::regression::t_inv_cdf(0.5 + level / 200.0, df);
+                if !over_out.noheader {
+                    println!(
+                        "Survey: Mean estimation   Strata = {n_strata}, PSUs = {n_psu}, Obs = {n_obs}, Pop = {pop_size:.0}"
+                    );
+                    println!("Design df = {df}");
+                }
+                let width = over_out.labels.iter().chain(&over_out.headers)
+                    .map(|l| l.chars().count()).max().unwrap_or(0).max(12);
+                println!("{:>width$}   {:>10}  {:>10}", "", "", "Linearized");
+                println!(
+                    "{:>width$}   {:>10}  {:>10}     [{level:.0}% conf. interval]",
+                    "", "Mean", "Std. err."
+                );
+                println!("{}+{}", "-".repeat(width + 1), "-".repeat(58));
+                let mut last_header = "";
+                for i in 0..var_names.len() {
+                    let header = over_out.headers[i].as_str();
+                    if header != last_header {
+                        println!("{header:>width$}");
+                        last_header = header;
+                    }
+                    let m = ests[i];
+                    let se = ses[i];
+                    println!(
+                        "{:>width$}   {:>10}  {:>10}  {:>12}  {:>12}",
+                        over_out.labels[i],
+                        coef_table::fmt_g(m, 9),
+                        coef_table::fmt_g(se, 9),
+                        coef_table::fmt_g(m - tcrit * se, 9),
+                        coef_table::fmt_g(m + tcrit * se, 9),
+                    );
+                }
+            } else if !quiet {
                 let label = if is_prop {
                     "Proportion"
                 } else if is_mean {
@@ -1609,6 +1867,9 @@ impl Interpreter {
                 bmap.insert(var_names[i].clone(), ests[i]);
                 semap.insert(var_names[i].clone(), ses[i]);
                 v_data[i * k + i] = ses[i] * ses[i];
+            }
+            if over_spec.is_some() {
+                v_data = std::mem::take(&mut over_out.covariance);
             }
             self.b_coefs = Some(bmap);
             self.se_coefs = Some(semap);
@@ -1639,6 +1900,10 @@ impl Interpreter {
             if subpop_expr.is_some() {
                 e_map.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
                 e_map.insert("N_subpop".to_string(), Cell::Number(n_subpop));
+            }
+            if over_spec.is_some() {
+                e_map.insert("over".to_string(), Cell::String(over_out.vars.join(" ")));
+                e_map.insert("N_over".to_string(), Cell::Number(over_out.groups as f64));
             }
             self.e_results = e_map;
             Ok(())
