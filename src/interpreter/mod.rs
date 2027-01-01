@@ -385,6 +385,14 @@ struct PostFileHandle {
 }
 
 #[derive(Clone, Default)]
+struct SvyStage {
+    su: String,
+    strata: Option<String>,
+    fpc: Option<String>,
+    weight: Option<String>,
+}
+
+#[derive(Clone, Default)]
 struct SvyDesign {
     psu: Option<String>,
     strata: Option<String>,
@@ -394,8 +402,8 @@ struct SvyDesign {
     vce: Option<String>,
     singleunit: Option<String>,
     dof: Option<f64>,
-    stage2_su: Option<String>,
-    stage2_weight: Option<String>,
+    stages: Vec<SvyStage>,
+    pweight_is_overall: bool,
 }
 
 #[derive(Clone)]

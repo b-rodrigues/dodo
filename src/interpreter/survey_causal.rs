@@ -5,15 +5,14 @@ impl Interpreter {
 
     pub(super) fn exec_svyset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let trimmed = rest.trim();
-        let (stage1_str, stage2_str) = match trimmed.split_once("||") {
-            Some((a, b)) => (a.trim(), Some(b.trim())),
-            None => (trimmed, None),
-        };
-        let (main, options) = split_comma(stage1_str);
+        let stage_strs = crate::me::parser::split_double_bars(trimmed);
         let clear_opt = trimmed.eq_ignore_ascii_case("clear")
-            || split_option_tokens(options)
-                .iter()
-                .any(|o| o.eq_ignore_ascii_case("clear"));
+            || stage_strs.iter().any(|s| {
+                let (_, opts) = split_comma(s);
+                split_option_tokens(opts)
+                    .iter()
+                    .any(|o| o.eq_ignore_ascii_case("clear"))
+            });
         if clear_opt {
             self.svy_design = None;
             self.r_results.clear();
@@ -27,8 +26,14 @@ impl Interpreter {
             if let Some(ref d) = self.svy_design {
                 let su1 = d.psu.as_deref().unwrap_or("_n");
                 let mut settings = su1.to_string();
-                if let (Some(wt), Some(wv)) = (d.wtype.as_deref(), d.pweight.as_deref()) {
-                    settings.push_str(&format!(" [{wt}={wv}]"));
+                if d.pweight_is_overall {
+                    if let (Some(wt), Some(wv)) = (d.wtype.as_deref(), d.pweight.as_deref()) {
+                        settings.push_str(&format!(" [{wt}={wv}]"));
+                    }
+                } else if let Some(ref wv) = d.pweight {
+                    if let Some(wt) = d.wtype.as_deref() {
+                        settings.push_str(&format!(" [{wt}={wv}]"));
+                    }
                 }
                 let mut opt_parts = Vec::new();
                 if let Some(ref st) = d.strata {
@@ -47,32 +52,47 @@ impl Interpreter {
                     settings.push_str(", ");
                     settings.push_str(&opt_parts.join(" "));
                 }
-                if d.stage2_su.is_some() || d.stage2_weight.is_some() {
-                    let su2 = d.stage2_su.as_deref().unwrap_or("_n");
-                    if let Some(ref w2) = d.stage2_weight {
-                        settings.push_str(&format!(" || {su2}, weight({w2})"));
+                for (si, st) in d.stages.iter().enumerate().skip(1) {
+                    let mut sopts = Vec::new();
+                    if let Some(ref s) = st.strata {
+                        sopts.push(format!("strata({s})"));
+                    }
+                    if let Some(ref f) = st.fpc {
+                        sopts.push(format!("fpc({f})"));
+                    }
+                    if let Some(ref w) = st.weight {
+                        sopts.push(format!("weight({w})"));
+                    }
+                    if sopts.is_empty() {
+                        settings.push_str(&format!(" || {}", st.su));
                     } else {
-                        settings.push_str(&format!(" || {su2}"));
+                        settings.push_str(&format!(" || {}, {}", st.su, sopts.join(" ")));
+                    }
+                    let idx = si + 1;
+                    self.r_results
+                        .insert(format!("su{idx}"), Cell::String(st.su.clone()));
+                    if let Some(ref s) = st.strata {
+                        self.r_results
+                            .insert(format!("strata{idx}"), Cell::String(s.clone()));
+                    }
+                    if let Some(ref f) = st.fpc {
+                        self.r_results
+                            .insert(format!("fpc{idx}"), Cell::String(f.clone()));
+                    }
+                    if let Some(ref w) = st.weight {
+                        self.r_results
+                            .insert(format!("wtype{idx}"), Cell::String("pweight".to_string()));
+                        self.r_results
+                            .insert(format!("wvar{idx}"), Cell::String(w.clone()));
                     }
                 }
+                let n_stages = d.stages.len().max(1);
                 self.r_results
                     .insert("settings".to_string(), Cell::String(settings));
                 self.r_results
                     .insert("su1".to_string(), Cell::String(su1.to_string()));
-                let stages = if d.stage2_su.is_some() || d.stage2_weight.is_some() {
-                    2.0
-                } else {
-                    1.0
-                };
-                self.r_results.insert("stages".to_string(), Cell::Number(stages));
-                if d.stage2_su.is_some() || d.stage2_weight.is_some() {
-                    let su2 = d.stage2_su.as_deref().unwrap_or("_n");
-                    self.r_results.insert("su2".to_string(), Cell::String(su2.to_string()));
-                    if let Some(ref w2) = d.stage2_weight {
-                        self.r_results.insert("wtype2".to_string(), Cell::String("pweight".to_string()));
-                        self.r_results.insert("wvar2".to_string(), Cell::String(w2.clone()));
-                    }
-                }
+                self.r_results
+                    .insert("stages".to_string(), Cell::Number(n_stages as f64));
                 self.r_results.insert(
                     "vce".to_string(),
                     Cell::String(d.vce.clone().unwrap_or_else(|| "linearized".to_string())),
@@ -114,65 +134,94 @@ impl Interpreter {
             return Ok(());
         }
 
-        let (main_no_w, weight_spec) = split_weight_clause(main)?;
-        let psu = split_names(&main_no_w)
-            .into_iter()
-            .next()
-            .filter(|s| !s.is_empty());
-        let (wtype, pweight) = match weight_spec {
-            Some((wk, w)) => {
+        let mut stages: Vec<SvyStage> = Vec::with_capacity(stage_strs.len());
+        let mut vce: Option<String> = None;
+        let mut singleunit: Option<String> = None;
+        let mut dof: Option<f64> = None;
+        let mut wtype: Option<String> = None;
+        let mut stage0_used_bracket = false;
+        let last_idx = stage_strs.len().saturating_sub(1);
+
+        for (si, seg) in stage_strs.iter().enumerate() {
+            let (s_main, s_opts) = split_comma(seg);
+            let (su_part, weight_spec) = split_weight_clause(s_main)?;
+            let su_tok = split_names(&su_part)
+                .into_iter()
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "_n".to_string());
+            let mut st_weight: Option<String> = None;
+            if let Some((wk, w)) = weight_spec {
                 let wt = match wk {
                     WeightKind::PWeight => "pweight",
                     WeightKind::FWeight => "fweight",
                     WeightKind::AWeight => "aweight",
                     WeightKind::IWeight => "iweight",
                 };
-                (Some(wt.to_string()), Some(w))
+                if si == 0 {
+                    wtype = Some(wt.to_string());
+                    stage0_used_bracket = true;
+                }
+                st_weight = Some(w);
             }
-            None => (None, None),
-        };
-        let mut strata: Option<String> = None;
-        let mut fpc: Option<String> = None;
-        let mut vce: Option<String> = None;
-        let mut singleunit: Option<String> = None;
-        let mut dof: Option<f64> = None;
-        let mut pweight = pweight;
-        let mut wtype = wtype;
-        for opt in split_option_tokens(options) {
-            if let Some(inner) = parse_paren_option(&opt, &["strata", "strat", "str"]) {
-                let s = inner.trim();
-                if !s.is_empty() {
-                    strata = Some(s.to_string());
+            let mut st_strata: Option<String> = None;
+            let mut st_fpc: Option<String> = None;
+            let allow_global = si == 0 || si == last_idx;
+            for opt in split_option_tokens(s_opts) {
+                if let Some(inner) = parse_paren_option(&opt, &["strata", "strat", "str"]) {
+                    let s = inner.trim();
+                    if !s.is_empty() {
+                        st_strata = Some(s.to_string());
+                    }
+                } else if let Some(inner) = parse_paren_option(&opt, &["weight", "pw", "pweight"]) {
+                    let s = inner.trim();
+                    if !s.is_empty() {
+                        st_weight = Some(s.to_string());
+                        if si == 0 {
+                            wtype = Some("pweight".to_string());
+                            stage0_used_bracket = false;
+                        }
+                    }
+                } else if let Some(inner) = parse_paren_option(&opt, &["fpc"]) {
+                    let s = inner.trim();
+                    if !s.is_empty() {
+                        st_fpc = Some(s.to_string());
+                    }
+                } else if allow_global {
+                    if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+                        let s = inner.trim().to_ascii_lowercase();
+                        if !s.is_empty() {
+                            vce = Some(s);
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["singleunit", "single"]) {
+                        let s = inner.trim().to_ascii_lowercase();
+                        if !s.is_empty() {
+                            singleunit = Some(s);
+                        }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["dof"]) {
+                        dof = inner.trim().parse::<f64>().ok();
+                    } else if parse_paren_option(&opt, &["poststrata", "postweight"]).is_some() {
+                        // accepted
+                    } else {
+                        return Err(format!("svyset option is not implemented: {opt}"));
+                    }
+                } else {
+                    return Err(format!("svyset stage-{} option is not implemented: {opt}", si + 1));
                 }
-            } else if let Some(inner) = parse_paren_option(&opt, &["weight", "pw", "pweight"]) {
-                let s = inner.trim();
-                if !s.is_empty() {
-                    pweight = Some(s.to_string());
-                    wtype = Some("pweight".to_string());
-                }
-            } else if let Some(inner) = parse_paren_option(&opt, &["fpc"]) {
-                let s = inner.trim();
-                if !s.is_empty() {
-                    fpc = Some(s.to_string());
-                }
-            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
-                let s = inner.trim().to_ascii_lowercase();
-                if !s.is_empty() {
-                    vce = Some(s);
-                }
-            } else if let Some(inner) = parse_paren_option(&opt, &["singleunit", "single"]) {
-                let s = inner.trim().to_ascii_lowercase();
-                if !s.is_empty() {
-                    singleunit = Some(s);
-                }
-            } else if let Some(inner) = parse_paren_option(&opt, &["dof"]) {
-                dof = inner.trim().parse::<f64>().ok();
-            } else if parse_paren_option(&opt, &["poststrata", "postweight"]).is_some() {
-                // accepted
-            } else {
-                return Err(format!("svyset option is not implemented: {opt}"));
             }
+            stages.push(SvyStage {
+                su: su_tok,
+                strata: st_strata,
+                fpc: st_fpc,
+                weight: st_weight,
+            });
         }
+        let psu = stages.first().map(|s| s.su.clone()).filter(|s| !s.is_empty());
+        let strata = stages.first().and_then(|s| s.strata.clone());
+        let fpc = stages.first().and_then(|s| s.fpc.clone());
+        let pweight = stages.first().and_then(|s| s.weight.clone());
+        let any_later_weight = stages.iter().skip(1).any(|s| s.weight.is_some());
+        let pweight_is_overall = stage0_used_bracket && stages.len() >= 2 && !any_later_weight;
         if !quiet {
             println!(
                 "Survey design set: psu = {}, strata = {}, pweight = {}",
@@ -180,34 +229,6 @@ impl Interpreter {
                 strata.as_deref().unwrap_or("<one>"),
                 pweight.as_deref().unwrap_or("<none>")
             );
-        }
-        let mut stage2_su: Option<String> = None;
-        let mut stage2_weight: Option<String> = None;
-        if let Some(s2) = stage2_str {
-            let (s2_main, s2_opts) = split_comma(s2);
-            let s2_unit = match split_weight_clause(s2_main) {
-                Ok((unit_part, w_opt)) => {
-                    if let Some((_, w2)) = w_opt {
-                        stage2_weight = Some(w2);
-                    }
-                    unit_part
-                }
-                Err(_) => s2_main.to_string(),
-            };
-            let su2 = s2_unit.split_whitespace().next().unwrap_or("_n").trim();
-            stage2_su = Some(if su2.is_empty() { "_n".to_string() } else { su2.to_string() });
-            for opt in split_option_tokens(s2_opts) {
-                if let Some(inner) = parse_paren_option(&opt, &["weight", "pw", "pweight"]) {
-                    let s = inner.trim();
-                    if !s.is_empty() {
-                        stage2_weight = Some(s.to_string());
-                    }
-                } else if parse_paren_option(&opt, &["strata", "strat", "str", "fpc"]).is_some() {
-                    // accepted stage-2 design metadata
-                } else {
-                    return Err(format!("svyset stage-2 option is not implemented: {opt}"));
-                }
-            }
         }
         self.svy_design = Some(SvyDesign {
             psu,
@@ -218,8 +239,8 @@ impl Interpreter {
             vce,
             singleunit,
             dof,
-            stage2_su,
-            stage2_weight,
+            stages,
+            pweight_is_overall,
         });
         // Populate r() to match Stata svyset
         self.exec_svyset("", true)
@@ -1026,48 +1047,72 @@ impl Interpreter {
                 design.psu.as_deref(),
                 design.strata.as_deref(),
                 design.pweight.as_deref(),
-                design.stage2_weight.as_deref(),
+                &design.stages,
+                design.pweight_is_overall,
                 sm.as_deref(),
                 quiet,
             );
         }
-        // For non-ME svy: commands, combine multistage weights into a temporary column w1 * w2
+        // For non-ME svy: commands, combine all multistage weights into a temporary column
         // and clean it up unconditionally after dispatch.
         const TEMP_SVY_PW: &str = "__dodo_svy_pw_comb";
+        let stage_weights: Vec<String> = {
+            let sw: Vec<String> = design
+                .stages
+                .iter()
+                .filter_map(|st| st.weight.clone())
+                .collect();
+            if !sw.is_empty() {
+                sw
+            } else if let Some(ref pw) = design.pweight {
+                vec![pw.clone()]
+            } else {
+                Vec::new()
+            }
+        };
         let (eff_pw_name, added_temp_pw, orig_pw_label): (Option<String>, bool, Option<String>) =
-            match (design.pweight.as_deref(), design.stage2_weight.as_deref()) {
-                (Some(w1), Some(w2)) => {
-                    let ds = self
-                        .dataset
-                        .as_mut()
-                        .ok_or_else(|| "no data in memory".to_string())?;
-                    let c1 = ds.column_index(w1)?;
-                    let c2 = ds.column_index(w2)?;
-                    let col_vals: Vec<Cell> = ds
-                        .rows
-                        .iter()
-                        .map(|row| match (row[c1].as_number(), row[c2].as_number()) {
-                            (Some(a), Some(b)) if a.is_finite() && b.is_finite() && a >= 0.0 && b >= 0.0 => {
-                                Cell::Number(a * b)
-                            }
-                            _ => Cell::Missing,
-                        })
-                        .collect();
-                    ds.variables.push(VariableMeta {
-                        name: TEMP_SVY_PW.to_string(),
-                        storage_type: VariableType::Double,
-                        format: "%10.0g".to_string(),
-                        label: String::new(),
-                        value_label: String::new(),
-                    });
-                    for (r, cell) in col_vals.into_iter().enumerate() {
-                        ds.rows[r].push(cell);
-                    }
-                    (Some(TEMP_SVY_PW.to_string()), true, Some(format!("{w1}*{w2}")))
+            if stage_weights.len() > 1 {
+                let ds = self
+                    .dataset
+                    .as_mut()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut cols = Vec::with_capacity(stage_weights.len());
+                for wn in &stage_weights {
+                    cols.push(ds.column_index(wn)?);
                 }
-                (None, Some(w2)) => (Some(w2.to_string()), false, Some(w2.to_string())),
-                (Some(w1), None) => (Some(w1.to_string()), false, Some(w1.to_string())),
-                (None, None) => (None, false, None),
+                let col_vals: Vec<Cell> = ds
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let mut prod = 1.0_f64;
+                        for &c in &cols {
+                            match row[c].as_number() {
+                                Some(v) if v.is_finite() && v >= 0.0 => prod *= v,
+                                _ => return Cell::Missing,
+                            }
+                        }
+                        Cell::Number(prod)
+                    })
+                    .collect();
+                ds.variables.push(VariableMeta {
+                    name: TEMP_SVY_PW.to_string(),
+                    storage_type: VariableType::Double,
+                    format: "%10.0g".to_string(),
+                    label: String::new(),
+                    value_label: String::new(),
+                });
+                for (r, cell) in col_vals.into_iter().enumerate() {
+                    ds.rows[r].push(cell);
+                }
+                (
+                    Some(TEMP_SVY_PW.to_string()),
+                    true,
+                    Some(stage_weights.join("*")),
+                )
+            } else if let Some(single) = stage_weights.into_iter().next() {
+                (Some(single.clone()), false, Some(single))
+            } else {
+                (None, false, None)
             };
         let eff_pw_ref = eff_pw_name.as_deref();
         let dispatch_res: Result<(), String> = (|| {

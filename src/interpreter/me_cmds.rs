@@ -397,8 +397,9 @@ impl Interpreter {
         rest: &str,
         psu: Option<&str>,
         strata: Option<&str>,
-        w1_svy: Option<&str>,
-        w2_svy: Option<&str>,
+        overall_pw: Option<&str>,
+        stages: &[super::SvyStage],
+        pweight_is_overall: bool,
         subpop_mask: Option<&[bool]>,
         quiet: bool,
     ) -> Result<(), String> {
@@ -436,14 +437,36 @@ impl Interpreter {
             }
             Ok(ws)
         };
-        // In 2-stage svyset: stage-1 weight is cluster weight (w_j), stage-2 is level-1 (w_{i|j}).
-        // In 1-stage svyset: if PSU matches the top-level RE cluster (and is not `_n`),
-        // assign stage-1 weight as level-2 cluster weight; otherwise as level-1 weight.
-        let (fe_w, re_w) = if let (Some(sw1), Some(sw2)) = (w1_svy, w2_svy) {
-            (Some(eval_w(sw2)?), Some(eval_w(sw1)?))
-        } else if let Some(sw2) = w2_svy {
-            (Some(eval_w(sw2)?), None)
-        } else if let Some(sw1) = w1_svy {
+        let mut fe_w: Option<Vec<Option<f64>>> = None;
+        let mut re_weights_by_eq: Vec<Option<Vec<Option<f64>>>> = vec![None; parsed.re_levels.len()];
+        if pweight_is_overall {
+            if let Some(pw) = overall_pw {
+                fe_w = Some(eval_w(pw)?);
+            }
+        } else if stages.len() >= 2 {
+            // Map each stage weight to a matching RE level (or hierarchy position);
+            // the final `_n` / unmatched stage weight becomes level-1 `fe_w`.
+            for (si, st) in stages.iter().enumerate() {
+                let Some(ref sw) = st.weight else {
+                    continue;
+                };
+                let is_last = si + 1 == stages.len();
+                let wvec = eval_w(sw)?;
+                if st.su == "_n" {
+                    fe_w = Some(wvec);
+                } else if let Some(eq_idx) = parsed
+                    .re_levels
+                    .iter()
+                    .position(|sp| !sp.is_all && sp.level_var.eq_ignore_ascii_case(&st.su))
+                {
+                    re_weights_by_eq[eq_idx] = Some(wvec);
+                } else if !is_last && si < re_weights_by_eq.len() && re_weights_by_eq[si].is_none() {
+                    re_weights_by_eq[si] = Some(wvec);
+                } else {
+                    fe_w = Some(wvec);
+                }
+            }
+        } else if let Some(sw1) = stages.first().and_then(|s| s.weight.as_deref()).or(overall_pw) {
             let psu_matches_top_re = psu.is_some_and(|p| {
                 p != "_n"
                     && parsed
@@ -451,14 +474,12 @@ impl Interpreter {
                         .first()
                         .is_some_and(|sp| !sp.is_all && sp.level_var.eq_ignore_ascii_case(p))
             });
-            if psu_matches_top_re {
-                (None, Some(eval_w(sw1)?))
+            if psu_matches_top_re && !re_weights_by_eq.is_empty() {
+                re_weights_by_eq[0] = Some(eval_w(sw1)?);
             } else {
-                (Some(eval_w(sw1)?), None)
+                fe_w = Some(eval_w(sw1)?);
             }
-        } else {
-            (None, None)
-        };
+        }
         let cell_to_key = |c: &Cell| -> String {
             match c {
                 Cell::Number(v) => {
@@ -499,14 +520,6 @@ impl Interpreter {
             strata_keys,
             subpop_mask: subpop_mask.map(|s| s.to_vec()),
         };
-        let mut re_weights_by_eq: Vec<Option<Vec<Option<f64>>>> = vec![None; parsed.re_levels.len()];
-        if let Some(rw) = re_w {
-            if !re_weights_by_eq.is_empty() {
-                re_weights_by_eq[0] = Some(rw);
-            } else {
-                re_weights_by_eq.push(Some(rw));
-            }
-        }
         let cmdline = format!("svy: {} {}", cmd.as_str(), rest.trim());
         let mut model = if cmd == MeCommand::Mixed {
             fit_mixed_model(
@@ -532,12 +545,46 @@ impl Interpreter {
                 Some(&svy_info),
             )?
         };
-        if let Some(sw) = if w2_svy.is_some() { w2_svy } else { w1_svy } {
-            model.wtype = Some("pweight".to_string());
-            model.wexp = Some(format!("= {sw}"));
-        }
-        if let (Some(sw1), Some(_)) = (w1_svy, w2_svy) {
-            model.higher_weights = vec![("pweight".to_string(), sw1.to_string())];
+        if pweight_is_overall {
+            if let Some(pw) = overall_pw {
+                model.wtype = Some("pweight".to_string());
+                model.wexp = Some(format!("= {pw}"));
+            }
+        } else {
+            let mut hi_w: Vec<(String, String)> = Vec::new();
+            let mut obs_w: Option<String> = None;
+            if stages.len() >= 2 {
+                for (si, st) in stages.iter().enumerate() {
+                    if let Some(ref sw) = st.weight {
+                        let is_last = si + 1 == stages.len();
+                        if st.su == "_n" || is_last {
+                            obs_w = Some(sw.clone());
+                        } else {
+                            hi_w.push(("pweight".to_string(), sw.clone()));
+                        }
+                    }
+                }
+            } else if let Some(sw1) = stages.first().and_then(|s| s.weight.as_deref()).or(overall_pw) {
+                let psu_matches_top_re = psu.is_some_and(|p| {
+                    p != "_n"
+                        && parsed
+                            .re_levels
+                            .first()
+                            .is_some_and(|sp| !sp.is_all && sp.level_var.eq_ignore_ascii_case(p))
+                });
+                if psu_matches_top_re {
+                    hi_w.push(("pweight".to_string(), sw1.to_string()));
+                } else {
+                    obs_w = Some(sw1.to_string());
+                }
+            }
+            if let Some(sw) = obs_w {
+                model.wtype = Some("pweight".to_string());
+                model.wexp = Some(format!("= {sw}"));
+            }
+            if !hi_w.is_empty() {
+                model.higher_weights = hi_w;
+            }
         }
         if !quiet {
             print!("{}", format_me_output(&model, self.dataset.as_ref()));
@@ -700,6 +747,8 @@ impl Interpreter {
             m.noretable = parsed.noretable;
             m.coeflegend = parsed.coeflegend;
             m.estmetric = parsed.estmetric;
+            m.noci = parsed.noci;
+            m.nopvalues = parsed.nopvalues;
             m.notable = parsed.notable;
             m.noheader = parsed.noheader;
             m.nogroup = parsed.nogroup;
@@ -2312,7 +2361,8 @@ impl Interpreter {
         let is_model_factor = |vname: &str| -> bool {
             let suffix = format!(".{}", vname.to_ascii_lowercase());
             m.fe_names.iter().any(|nm| {
-                nm.split('#').any(|part| {
+                let core = nm.split_once(':').map(|(_, r)| r).unwrap_or(nm.as_str());
+                core.split('#').any(|part| {
                     let pl = part.to_ascii_lowercase();
                     pl.ends_with(&suffix) && !pl.starts_with("c.")
                 })
@@ -2353,11 +2403,36 @@ impl Interpreter {
                 if tok == "*" {
                     if m.cmd == MeCommand::Menl {
                         if let Some(ref st) = m.menl_state {
-                            let mut seen = Vec::new();
-                            for k in st.var_cols.keys() {
-                                if !seen.iter().any(|s: &String| s.eq_ignore_ascii_case(k)) {
-                                    seen.push(k.clone());
-                                    var_specs.push((k.clone(), false, true));
+                            let mut excl: std::collections::HashSet<String> = std::collections::HashSet::new();
+                            excl.insert(st.depvar_name.to_ascii_lowercase());
+                            if let Some(ref tv) = st.tsorder_var {
+                                excl.insert(tv.to_ascii_lowercase());
+                            }
+                            for lp in &st.level_paths {
+                                for lv in lp {
+                                    excl.insert(lv.to_ascii_lowercase());
+                                }
+                            }
+                            let mut seen = std::collections::HashSet::new();
+                            for nm in &m.fe_names {
+                                let core = nm.split_once(':').map(|(_, r)| r).unwrap_or(nm.as_str());
+                                if core == "_cons" || core.is_empty() {
+                                    continue;
+                                }
+                                for part in core.split('#') {
+                                    let vn = if let Some((_, v)) = part.split_once('.') { v } else { part };
+                                    let vl = vn.to_ascii_lowercase();
+                                    if !excl.contains(&vl) && seen.insert(vl) && ds.column_index(vn).is_ok() {
+                                        var_specs.push((vn.to_string(), false, false));
+                                    }
+                                }
+                            }
+                            let sorted_vars: std::collections::BTreeSet<String> =
+                                st.var_cols.keys().cloned().collect();
+                            for k in sorted_vars {
+                                let kl = k.to_ascii_lowercase();
+                                if !excl.contains(&kl) && seen.insert(kl) && ds.column_index(&k).is_ok() {
+                                    var_specs.push((k, false, false));
                                 }
                             }
                         }
@@ -2408,7 +2483,8 @@ impl Interpreter {
                             if !m.x_omitted.get(fi).copied().unwrap_or(false) || nm.contains('#') {
                                 return None;
                             }
-                            let nl = nm.to_ascii_lowercase();
+                            let core = nm.split_once(':').map(|(_, r)| r).unwrap_or(nm.as_str());
+                            let nl = core.to_ascii_lowercase();
                             let rest_nm = nl.strip_suffix(&suffix)?;
                             let num_s = rest_nm
                                 .strip_suffix("bn")
@@ -2424,7 +2500,8 @@ impl Interpreter {
                                 .iter()
                                 .filter(|nm| !nm.contains('#'))
                                 .filter_map(|nm| {
-                                    let nl = nm.to_ascii_lowercase();
+                                    let core = nm.split_once(':').map(|(_, r)| r).unwrap_or(nm.as_str());
+                                    let nl = core.to_ascii_lowercase();
                                     let rest_nm = nl.strip_suffix(&suffix)?;
                                     let num_s = rest_nm
                                         .strip_suffix("bn")

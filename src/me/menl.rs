@@ -534,6 +534,9 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
         out.rhs_expr = rhs.trim().to_string();
     }
 
+    let mut has_resvar = false;
+    let mut has_rescorr = false;
+    let mut has_rescov = false;
     for opt in split_menl_opts(opts_raw) {
         let low = opt.trim().to_ascii_lowercase();
         if low.is_empty() {
@@ -550,43 +553,107 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
             let ctype = parse_menl_cov_type(cov_part)?;
             out.cov_specs.push((names, ctype));
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["resvariance", "resvar"]) {
+            if has_resvar || has_rescorr || has_rescov {
+                return Err(rc_err(198, "may not combine multiple residual covariance options"));
+            }
+            has_resvar = true;
             let (head, subopts) = split_top_level_comma(&inner);
-            let h_low = head.trim().to_ascii_lowercase();
+            let mut h_toks = head.split_whitespace();
+            let h_low = h_toks.next().unwrap_or("").to_ascii_lowercase();
+            let h_arg = h_toks.next().map(|s| s.to_ascii_lowercase());
+            if h_toks.next().is_some() {
+                return Err(rc_err(198, format!("invalid resvariance({inner})")));
+            }
             if h_low.starts_with("power") {
-                let s_low = subopts.trim().to_ascii_lowercase();
-                let nocons = s_low.contains("nocons");
+                match h_arg.as_deref() {
+                    Some("_yhat") | None => {}
+                    Some(other) => {
+                        return Err(rc_err(
+                            198,
+                            format!("resvariance(power {other}) not supported; only power _yhat is implemented"),
+                        ));
+                    }
+                }
+                let mut nocons = false;
+                for tok in split_menl_opts(subopts) {
+                    let tl = tok.trim().to_ascii_lowercase();
+                    if tl.is_empty() {
+                        continue;
+                    } else if "noconstant".starts_with(&tl) && tl.len() >= 5 {
+                        nocons = true;
+                    } else {
+                        return Err(rc_err(198, format!("option {tok} not allowed in resvariance()")));
+                    }
+                }
                 out.res_type = MenlResType::PowerYhat { noconstant: nocons };
-            } else if h_low.starts_with("ident") {
+            } else if h_low.starts_with("ident") && h_arg.is_none() && subopts.trim().is_empty() {
                 out.res_type = MenlResType::Identity;
+            } else {
+                return Err(rc_err(198, format!("resvariance({inner}) not supported")));
             }
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["rescorrelation", "rescorr"]) {
+            if has_resvar || has_rescorr || has_rescov {
+                return Err(rc_err(198, "may not combine multiple residual covariance options"));
+            }
+            has_rescorr = true;
             let (head, subopts) = split_top_level_comma(&inner);
-            let h_low = head.trim().to_ascii_lowercase();
-            let mut t_var = String::new();
-            let mut g_var = None;
+            let mut h_toks = head.split_whitespace();
+            let h_low = h_toks.next().unwrap_or("").to_ascii_lowercase();
+            let h_ord = h_toks.next();
+            if h_toks.next().is_some() {
+                return Err(rc_err(198, format!("invalid rescorrelation({inner})")));
+            }
+            let mut t_var: Option<String> = None;
+            let mut g_var: Option<String> = None;
             for tok in split_menl_opts(subopts) {
-                if let Some(tv) = parse_menl_paren_opt(&tok, &["t", "time"]) {
-                    t_var = tv.trim().to_string();
+                let tl = tok.trim().to_ascii_lowercase();
+                if tl.is_empty() {
+                    continue;
+                } else if let Some(tv) = parse_menl_paren_opt(&tok, &["t", "time"]) {
+                    t_var = Some(tv.trim().to_string());
                 } else if let Some(gv) = parse_menl_paren_opt(&tok, &["group", "grp"]) {
                     g_var = Some(gv.trim().to_string());
+                } else {
+                    return Err(rc_err(198, format!("option {tok} not allowed in rescorrelation()")));
                 }
             }
-            if h_low.starts_with("ctar") {
-                out.res_type = MenlResType::Ctar1 { t_var, group_var: g_var };
-            } else if h_low.starts_with("ar") {
-                out.res_type = MenlResType::Ar1 { t_var, group_var: g_var };
+            if h_low == "ctar1" || (h_low == "ctar" && matches!(h_ord, None | Some("1"))) {
+                let tv = t_var
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| rc_err(198, "rescorrelation(ctar1) requires t(varname)"))?;
+                out.res_type = MenlResType::Ctar1 { t_var: tv, group_var: g_var };
+            } else if h_low == "ar1" || (h_low == "ar" && matches!(h_ord, None | Some("1"))) {
+                let tv = t_var
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| rc_err(198, "rescorrelation(ar 1) requires t(varname)"))?;
+                out.res_type = MenlResType::Ar1 { t_var: tv, group_var: g_var };
+            } else {
+                return Err(rc_err(198, format!("rescorrelation({inner}) not supported")));
             }
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["rescovariance", "rescov"]) {
+            if has_resvar || has_rescorr || has_rescov {
+                return Err(rc_err(198, "may not combine multiple residual covariance options"));
+            }
+            has_rescov = true;
             let (head, subopts) = split_top_level_comma(&inner);
             let h_low = head.trim().to_ascii_lowercase();
             if h_low.starts_with("exch") {
                 let mut g_var = String::new();
                 for tok in split_menl_opts(subopts) {
-                    if let Some(gv) = parse_menl_paren_opt(&tok, &["group", "grp"]) {
+                    let tl = tok.trim().to_ascii_lowercase();
+                    if tl.is_empty() {
+                        continue;
+                    } else if let Some(gv) = parse_menl_paren_opt(&tok, &["group", "grp"]) {
                         g_var = gv.trim().to_string();
+                    } else {
+                        return Err(rc_err(198, format!("option {tok} not allowed in rescovariance()")));
                     }
                 }
                 out.res_type = MenlResType::Exchangeable { group_var: g_var };
+            } else if h_low.starts_with("ident") && subopts.trim().is_empty() {
+                out.res_type = MenlResType::Identity;
+            } else {
+                return Err(rc_err(198, format!("rescovariance({inner}) not supported")));
             }
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["initial", "init"]) {
             let (body, subopts) = split_top_level_comma(&inner);
@@ -632,7 +699,7 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
                 let name = raw_name
                     .strip_prefix('{')
                     .and_then(|s| s.strip_suffix('}'))
-                    .map(|s| s.trim().trim_end_matches(':').trim())
+                    .map(|s| s.trim())
                     .unwrap_or(raw_name);
                 let val: f64 = pair[1]
                     .trim()
@@ -703,6 +770,10 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
             out.estmetric = true;
         } else if low == "nolog" {
             out.nolog = true;
+        } else if low == "noci" {
+            out.noci = true;
+        } else if low == "nopvalues" || low == "nopval" {
+            out.nopvalues = true;
         } else if low == "log"
             || low == "nolstretch"
             || low == "nostderr"
@@ -2518,7 +2589,25 @@ pub fn fit_menl_model(
                 .map(|g| dataset.column_index(g))
                 .transpose()?,
         ),
-        MenlResType::Exchangeable { group_var } => (None, Some(dataset.column_index(group_var)?)),
+        MenlResType::Exchangeable { group_var } => {
+            let g_opt = if group_var.is_empty() {
+                comp.level_paths
+                    .iter()
+                    .max_by_key(|p| p.len())
+                    .and_then(|p| p.last())
+                    .filter(|nm| nm.as_str() != "_all")
+                    .cloned()
+                    .ok_or_else(|| {
+                        rc_err(
+                            198,
+                            "rescovariance(exchangeable) requires group(varname) when no random effects are specified",
+                        )
+                    })?
+            } else {
+                group_var.clone()
+            };
+            (None, Some(dataset.column_index(&g_opt)?))
+        }
         _ => (None, None),
     };
 
@@ -2527,7 +2616,11 @@ pub fn fit_menl_model(
     if level_paths.is_empty() {
         // Marginal nonlinear regression (e.g. `dialyzer.dta` with `rescovariance(exchangeable, group(dialyzer))`)
         if let MenlResType::Exchangeable { ref group_var } = parsed.res_type {
-            level_paths.push(vec![group_var.clone()]);
+            if !group_var.is_empty() {
+                level_paths.push(vec![group_var.clone()]);
+            } else {
+                level_paths.push(vec!["_all".to_string()]);
+            }
         } else {
             level_paths.push(vec!["_all".to_string()]);
         }
@@ -2968,6 +3061,7 @@ pub fn fit_menl_model(
                 valid_init.insert(format!("/{nm}"));
             } else {
                 valid_init.insert(format!("{eq}:{nm}"));
+                valid_init.insert(format!("{eq}:"));
             }
         }
         let is_res_or_var_key = |k: &str| -> bool {
@@ -2986,6 +3080,12 @@ pub fn fit_menl_model(
                 continue;
             }
             if is_res_or_var_key(k) {
+                if parsed.init_fixed {
+                    return Err(rc_err(
+                        198,
+                        format!("variance/residual initializer '{k}' not allowed with initial(..., fixed)"),
+                    ));
+                }
                 let kl = k.to_ascii_lowercase();
                 if (kl.starts_with("var(") || kl.starts_with("sd(") || kl == "sigma" || kl == "sigma2")
                     && v <= 0.0
@@ -3058,7 +3158,13 @@ pub fn fit_menl_model(
 
         let k1 = if eq == "/" { format!("/{nm}") } else { format!("{eq}:{nm}") };
         let k2 = nm.clone();
-        if let Some(&v) = parsed.init_map.get(&k1).or_else(|| parsed.init_map.get(&k2)) {
+        let k_eq = if eq == "/" { String::new() } else { format!("{eq}:") };
+        if let Some(&v) = parsed
+            .init_map
+            .get(&k1)
+            .or_else(|| parsed.init_map.get(&k2))
+            .or_else(|| (!k_eq.is_empty()).then(|| parsed.init_map.get(&k_eq)).flatten())
+        {
             beta[j] = v;
             user_fixed[j] = true;
             continue;
@@ -3430,8 +3536,8 @@ pub fn fit_menl_model(
             }
         }
     }
-    let hard_fixed = parsed.init_fixed;
-    let beta_fixed_vals = beta.clone();
+    // Stata's `initial(..., fixed)` supplies FE starting values only; all parameters are still estimated.
+    let _ = parsed.init_fixed;
 
     let get_g_blocks = |tr: &[f64]| -> Vec<Vec<Vec<f64>>> {
         st.cov_blocks
@@ -3517,14 +3623,7 @@ pub fn fit_menl_model(
                 for a in 0..p {
                     h[a][a] += lam * h[a][a].max(1e-4);
                 }
-                if let Ok(mut s) = crate::regression::solve_linear_system(&h, &jtr) {
-                    if hard_fixed {
-                        for j in 0..p {
-                            if user_fixed[j] {
-                                s[j] = 0.0;
-                            }
-                        }
-                    }
+                if let Ok(s) = crate::regression::solve_linear_system(&h, &jtr) {
                     let step_ok = bv.iter().zip(s.iter()).all(|(a, d)| {
                         d.is_finite() && d.abs() <= 5.0 * (1.0 + a.abs())
                     });
@@ -3881,14 +3980,7 @@ pub fn fit_menl_model(
                 }
                 continue;
             }
-            let mut cand_b: Vec<f64> = beta.iter().zip(db.iter()).map(|(a, b)| a + b).collect();
-            if hard_fixed {
-                for j in 0..p {
-                    if user_fixed[j] {
-                        cand_b[j] = beta_fixed_vals[j];
-                    }
-                }
-            }
+            let cand_b: Vec<f64> = beta.iter().zip(db.iter()).map(|(a, b)| a + b).collect();
             let mut cand_u = u_all.clone();
             for ci in 0..n_cl {
                 let act = &active_by_cl[ci];
@@ -4137,18 +4229,11 @@ pub fn fit_menl_model(
             // Guard against wild linearized GLS jumps (e.g. `/lka -> 3377` on `quinidine` or wrong cosine period on `wafer`).
             let mut accepted = false;
             for &alpha in &[1.0_f64, 0.5, 0.25, 0.125] {
-                let mut cand_b: Vec<f64> = beta
+                let cand_b: Vec<f64> = beta
                     .iter()
                     .zip(beta_gls.iter())
                     .map(|(a, b)| a + alpha * (b - a))
                     .collect();
-                if hard_fixed {
-                    for j in 0..p {
-                        if user_fixed[j] {
-                            cand_b[j] = beta_fixed_vals[j];
-                        }
-                    }
-                }
                 let jump_ok = beta.iter().zip(cand_b.iter()).all(|(a, c)| {
                     c.is_finite() && (c - a).abs() <= 5.0 * (1.0 + a.abs())
                 });
@@ -4294,7 +4379,7 @@ pub fn fit_menl_model(
                 b_names.push("lnconst".to_string());
             }
         }
-        MenlResType::Ar1 { .. } | MenlResType::Ctar1 { .. } | MenlResType::Exchangeable { .. } => {
+        MenlResType::Ar1 { .. } | MenlResType::Exchangeable { .. } => {
             res_b_idxs.push(b_est.len());
             b_est.push(sigma2.max(1e-16).sqrt().ln());
             b_eqs.push("/Residual".to_string());
@@ -4303,6 +4388,17 @@ pub fn fit_menl_model(
             b_est.push(res_rho.clamp(-0.9999, 0.9999).atanh());
             b_eqs.push("/Residual".to_string());
             b_names.push("athrho".to_string());
+        }
+        MenlResType::Ctar1 { .. } => {
+            res_b_idxs.push(b_est.len());
+            b_est.push(sigma2.max(1e-16).sqrt().ln());
+            b_eqs.push("/Residual".to_string());
+            b_names.push("lnsd(e)".to_string());
+            let r_cl = res_rho.clamp(1e-6, 1.0 - 1e-6);
+            res_b_idxs.push(b_est.len());
+            b_est.push((r_cl / (1.0 - r_cl)).ln());
+            b_eqs.push("/Residual".to_string());
+            b_names.push("logitrho".to_string());
         }
     }
 
@@ -4355,11 +4451,7 @@ pub fn fit_menl_model(
                     tr_r[2] = ep[res_b_idxs[2]];
                 }
             }
-            MenlResType::Ctar1 { .. } => {
-                let rho = ep[res_b_idxs[1]].tanh().clamp(1e-5, 1.0 - 1e-5);
-                tr_r[1] = (rho / (1.0 - rho)).ln();
-            }
-            MenlResType::Ar1 { .. } | MenlResType::Exchangeable { .. } => {
+            MenlResType::Ctar1 { .. } | MenlResType::Ar1 { .. } | MenlResType::Exchangeable { .. } => {
                 tr_r[1] = ep[res_b_idxs[1]];
             }
             MenlResType::Identity => {}
@@ -4484,11 +4576,7 @@ pub fn fit_menl_model(
                 tr_r[1] = ep[res_b_idxs[1]];
                 if !noconstant { tr_r[2] = ep[res_b_idxs[2]]; }
             }
-            MenlResType::Ctar1 { .. } => {
-                let rho = ep[res_b_idxs[1]].tanh().clamp(1e-5, 1.0 - 1e-5);
-                tr_r[1] = (rho / (1.0 - rho)).ln();
-            }
-            MenlResType::Ar1 { .. } | MenlResType::Exchangeable { .. } => {
+            MenlResType::Ctar1 { .. } | MenlResType::Ar1 { .. } | MenlResType::Exchangeable { .. } => {
                 tr_r[1] = ep[res_b_idxs[1]];
             }
             MenlResType::Identity => {}
@@ -4815,7 +4903,7 @@ pub fn fit_menl_model(
             }
             (ls, es, ss, lo, hi)
         }
-        MenlResType::Ar1 { .. } | MenlResType::Ctar1 { .. } => {
+        MenlResType::Ar1 { .. } => {
             let b_r = res_b_idxs[1];
             let se_ar = vcov[b_r][b_r].max(0.0).sqrt();
             let se_rho = (1.0 - res_rho * res_rho) * se_ar;
@@ -4825,6 +4913,18 @@ pub fn fit_menl_model(
                 vec![2.0 * sigma2 * se_ls, se_rho],
                 vec![(2.0 * (lns_e - z_crit * se_ls)).exp(), (b_est[b_r] - z_crit * se_ar).tanh()],
                 vec![(2.0 * (lns_e + z_crit * se_ls)).exp(), (b_est[b_r] + z_crit * se_ar).tanh()],
+            )
+        }
+        MenlResType::Ctar1 { .. } => {
+            let b_r = res_b_idxs[1];
+            let se_lr = vcov[b_r][b_r].max(0.0).sqrt();
+            let se_rho = res_rho * (1.0 - res_rho) * se_lr;
+            (
+                vec!["var(e)".to_string(), "rho".to_string()],
+                vec![sigma2, res_rho],
+                vec![2.0 * sigma2 * se_ls, se_rho],
+                vec![(2.0 * (lns_e - z_crit * se_ls)).exp(), sigmoid(b_est[b_r] - z_crit * se_lr)],
+                vec![(2.0 * (lns_e + z_crit * se_ls)).exp(), sigmoid(b_est[b_r] + z_crit * se_lr)],
             )
         }
         MenlResType::Exchangeable { .. } => {

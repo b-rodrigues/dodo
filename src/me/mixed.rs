@@ -46,6 +46,7 @@ pub struct ClusterReBlock {
 #[derive(Debug, Clone)]
 pub struct MixedWeightNode {
     pub lvl_idx: usize,
+    pub gid: usize,
     pub w: f64,
     pub obs: Vec<usize>,
     pub children: Vec<MixedWeightNode>,
@@ -421,6 +422,11 @@ fn spatial_distance(a: &[f64], b: &[f64], metric: &SpatialMetric) -> f64 {
             a.iter().zip(b.iter()).map(|(x, y)| (x - y).powi(2)).sum()
         }
         SpatialMetric::L1 => a.iter().zip(b.iter()).map(|(x, y)| (x - y).abs()).sum(),
+        SpatialMetric::Maximum => a
+            .iter()
+            .zip(b.iter())
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0_f64, f64::max),
         SpatialMetric::GreatCircle => {
             if a.len() >= 2 && b.len() >= 2 {
                 let lat1 = a[0].to_radians();
@@ -809,15 +815,16 @@ fn build_cluster_r(
             }
             r
         }
-        ResidualCovType::Banded(order) => {
+        ResidualCovType::Banded(order_opt) => {
             let nt = layout.n_t;
+            let order = order_opt.unwrap_or(nt.saturating_sub(1));
             let mut full = vec![vec![0.0; nt]; nt];
             let mut k = 0usize;
             for i in 0..nt {
                 full[i][i] = (2.0 * slice[k].clamp(-18.0, 18.0)).exp();
                 k += 1;
             }
-            for d in 1..=(*order).min(nt.saturating_sub(1)) {
+            for d in 1..=order.min(nt.saturating_sub(1)) {
                 for i in 0..(nt - d) {
                     let c = slice[k];
                     full[i][i + d] = c;
@@ -838,8 +845,9 @@ fn build_cluster_r(
             }
             r
         }
-        ResidualCovType::Toeplitz(order) => {
-            let corrs: Vec<f64> = (0..*order)
+        ResidualCovType::Toeplitz(order_opt) => {
+            let order = order_opt.unwrap_or(1);
+            let corrs: Vec<f64> = (0..order)
                 .map(|k| slice[k].clamp(-12.0, 12.0).tanh() * 0.9999)
                 .collect();
             let t_vals = cl.t_vals.as_ref();
@@ -857,7 +865,7 @@ fn build_cluster_r(
                     } else {
                         j - i
                     };
-                    let c = if lag >= 1 && lag <= *order { corrs[lag - 1] } else { 0.0 };
+                    let c = if lag >= 1 && lag <= order { corrs[lag - 1] } else { 0.0 };
                     r[i][j] = c;
                     r[j][i] = c;
                 }
@@ -1299,6 +1307,7 @@ fn build_weight_subtree(
         if is_leaf {
             nodes.push(MixedWeightNode {
                 lvl_idx,
+                gid,
                 w,
                 obs: list,
                 children: Vec::new(),
@@ -1314,6 +1323,7 @@ fn build_weight_subtree(
             );
             nodes.push(MixedWeightNode {
                 lvl_idx,
+                gid,
                 w,
                 obs: Vec::new(),
                 children,
@@ -1986,8 +1996,9 @@ fn build_est_metric_params(
                 }
             }
         }
-        ResidualCovType::Banded(order) => {
+        ResidualCovType::Banded(order_opt) => {
             let nt = rl.n_t;
+            let order = order_opt.unwrap_or(nt.saturating_sub(1));
             for i in 0..nt {
                 res_indices.push(vals.len());
                 vals.push(rslice[i]);
@@ -1995,7 +2006,7 @@ fn build_est_metric_params(
                 names.push("_cons".to_string());
             }
             let mut k = nt;
-            for d in 1..=(*order).min(nt.saturating_sub(1)) {
+            for d in 1..=order.min(nt.saturating_sub(1)) {
                 for i in 0..(nt - d) {
                     res_indices.push(vals.len());
                     vals.push(rslice[k]);
@@ -2005,8 +2016,9 @@ fn build_est_metric_params(
                 }
             }
         }
-        ResidualCovType::Toeplitz(order) => {
-            for k in 0..*order {
+        ResidualCovType::Toeplitz(order_opt) => {
+            let order = order_opt.unwrap_or(1);
+            for k in 0..order {
                 res_indices.push(vals.len());
                 vals.push((rslice[k].tanh() * 0.9999).atanh());
                 eqs.push(format!("r_atr{}", k + 1));
@@ -2148,13 +2160,14 @@ fn est_metric_to_theta(
                 theta[rl.offset + k] = psi[ri];
             }
         }
-        ResidualCovType::Toeplitz(order) => {
-            for k in 0..*order {
+        ResidualCovType::Toeplitz(order_opt) => {
+            let order = order_opt.unwrap_or(1);
+            for k in 0..order {
                 theta[rl.offset + k] = (psi[res_indices[k]].tanh() / 0.9999)
                     .clamp(-0.9999, 0.9999)
                     .atanh();
             }
-            sigma_e = psi[res_indices[*order]].clamp(-18.0, 18.0).exp();
+            sigma_e = psi[res_indices[order]].clamp(-18.0, 18.0).exp();
         }
         ResidualCovType::Exponential => {
             theta[rl.offset] = psi[res_indices[0]];
@@ -3210,10 +3223,52 @@ pub fn compute_linear_contrast_df(
                     loc_map.insert(li, (ci, pos));
                 }
             }
-            // Collect random slopes `(named_pos, var_set_key)` from fitted RE specs/terms
+            // Collect random slopes & R.varname strata `(named_pos, var_set, key, re_dim)`
             let mut slope_terms: Vec<(usize, std::collections::BTreeSet<String>, String)> = Vec::new();
+            let mut slope_dims: HashMap<(usize, String), usize> = HashMap::new();
+            let mut slope_vs_map: HashMap<(usize, String), std::collections::BTreeSet<String>> = HashMap::new();
             for (eq_idx, sp) in m.re_specs.iter().enumerate() {
-                if sp.r_var.is_some() || sp.is_all {
+                if let Some(ref rv) = sp.r_var {
+                    let mut vs = std::collections::BTreeSet::new();
+                    vs.insert(rv.to_ascii_lowercase());
+                    let sk = rv.to_ascii_lowercase();
+                    let n_pos = if sp.is_all {
+                        0usize
+                    } else {
+                        named_lvls
+                            .iter()
+                            .position(|&li| m.ivars[li].eq_ignore_ascii_case(&sp.level_var))
+                            .unwrap_or(0)
+                    };
+                    let mut r_keys = std::collections::HashSet::new();
+                    for cl in &cache.clusters {
+                        for blk in &cl.re_blocks {
+                            if blk.eq_idx == eq_idx {
+                                for sg in &blk.sub_groups {
+                                    if !sg.r_key_strings.is_empty() {
+                                        for rk in &sg.r_key_strings {
+                                            r_keys.insert(rk.clone());
+                                        }
+                                    } else {
+                                        r_keys.insert(
+                                            sg.key.rsplit_once('\x1f').map(|(_, r)| r.to_string()).unwrap_or_else(|| sg.key.clone()),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let k_r = r_keys.len().max(1);
+                    let dim_r = if m.has_intercept { k_r.saturating_sub(1).max(1) } else { k_r };
+                    let key_pair = (n_pos, sk.clone());
+                    *slope_dims.entry(key_pair.clone()).or_insert(0) += dim_r;
+                    slope_vs_map.entry(key_pair).or_insert(vs.clone());
+                    if !slope_terms.iter().any(|(np, _, k)| *np == n_pos && k == &sk) {
+                        slope_terms.push((n_pos, vs, sk));
+                    }
+                    continue;
+                }
+                if sp.is_all {
                     continue;
                 }
                 let Some(n_pos) = named_lvls
@@ -3230,7 +3285,12 @@ pub fn compute_linear_contrast_df(
                         let vs = term_var_set(tn);
                         if !vs.is_empty() {
                             let sk = vs.iter().cloned().collect::<Vec<_>>().join("#");
-                            slope_terms.push((n_pos, vs, sk));
+                            let key_pair = (n_pos, sk.clone());
+                            *slope_dims.entry(key_pair.clone()).or_insert(0) += 1;
+                            slope_vs_map.entry(key_pair).or_insert_with(|| vs.clone());
+                            if !slope_terms.iter().any(|(np, _, k)| *np == n_pos && k == &sk) {
+                                slope_terms.push((n_pos, vs, sk));
+                            }
                         }
                     }
                 }
@@ -3286,32 +3346,39 @@ pub fn compute_linear_contrast_df(
                 *stratum_counts.entry(strat.clone()).or_insert(0) += 1;
                 col_stratum.push(strat);
             }
-            // Compute denominator DF for each stratum
+            // Compute denominator DF for each stratum; sum slope_extra_df across ALL slope strata
+            // (including random slopes absent from the fixed-effects equation).
             let mut stratum_df: HashMap<(usize, String), f64> = HashMap::new();
             let mut slope_extra_df = 0.0;
             for (strat, &cnt) in &stratum_counts {
                 let (s_pos, ref s_key) = *strat;
-                if s_pos >= n_named {
+                if s_pos >= n_named || s_key != "_cons" {
                     continue;
                 }
                 let g_here = m.groups[named_lvls[s_pos]].n_groups as f64;
-                if s_key == "_cons" {
-                    let g_parent = if s_pos == 0 {
-                        0.0
-                    } else {
-                        m.groups[named_lvls[s_pos - 1]].n_groups as f64
-                    };
-                    stratum_df.insert(strat.clone(), (g_here - g_parent - cnt as f64).max(1.0));
+                let g_parent = if s_pos == 0 {
+                    0.0
                 } else {
-                    let g_parent_slope = slope_terms
-                        .iter()
-                        .filter(|(op, _, ok)| *op < s_pos && ok == s_key)
-                        .map(|(op, _, _)| m.groups[named_lvls[*op]].n_groups as f64)
-                        .fold(0.0_f64, f64::max);
-                    let extra = (g_here - g_parent_slope).max(0.0);
-                    slope_extra_df += extra;
-                    stratum_df.insert(strat.clone(), (extra - cnt as f64).max(1.0));
+                    m.groups[named_lvls[s_pos - 1]].n_groups as f64
+                };
+                stratum_df.insert(strat.clone(), (g_here - g_parent - cnt as f64).max(1.0));
+            }
+            for (s_pos, _, s_key) in &slope_terms {
+                if *s_pos >= n_named {
+                    continue;
                 }
+                let key_pair = (*s_pos, s_key.clone());
+                let g_here = m.groups[named_lvls[*s_pos]].n_groups as f64;
+                let g_parent_slope = slope_terms
+                    .iter()
+                    .filter(|(op, _, ok)| *op < *s_pos && ok == s_key)
+                    .map(|(op, _, _)| m.groups[named_lvls[*op]].n_groups as f64)
+                    .fold(0.0_f64, f64::max);
+                let d_r = slope_dims.get(&key_pair).copied().unwrap_or(1) as f64;
+                let extra = d_r * (g_here - g_parent_slope).max(0.0);
+                slope_extra_df += extra;
+                let cnt = stratum_counts.get(&key_pair).copied().unwrap_or(0) as f64;
+                stratum_df.insert(key_pair, (extra - cnt).max(1.0));
             }
             let g_finest = if n_named > 0 {
                 m.groups[named_lvls[n_named - 1]].n_groups as f64
@@ -3544,6 +3611,234 @@ pub fn compute_mixed_blups(
         .collect();
 
     for cl in &cache.clusters {
+        if let Some(ref tree) = cl.weight_tree {
+            // Exact two-pass conditional BLUP & posterior SD solver for 3+ level weighted nested models.
+            let g_scaled: Vec<Vec<Vec<f64>>> = g_mats
+                .iter()
+                .map(|gm| gm.iter().map(|row| row.iter().map(|v| v * s2).collect()).collect())
+                .collect();
+            let lg_lvl_mats = build_lvl_lg_mats(tree, &g_scaled);
+            let n = cl.y.len();
+            let mut res = vec![0.0; n];
+            for i in 0..n {
+                let mut xb = 0.0;
+                for j in 0..beta_act.len() {
+                    xb += cl.x[i][j] * beta_act[j];
+                }
+                res[i] = cl.y[i] - xb;
+            }
+            struct NodeSol {
+                lvl_idx: usize,
+                gid: usize,
+                a_mat: Vec<Vec<f64>>,
+                d_vec: Vec<f64>,
+                s_mat: Vec<Vec<f64>>,
+                children: Vec<NodeSol>,
+            }
+            fn blup_down_up(
+                node: &MixedWeightNode,
+                tree: &MixedWeightTree,
+                cl: &ClusterData,
+                res: &[f64],
+                lg_lvl_mats: &[Vec<Vec<f64>>],
+                s2_inv: f64,
+            ) -> Option<(Vec<Vec<f64>>, NodeSol)> {
+                let lvl = node.lvl_idx;
+                let q_upto: usize = tree.lvl_q[..=lvl].iter().sum();
+                let u_q = tree.lvl_q[lvl];
+                let q_anc = q_upto - u_q;
+                let d_node = q_upto + 1; // [u_0..u_lvl, 1]
+                let a_dim = q_anc + 1;   // [u_0..u_{lvl-1}, 1]
+                let mut q_acc = vec![vec![0.0; d_node]; d_node];
+                let mut ch_sols = Vec::new();
+                if node.children.is_empty() {
+                    let mut v = vec![0.0; d_node];
+                    for &a in &node.obs {
+                        let w1 = cl.w1[a].max(1e-12);
+                        let mut off = 0usize;
+                        for l in 0..=lvl {
+                            for &zv in &tree.obs_z_by_lvl[a][l] {
+                                v[off] = zv;
+                                off += 1;
+                            }
+                        }
+                        v[q_upto] = -res[a];
+                        let sc = w1 * s2_inv;
+                        for i in 0..d_node {
+                            let vi = v[i] * sc;
+                            if vi == 0.0 { continue; }
+                            for j in i..d_node {
+                                q_acc[i][j] += vi * v[j];
+                            }
+                        }
+                    }
+                    for i in 0..d_node {
+                        for j in 0..i { q_acc[i][j] = q_acc[j][i]; }
+                    }
+                } else {
+                    for ch in &node.children {
+                        let (qc, sc) = blup_down_up(ch, tree, cl, res, lg_lvl_mats, s2_inv)?;
+                        ch_sols.push(sc);
+                        for i in 0..d_node {
+                            for j in 0..d_node { q_acc[i][j] += qc[i][j]; }
+                        }
+                    }
+                }
+                // Extract Q_uu, Q_uA, Q_AA where `1` is at index `q_upto` (NOT `q_anc`!)
+                let a_idxs: Vec<usize> = (0..q_anc).chain(std::iter::once(q_upto)).collect();
+                let mut a_mat = vec![vec![0.0; q_anc]; u_q];
+                let mut d_vec = vec![0.0; u_q];
+                let mut s_mat = vec![vec![0.0; u_q]; u_q];
+                let mut q_aa = vec![vec![0.0; a_dim]; a_dim];
+                if u_q == 0 {
+                    for i in 0..a_dim {
+                        for j in 0..a_dim { q_aa[i][j] = q_acc[a_idxs[i]][a_idxs[j]]; }
+                    }
+                } else {
+                    let lg = &lg_lvl_mats[lvl];
+                    let mut q_uu_lg = vec![vec![0.0; u_q]; u_q];
+                    for i in 0..u_q {
+                        for k in 0..u_q {
+                            let qik = q_acc[q_anc + i][q_anc + k];
+                            if qik == 0.0 { continue; }
+                            for j in 0..u_q { q_uu_lg[i][j] += qik * lg[k][j]; }
+                        }
+                    }
+                    let mut m_mat = vec![vec![0.0; u_q]; u_q];
+                    for i in 0..u_q {
+                        for j in i..u_q {
+                            let mut s = if i == j { 1.0 } else { 0.0 };
+                            for k in 0..u_q { s += lg[k][i] * q_uu_lg[k][j]; }
+                            m_mat[i][j] = s;
+                            m_mat[j][i] = s;
+                        }
+                    }
+                    let (lm, _) = chol_logdet(&m_mat)?;
+                    let m_inv = chol_inv(&lm);
+                    // B = L_G^T Q_uA (u_q x a_dim)
+                    let mut b_mat = vec![vec![0.0; a_dim]; u_q];
+                    for i in 0..u_q {
+                        for k in 0..u_q {
+                            let lki = lg[k][i];
+                            if lki == 0.0 { continue; }
+                            for j in 0..a_dim { b_mat[i][j] += lki * q_acc[q_anc + k][a_idxs[j]]; }
+                        }
+                    }
+                    let minv_b = mat_mul(&m_inv, &b_mat);
+                    let k_mat = mat_mul(lg, &minv_b);
+                    for i in 0..u_q {
+                        for j in 0..q_anc { a_mat[i][j] = -k_mat[i][j]; }
+                        d_vec[i] = -k_mat[i][q_anc];
+                    }
+                    let lg_minv = mat_mul(lg, &m_inv);
+                    s_mat = mat_mul_t_right(&lg_minv, lg);
+                    // Reduced Q_AA = Q_AA - B^T M^{-1} B
+                    for i in 0..a_dim {
+                        for j in i..a_dim {
+                            let mut sub = 0.0;
+                            for k in 0..u_q { sub += b_mat[k][i] * minv_b[k][j]; }
+                            let v = q_acc[a_idxs[i]][a_idxs[j]] - sub;
+                            q_aa[i][j] = v;
+                            q_aa[j][i] = v;
+                        }
+                    }
+                }
+                let w = node.w;
+                if (w - 1.0).abs() > 1e-15 {
+                    for row in &mut q_aa {
+                        for v in row.iter_mut() { *v *= w; }
+                    }
+                }
+                Some((
+                    q_aa,
+                    NodeSol {
+                        lvl_idx: lvl,
+                        gid: node.gid,
+                        a_mat,
+                        d_vec,
+                        s_mat,
+                        children: ch_sols,
+                    },
+                ))
+            }
+            fn blup_propagate(
+                sol: &NodeSol,
+                mu_anc: &[f64],
+                sig_anc: &[Vec<f64>],
+                out: &mut HashMap<(usize, usize), (Vec<f64>, Vec<f64>)>,
+            ) {
+                let q_anc = mu_anc.len();
+                let u_q = sol.d_vec.len();
+                let mut mu_u = sol.d_vec.clone();
+                for i in 0..u_q {
+                    for j in 0..q_anc { mu_u[i] += sol.a_mat[i][j] * mu_anc[j]; }
+                }
+                let a_sig = mat_mul(&sol.a_mat, sig_anc);
+                let mut sig_uu = sol.s_mat.clone();
+                for i in 0..u_q {
+                    for j in 0..u_q {
+                        let mut s = 0.0;
+                        for k in 0..q_anc { s += a_sig[i][k] * sol.a_mat[j][k]; }
+                        sig_uu[i][j] += s;
+                    }
+                }
+                let se_u: Vec<f64> = (0..u_q).map(|i| sig_uu[i][i].max(0.0).sqrt()).collect();
+                out.insert((sol.lvl_idx, sol.gid), (mu_u.clone(), se_u));
+                if !sol.children.is_empty() {
+                    let q_new = q_anc + u_q;
+                    let mut mu_next = Vec::with_capacity(q_new);
+                    mu_next.extend_from_slice(mu_anc);
+                    mu_next.extend_from_slice(&mu_u);
+                    let mut sig_next = vec![vec![0.0; q_new]; q_new];
+                    for i in 0..q_anc {
+                        for j in 0..q_anc { sig_next[i][j] = sig_anc[i][j]; }
+                    }
+                    for i in 0..u_q {
+                        for j in 0..q_anc {
+                            let c = a_sig[i][j];
+                            sig_next[q_anc + i][j] = c;
+                            sig_next[j][q_anc + i] = c;
+                        }
+                        for j in 0..u_q { sig_next[q_anc + i][q_anc + j] = sig_uu[i][j]; }
+                    }
+                    for ch in &sol.children {
+                        blup_propagate(ch, &mu_next, &sig_next, out);
+                    }
+                }
+            }
+            if let Some((_, root_sol)) = blup_down_up(&tree.root, tree, cl, &res, &lg_lvl_mats, 1.0 / s2.max(1e-18)) {
+                let mut node_res: HashMap<(usize, usize), (Vec<f64>, Vec<f64>)> = HashMap::new();
+                blup_propagate(&root_sol, &[], &[], &mut node_res);
+                let mut eq_off = vec![0usize; n_eq];
+                let mut eq_lvl = vec![0usize; n_eq];
+                for (li, eqs) in tree.lvl_eq_idxs.iter().enumerate() {
+                    let mut off = 0usize;
+                    for &ei in eqs {
+                        eq_lvl[ei] = li;
+                        eq_off[ei] = off;
+                        off += cache.re_layouts[ei].q;
+                    }
+                }
+                for blk in &cl.re_blocks {
+                    let li = eq_lvl[blk.eq_idx];
+                    let off = eq_off[blk.eq_idx];
+                    let bq = blk.q;
+                    for sg in &blk.sub_groups {
+                        let local_a = sg.local_rows[0];
+                        let loc_i = cl.local_idx[local_a];
+                        let gid = m.row_group_ids[li][loc_i];
+                        if let Some((mu_l, se_l)) = node_res.get(&(li, gid)) {
+                            blups[blk.eq_idx].push(mu_l[off..off + bq].to_vec());
+                            ses[blk.eq_idx].push(se_l[off..off + bq].to_vec());
+                        } else {
+                            blups[blk.eq_idx].push(vec![0.0; bq]);
+                            ses[blk.eq_idx].push(vec![0.0; bq]);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let n = cl.y.len();
         let mut r_mat = build_cluster_r(cl, &cache.res_layout, &cache.theta_opt, &cache.spatial_metric);
         if cache.res_layout.has_common_scale {
@@ -3959,11 +4254,33 @@ pub fn predict_mixed(
                     1.0
                 };
                 if let Some(yc) = live_y_col {
-                    let live_w1_col = m
+                    let mut in_sample_w1: HashMap<usize, f64> = HashMap::new();
+                    for cl in &cache.clusters {
+                        for (a, &orig_r) in cl.rows.iter().enumerate() {
+                            if let Some(&w) = cl.w1.get(a) {
+                                in_sample_w1.insert(orig_r, w);
+                            }
+                        }
+                    }
+                    let w1_expr_opt = m
                         .wexp
                         .as_deref()
-                        .map(|we| we.trim().trim_start_matches('=').trim())
-                        .and_then(|wn| dataset.column_index(wn).ok());
+                        .map(|we| we.trim().trim_start_matches('=').trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    let eval_live_w1 = |r: usize| -> f64 {
+                        if let Some(&w) = in_sample_w1.get(&r) {
+                            return w.max(1e-15);
+                        }
+                        if let Some(ref wexpr) = w1_expr_opt {
+                            let env = crate::expression::EvalEnv::row(dataset, r, "", std::path::Path::new("."));
+                            if let Ok(Cell::Number(v)) = crate::expression::evaluate(wexpr, &env) {
+                                if v.is_finite() && v > 0.0 {
+                                    return v;
+                                }
+                            }
+                        }
+                        1.0
+                    };
                     if is_diag_r && cache.res_layout.n_by <= 1 {
                         let sd_e = if cache.res_layout.explicit_scale_param {
                             cache.theta_opt[cache.res_layout.offset + cache.res_layout.n_params - 1]
@@ -3974,10 +4291,7 @@ pub fn predict_mixed(
                         };
                         for r in 0..n_total {
                             if let (Some(y), Some(xb), Some(zv)) = (dataset.rows[r][yc].as_number(), eval_xb(r), zu[r]) {
-                                let w1 = live_w1_col
-                                    .and_then(|wc| dataset.rows[r][wc].as_number())
-                                    .unwrap_or(1.0)
-                                    .max(1e-15);
+                                let w1 = eval_live_w1(r);
                                 vals[r] = Some((y - xb - zv) * w1.sqrt() / sd_e);
                             }
                         }
@@ -4031,12 +4345,7 @@ pub fn predict_mixed(
                             let n = live_rows.len();
                             let w1_vec: Vec<f64> = live_rows
                                 .iter()
-                                .map(|&r| {
-                                    live_w1_col
-                                        .and_then(|wc| dataset.rows[r][wc].as_number())
-                                        .unwrap_or(1.0)
-                                        .max(1e-15)
-                                })
+                                .map(|&r| eval_live_w1(r))
                                 .collect();
                             let raw_r: Vec<f64> = live_rows
                                 .iter()
@@ -4813,6 +5122,24 @@ pub fn fit_mixed_model(
         }
     }
 
+    // Reject iweight on mixed, and reject reml with vce(robust|cluster|svy) or weights
+    if matches!(parsed.fe_weight.as_ref().map(|(wt, _)| wt.as_str()), Some("iweight"))
+        || parsed.re_levels.iter().any(|sp| sp.iweight.is_some())
+    {
+        return Err(rc_err(101, "iweights not allowed with mixed"));
+    }
+    let any_weight_present = parsed.fe_weight.is_some()
+        || re_weights_by_eq.iter().any(|o| o.is_some())
+        || is_svy;
+    if parsed.reml {
+        if is_svy || matches!(parsed.vce, MeVce::Robust | MeVce::Cluster) {
+            return Err(rc_err(198, "vce(robust/cluster) not allowed with reml"));
+        }
+        if any_weight_present {
+            return Err(rc_err(198, "weights not allowed with reml"));
+        }
+    }
+
     // Weight-type consistency validation across all levels
     let mut wtype_set: Option<&str> = None;
     if let Some((ref wt, _)) = parsed.fe_weight {
@@ -4969,9 +5296,15 @@ pub fn fit_mixed_model(
         } else {
             1.0
         };
-        // Apply `pwscale(size|effective|gk)` for 2-level pweights
-        let (w1, w2) = if is_pweight && has_w1 && has_w2 {
-            match parsed.pwscale.unwrap_or(PwScale::Size) {
+        // Apply `pwscale(size|effective|gk)` only when explicitly specified on 2-level pweights
+        let (w1, w2) = if let Some(pws) = parsed.pwscale {
+            if is_crossed || ivars.len() != 1 || !is_pweight || !has_w1 || !has_w2 {
+                return Err(rc_err(
+                    198,
+                    "pwscale() is only allowed for two-level models with pweights",
+                ));
+            }
+            match pws {
                 PwScale::Size => {
                     let s: f64 = raw_w1.iter().sum();
                     let scale = n as f64 / s.max(1e-15);
@@ -4984,8 +5317,6 @@ pub fn fit_mixed_model(
                     (raw_w1.iter().map(|v| v * scale).collect(), raw_w2)
                 }
                 PwScale::Gk => {
-                    // Graubard & Korn (1996): level-2 weight is cluster average of w_i|j * w_j,
-                    // level-1 weights are set to 1 everywhere (memixed.txt lines 2779-2783).
                     let s: f64 = raw_w1.iter().sum();
                     let mean_wij = (s / n as f64) * raw_w2;
                     (vec![1.0; n], mean_wij)
@@ -5418,7 +5749,50 @@ pub fn fit_mixed_model(
 
     let n_by = by_labels.len().max(1);
     let n_t = t_levels.len().max(1);
-    let rcov = &parsed.residual_cov;
+    let rcov_raw = &parsed.residual_cov;
+    // Validate integer t() for ar/ma/toeplitz
+    if matches!(
+        rcov_raw.cov_type,
+        ResidualCovType::Ar(_) | ResidualCovType::Ma(_) | ResidualCovType::Toeplitz(_)
+    ) {
+        if let Some(tc) = t_col {
+            for &r in &sample_rows {
+                if let Some(tv) = dataset.rows[r][tc].as_number() {
+                    if (tv - tv.round()).abs() > 1e-9 {
+                        return Err(rc_err(
+                            459,
+                            "time variable must take integer values for ar/ma/toeplitz residuals",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    // Resolve default orders for banded and toeplitz
+    let resolved_res_cov = match rcov_raw.cov_type {
+        ResidualCovType::Banded(None) => ResidualCovType::Banded(Some(n_t.saturating_sub(1))),
+        ResidualCovType::Toeplitz(None) => {
+            let mut max_lag = 1usize;
+            for cl in &clusters {
+                if let Some(ref tv) = cl.t_vals {
+                    for i in 0..tv.len() {
+                        for j in (i + 1)..tv.len() {
+                            if let Some(ref pids) = cl.res_panel_ids {
+                                if pids[i] != pids[j] { continue; }
+                            }
+                            let d = (tv[i] - tv[j]).abs().round() as usize;
+                            if d > max_lag { max_lag = d; }
+                        }
+                    }
+                }
+            }
+            ResidualCovType::Toeplitz(Some(max_lag))
+        }
+        ref other => other.clone(),
+    };
+    let mut rcov_owned = rcov_raw.clone();
+    rcov_owned.cov_type = resolved_res_cov;
+    let rcov = &rcov_owned;
     let has_fixed_re = re_layouts
         .iter()
         .any(|l| matches!(l.cov_type, ReCovType::Fixed(_)));
@@ -5435,14 +5809,15 @@ pub fn fit_mixed_model(
         ResidualCovType::Ar(p) => *p,
         ResidualCovType::Ma(q) => *q,
         ResidualCovType::Unstructured => n_t * (n_t + 1) / 2,
-        ResidualCovType::Banded(k) => {
+        ResidualCovType::Banded(k_opt) => {
+            let k = k_opt.unwrap_or(n_t.saturating_sub(1));
             let mut cnt = n_t;
-            for d in 1..=(*k).min(n_t.saturating_sub(1)) {
+            for d in 1..=k.min(n_t.saturating_sub(1)) {
                 cnt += n_t - d;
             }
             cnt
         }
-        ResidualCovType::Toeplitz(k) => *k,
+        ResidualCovType::Toeplitz(k_opt) => k_opt.unwrap_or(1),
         ResidualCovType::SpExponential
         | ResidualCovType::SpGaussian
         | ResidualCovType::SpSpherical
@@ -5486,8 +5861,8 @@ pub fn fit_mixed_model(
             theta_init.extend(std::iter::repeat_n(init_lns, n_t));
             theta_init.extend(std::iter::repeat_n(0.0, res_n_params.saturating_sub(n_t)));
         }
-        ResidualCovType::Toeplitz(k) => {
-            theta_init.extend(std::iter::repeat_n(0.0, *k));
+        ResidualCovType::Toeplitz(k_opt) => {
+            theta_init.extend(std::iter::repeat_n(0.0, k_opt.unwrap_or(1)));
         }
         ResidualCovType::Exponential => theta_init.push(logit_clamped(0.5)),
         ResidualCovType::SpExponential
@@ -6400,8 +6775,9 @@ pub fn fit_mixed_model(
             r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
             r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
         }
-        ResidualCovType::Toeplitz(order) => {
-            for k in 0..*order {
+        ResidualCovType::Toeplitz(order_opt) => {
+            let order = order_opt.unwrap_or(1);
+            for k in 0..order {
                 let bi = res_b_idxs[k];
                 let atr = b_full[bi];
                 let se_a = vcov[bi][bi].max(0.0).sqrt();
@@ -6413,7 +6789,7 @@ pub fn fit_mixed_model(
                 r_lo.push((atr - z_crit * se_a).tanh());
                 r_hi.push((atr + z_crit * se_a).tanh());
             }
-            let bi = res_b_idxs[*order];
+            let bi = res_b_idxs[order];
             let lns = b_full[bi];
             let se_lns = vcov[bi][bi].max(0.0).sqrt();
             let var = (2.0 * lns).exp();
@@ -6424,8 +6800,9 @@ pub fn fit_mixed_model(
             r_lo.push((2.0 * (lns - z_crit * se_lns)).exp());
             r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
         }
-        ResidualCovType::Banded(order) => {
+        ResidualCovType::Banded(order_opt) => {
             let nt = rl.n_t;
+            let order = order_opt.unwrap_or(nt.saturating_sub(1));
             let mut fc = vec![vec![0.0; nt]; nt];
             for i in 0..nt {
                 let bi = res_b_idxs[i];
@@ -6442,7 +6819,7 @@ pub fn fit_mixed_model(
                 r_hi.push((2.0 * (lns + z_crit * se_lns)).exp());
             }
             let mut k_off = nt;
-            for d in 1..=(*order).min(nt.saturating_sub(1)) {
+            for d in 1..=order.min(nt.saturating_sub(1)) {
                 for i in 0..(nt - d) {
                     if k_off >= res_b_idxs.len() {
                         break;
@@ -6629,7 +7006,12 @@ pub fn fit_mixed_model(
                 sp_set.insert((sk, pk));
             }
             let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
-            let b = re_w2_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+            let mut b = 1.0_f64;
+            for rw_opt in re_weights_by_eq {
+                if let Some(rw) = rw_opt {
+                    b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
+                }
+            }
             pop += a * b;
         }
         let ns = strata_set.len().max(1);
@@ -6648,7 +7030,12 @@ pub fn fit_mixed_model(
                 .iter()
                 .map(|&r| {
                     let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
-                    let b = re_w2_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
+                    let mut b = 1.0_f64;
+                    for rw_opt in re_weights_by_eq {
+                        if let Some(rw) = rw_opt {
+                            b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
+                        }
+                    }
                     a * b
                 })
                 .sum();

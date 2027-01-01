@@ -189,8 +189,27 @@ pub fn parse_residuals_opt(spec: &str) -> Result<ResidualCovSpec, String> {
             }
             ResidualCovType::Unstructured
         }
-        "ba" | "ban" | "band" | "banded" => ResidualCovType::Banded(parse_order(0, "banded")?),
-        "to" | "toe" | "toep" | "toeplitz" => ResidualCovType::Toeplitz(parse_order(1, "toeplitz")?),
+        "ba" | "ban" | "band" | "banded" => ResidualCovType::Banded(match order_tok {
+            None => None,
+            Some(tok) => {
+                let ord = tok
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid banded order '{tok}'")))?;
+                Some(ord)
+            }
+        }),
+        "to" | "toe" | "toep" | "toeplitz" => ResidualCovType::Toeplitz(match order_tok {
+            None => None,
+            Some(tok) => {
+                let ord = tok
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid toeplitz order '{tok}'")))?;
+                if ord < 1 {
+                    return Err(rc_err(198, "toeplitz order must be at least 1"));
+                }
+                Some(ord)
+            }
+        }),
         "exp" | "expo" | "exponential" => ResidualCovType::Exponential,
         "spexp" | "spexponential" | "sp_exponential" => ResidualCovType::SpExponential,
         "sppow" | "sppower" | "sp_power" => ResidualCovType::SpPower,
@@ -250,6 +269,7 @@ pub fn parse_residuals_opt(spec: &str) -> Result<ResidualCovSpec, String> {
                 "euclideansquared" | "l2squared" => SpatialMetric::EuclideanSquared,
                 "l1" | "manhattan" => SpatialMetric::L1,
                 "greatcircle" | "gc" | "geodesic" => SpatialMetric::GreatCircle,
+                "maximum" | "max" | "linf" | "chebyshev" => SpatialMetric::Maximum,
                 other => return Err(rc_err(198, format!("metric({other}) not allowed"))),
             };
         } else if let Some(v) = parse_paren_option(&opt, &["initrange"]) {
@@ -592,6 +612,12 @@ pub fn parse_me_command(
             apply_global_opts(&mut parsed, &joined)?;
         }
 
+        if r_var.is_some() && !matches!(cov_type, ReCovType::Identity | ReCovType::Exchangeable) {
+            return Err(rc_err(
+                198,
+                "R.varname only allows covariance(identity) or covariance(exchangeable)",
+            ));
+        }
         parsed.re_levels.push(ReLevelSpec {
             level_var,
             is_all,
@@ -608,12 +634,17 @@ pub fn parse_me_command(
 
     if matches!(
         parsed.residual_cov.cov_type,
-        ResidualCovType::Unstructured | ResidualCovType::Banded(_)
+        ResidualCovType::Unstructured
+            | ResidualCovType::Banded(_)
+            | ResidualCovType::Ar(_)
+            | ResidualCovType::Ma(_)
+            | ResidualCovType::Toeplitz(_)
+            | ResidualCovType::Exponential
     ) && parsed.residual_cov.t_var.is_none()
     {
         return Err(rc_err(
             198,
-            "residuals(unstructured/banded) requires t(varname)",
+            "specified residuals() structure requires t(varname)",
         ));
     }
     if parsed.residual_cov.cov_type.is_spatial() && parsed.residual_cov.coordinates.is_empty() {
@@ -717,6 +748,22 @@ pub fn parse_me_command(
         } else {
             IntMethod::Mvaghermite
         });
+    }
+    if matches!(
+        parsed.int_method,
+        Some(IntMethod::Pcaghermite | IntMethod::Pclaplace)
+    ) {
+        let ok = matches!(
+            (parsed.family, parsed.link),
+            (MeFamily::Bernoulli | MeFamily::Binomial, MeLink::Logit)
+                | (MeFamily::Poisson, MeLink::Log)
+        );
+        if !ok {
+            return Err(rc_err(
+                198,
+                "intmethod(pcaghermite/pclaplace) only allowed with logit or poisson models",
+            ));
+        }
     }
 
     Ok(parsed)

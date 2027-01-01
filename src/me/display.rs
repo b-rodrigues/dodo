@@ -426,7 +426,7 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 ));
                 out.push_str("---------------+-------------------------------------------\n");
             }
-        } else {
+        } else if show_ci {
             if use_t {
                 out.push_str(&format!(
                     "{:>14} | {:>11} {:>10} {:>7}  [{}% conf. interval]\n",
@@ -440,6 +440,18 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 ));
                 out.push_str("---------------+------------------------------------------------\n");
             }
+        } else if use_t {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10} {:>7}\n",
+                dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err."), "df"
+            ));
+            out.push_str("---------------+-------------------------------\n");
+        } else {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10}\n",
+                dep_hdr, coef_hdr, se_hdr.lines().last().unwrap_or("Std. err.")
+            ));
+            out.push_str("---------------+-----------------------\n");
         }
 
         // Pre-count how many non-omitted main-effect rows share each factor variable name
@@ -558,7 +570,7 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         z,
                         p,
                     ));
-                } else {
+                } else if show_ci {
                     out.push_str(&format!(
                         "{:>14} | {} {}  {} {}\n",
                         display_nm,
@@ -566,6 +578,13 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                         fmt_stata_num(ese, 10),
                         fmt_stata_num(lo, 11),
                         fmt_stata_num(hi, 11)
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "{:>14} | {} {}\n",
+                        display_nm,
+                        fmt_stata_num(eb, 11),
+                        fmt_stata_num(ese, 10),
                     ));
                 }
             } else {
@@ -621,24 +640,41 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                             pval,
                         ));
                     }
+                } else if show_ci {
+                    if use_t {
+                        out.push_str(&format!(
+                            "{:>14} | {} {} {:>7.1}  {} {}\n",
+                            display_nm,
+                            fmt_stata_num(b_raw, 11),
+                            fmt_stata_num(se_raw, 10),
+                            df_val,
+                            fmt_stata_num(lo, 11),
+                            fmt_stata_num(hi, 11)
+                        ));
+                    } else {
+                        out.push_str(&format!(
+                            "{:>14} | {} {}  {} {}\n",
+                            display_nm,
+                            fmt_stata_num(b_raw, 11),
+                            fmt_stata_num(se_raw, 10),
+                            fmt_stata_num(lo, 11),
+                            fmt_stata_num(hi, 11)
+                        ));
+                    }
                 } else if use_t {
                     out.push_str(&format!(
-                        "{:>14} | {} {} {:>7.1}  {} {}\n",
+                        "{:>14} | {} {} {:>7.1}\n",
                         display_nm,
                         fmt_stata_num(b_raw, 11),
                         fmt_stata_num(se_raw, 10),
                         df_val,
-                        fmt_stata_num(lo, 11),
-                        fmt_stata_num(hi, 11)
                     ));
                 } else {
                     out.push_str(&format!(
-                        "{:>14} | {} {}  {} {}\n",
+                        "{:>14} | {} {}\n",
                         display_nm,
                         fmt_stata_num(b_raw, 11),
                         fmt_stata_num(se_raw, 10),
-                        fmt_stata_num(lo, 11),
-                        fmt_stata_num(hi, 11)
                     ));
                 }
             }
@@ -732,6 +768,34 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 }
                 format!("_b[{fallback}]")
             };
+            let recompute_param_ci = |bi_opt: Option<usize>, est: f64, se: f64, lbl: &str, c_lo: f64, c_hi: f64| -> (f64, f64) {
+                if !se.is_finite() {
+                    return (c_lo, c_hi);
+                }
+                if let Some(bi) = bi_opt {
+                    if let (Some(&bv), Some(row)) = (m.b.get(bi), m.vcov.get(bi)) {
+                        let se_b = row.get(bi).copied().unwrap_or(0.0).max(0.0).sqrt();
+                        if se_b > 0.0 && bv.is_finite() {
+                            let bn = m.b_names.get(bi).map(|s| s.as_str()).unwrap_or("").to_ascii_lowercase();
+                            let ll = lbl.to_ascii_lowercase();
+                            if ll.starts_with("var(") || ll == "sigma2" {
+                                return ((2.0 * (bv - z_crit * se_b)).exp(), (2.0 * (bv + z_crit * se_b)).exp());
+                            } else if ll.starts_with("sd(") || ll == "sigma" || ll == "phi" || ll == "range" || ll == "const" || bn.starts_with("ln") {
+                                return ((bv - z_crit * se_b).exp(), (bv + z_crit * se_b).exp());
+                            } else if bn == "logitrho" || bn == "logit" || (ll == "rho" && m.cmd == MeCommand::Mixed && m.resid.as_ref().is_some_and(|r| matches!(r.spec.cov_type, crate::me::ResidualCovType::Exponential | crate::me::ResidualCovType::SpPower))) {
+                                let lo = 1.0 / (1.0 + (-(bv - z_crit * se_b)).exp());
+                                let hi = 1.0 / (1.0 + (-(bv + z_crit * se_b)).exp());
+                                return (lo, hi);
+                            } else if bn.starts_with("ath") || bn.starts_with("atr") || ll == "rho" || ll == "corr" || ll.starts_with("corr(") {
+                                return ((bv - z_crit * se_b).tanh(), (bv + z_crit * se_b).tanh());
+                            } else if !ll.starts_with("cov(") {
+                                return (bv - z_crit * se_b, bv + z_crit * se_b);
+                            }
+                        }
+                    }
+                }
+                (est - z_crit * se, est + z_crit * se)
+            };
             for blk in &m.re_covs {
                 if m.cmd == MeCommand::Mixed {
                     out.push_str(&format!("{}: {}\n", blk.label, blk.cov_type.label()));
@@ -742,8 +806,14 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                     let lbl = &blk.param_labels[i];
                     let est = blk.param_ests[i];
                     let se = blk.param_ses[i];
-                    let lo = blk.param_ci_lo[i];
-                    let hi = blk.param_ci_hi[i];
+                    let (lo, hi) = recompute_param_ci(
+                        blk.b_indices.get(i).copied(),
+                        est,
+                        se,
+                        lbl,
+                        blk.param_ci_lo[i],
+                        blk.param_ci_hi[i],
+                    );
                     let is_cov = lbl.starts_with("cov(") || lbl.starts_with("corr(");
                     if !m.show_variance && !is_cov {
                         let sd = est.max(0.0).sqrt();
@@ -798,8 +868,14 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                     let lbl = &res.param_labels[i];
                     let est = res.param_ests[i];
                     let se = res.param_ses[i];
-                    let lo = res.param_ci_lo[i];
-                    let hi = res.param_ci_hi[i];
+                    let (lo, hi) = recompute_param_ci(
+                        res.b_indices.get(i).copied(),
+                        est,
+                        se,
+                        lbl,
+                        res.param_ci_lo[i],
+                        res.param_ci_hi[i],
+                    );
                     if !m.show_variance && (lbl.starts_with("var(") || lbl == "sigma2") {
                         let sd = est.max(0.0).sqrt();
                         let sd_se = if sd > 0.0 { se / (2.0 * sd) } else { 0.0 };
@@ -875,6 +951,8 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
             }
         }
     } else if !m.notable && m.estmetric {
+        let show_p = !m.coeflegend && !m.nopvalues;
+        let show_ci = !m.coeflegend && !m.noci;
         out.push('\n');
         let se_hdr = if m.vce == MeVce::Robust || m.vce == MeVce::Cluster {
             "Robust std. err."
@@ -887,12 +965,27 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
         if m.coeflegend {
             out.push_str(&format!("{:>14} | {:>11}  Legend\n", "", "Coefficient"));
             out.push_str("---------------+----------------------------------------------------------------\n");
-        } else {
+        } else if show_p && show_ci {
             out.push_str(&format!(
                 "{:>14} | {:>11} {:>10} {:>7} {:>7}  [{}% conf. interval]\n",
                 "", "Coefficient", se_hdr, stat_hdr, p_hdr, level_lbl
             ));
             out.push_str("---------------+----------------------------------------------------------------\n");
+        } else if show_p {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10} {:>7} {:>7}\n",
+                "", "Coefficient", se_hdr, stat_hdr, p_hdr
+            ));
+            out.push_str("---------------+-------------------------------------------\n");
+        } else if show_ci {
+            out.push_str(&format!(
+                "{:>14} | {:>11} {:>10}  [{}% conf. interval]\n",
+                "", "Coefficient", se_hdr, level_lbl
+            ));
+            out.push_str("---------------+------------------------------------------------\n");
+        } else {
+            out.push_str(&format!("{:>14} | {:>11} {:>10}\n", "", "Coefficient", se_hdr));
+            out.push_str("---------------+-----------------------\n");
         }
         let mut cur_eq: Option<String> = None;
         for bi in 0..m.b.len() {
@@ -925,16 +1018,43 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                 };
                 let lo = b_raw - crit * se_raw;
                 let hi = b_raw + crit * se_raw;
-                out.push_str(&format!(
-                    "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
-                    nm,
-                    fmt_stata_num(b_raw, 11),
-                    fmt_stata_num(se_raw, 10),
-                    stat,
-                    p,
-                    fmt_stata_num(lo, 11),
-                    fmt_stata_num(hi, 11),
-                ));
+                if show_p && show_ci {
+                    out.push_str(&format!(
+                        "{:>14} | {} {} {:>7.2} {:>7.3}  {} {}\n",
+                        nm,
+                        fmt_stata_num(b_raw, 11),
+                        fmt_stata_num(se_raw, 10),
+                        stat,
+                        p,
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11),
+                    ));
+                } else if show_p {
+                    out.push_str(&format!(
+                        "{:>14} | {} {} {:>7.2} {:>7.3}\n",
+                        nm,
+                        fmt_stata_num(b_raw, 11),
+                        fmt_stata_num(se_raw, 10),
+                        stat,
+                        p,
+                    ));
+                } else if show_ci {
+                    out.push_str(&format!(
+                        "{:>14} | {} {}  {} {}\n",
+                        nm,
+                        fmt_stata_num(b_raw, 11),
+                        fmt_stata_num(se_raw, 10),
+                        fmt_stata_num(lo, 11),
+                        fmt_stata_num(hi, 11),
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "{:>14} | {} {}\n",
+                        nm,
+                        fmt_stata_num(b_raw, 11),
+                        fmt_stata_num(se_raw, 10),
+                    ));
+                }
             }
         }
         out.push_str("--------------------------------------------------------------------------------\n");

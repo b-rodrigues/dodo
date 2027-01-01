@@ -91,6 +91,9 @@ pub struct GlmmReLayout {
     pub n_params: usize,
     /// Fixed covariance matrix for `cov(fixed(mat))`
     pub fixed_cov: Option<Vec<Vec<f64>>>,
+    /// Free entry pattern for `cov(fixed(mat))` with `.` entries
+    pub pattern_mat: Option<Vec<Vec<i32>>>,
+    pub pattern_map: Vec<i32>,
     /// For crossed models: list of global column ranges `(start, len)` belonging to this equation
     pub crossed_ranges: Vec<(usize, usize)>,
     /// For crossed models: group key string corresponding to each `sg_id` in `crossed_ranges`
@@ -1254,15 +1257,34 @@ fn unpack_glmm_re_cov(lay: &GlmmReLayout, theta_re: &[f64]) -> Vec<Vec<f64>> {
             mat_mul_t_right(&l, &l)
         }
         ReCovType::Fixed(_) => {
-            if let Some(ref fm) = lay.fixed_cov {
+            let mut g = if let Some(ref fm) = lay.fixed_cov {
                 fm.clone()
             } else {
-                let mut g = vec![vec![0.0; q]; q];
+                let mut id = vec![vec![0.0; q]; q];
                 for i in 0..q {
-                    g[i][i] = 1.0;
+                    id[i][i] = 1.0;
                 }
-                g
+                id
+            };
+            if let Some(ref pm) = lay.pattern_mat {
+                for i in 0..q {
+                    for j in i..q {
+                        let code = pm[i][j];
+                        if code != 0 {
+                            if let Some(pos) = lay.pattern_map.iter().position(|&c| c == code) {
+                                let v = if i == j {
+                                    (2.0 * slice[pos].clamp(-16.0, 16.0)).exp()
+                                } else {
+                                    slice[pos]
+                                };
+                                g[i][j] = v;
+                                g[j][i] = v;
+                            }
+                        }
+                    }
+                }
             }
+            g
         }
         _ => {
             let mut g = vec![vec![0.0; q]; q];
@@ -1306,7 +1328,7 @@ fn build_lvl_flat_grids(
     lvl_eqs: &[Vec<usize>],
     gh_nodes: &[f64],
     gh_weights: &[f64],
-) -> Vec<FlatQuadGrid> {
+) -> Result<Vec<FlatQuadGrid>, String> {
     lvl_eqs
         .iter()
         .map(|eqs| {
@@ -1365,34 +1387,36 @@ fn glmm_n_threads(cache: &GlmmCache) -> usize {
 }
 
 /// Build flat row-major tensor-product quadrature grid in `q` dimensions.
-fn tensor_flat_quad_grid(nodes_1d: &[f64], weights_1d: &[f64], q: usize) -> FlatQuadGrid {
+fn tensor_flat_quad_grid(nodes_1d: &[f64], weights_1d: &[f64], q: usize) -> Result<FlatQuadGrid, String> {
     if q == 0 {
-        return FlatQuadGrid {
+        return Ok(FlatQuadGrid {
             n_pts: 1,
             nodes: Vec::new(),
             log_w_adj: vec![0.0],
             log_w: vec![0.0],
-        };
+        });
     }
-    let n = nodes_1d.len();
-    // Cap effective per-dimension points for q >= 3 to avoid combinatorial blowup
-    let (n1, w1) = if q >= 3 && n > 5 {
-        gauss_hermite_prob(5)
-    } else {
-        (nodes_1d.to_vec(), weights_1d.to_vec())
-    };
-    let n_eff = n1.len();
-    let total = n_eff.pow(q as u32);
+    let n_eff = nodes_1d.len();
+    const MAX_QUAD_PTS: usize = 100_000;
+    let total = n_eff
+        .checked_pow(q as u32)
+        .filter(|&t| t <= MAX_QUAD_PTS)
+        .ok_or_else(|| {
+            rc_err(
+                498,
+                "too many quadrature points; specify fewer intpoints() or intmethod(laplace)",
+            )
+        })?;
     let mut nodes = Vec::with_capacity(total * q);
     let mut log_w_adj = Vec::with_capacity(total);
     let mut log_w = Vec::with_capacity(total);
-    let lw1: Vec<f64> = w1.iter().map(|w| w.ln()).collect();
+    let lw1: Vec<f64> = weights_1d.iter().map(|w| w.ln()).collect();
     let mut idx = vec![0usize; q];
     for _ in 0..total {
         let mut lw = 0.0;
         let mut norm2 = 0.0;
         for d in 0..q {
-            let z = n1[idx[d]];
+            let z = nodes_1d[idx[d]];
             nodes.push(z);
             lw += lw1[idx[d]];
             norm2 += z * z;
@@ -1407,12 +1431,12 @@ fn tensor_flat_quad_grid(nodes_1d: &[f64], weights_1d: &[f64], q: usize) -> Flat
             idx[d] = 0;
         }
     }
-    FlatQuadGrid {
+    Ok(FlatQuadGrid {
         n_pts: total,
         nodes,
         log_w_adj,
         log_w,
-    }
+    })
 }
 
 /// Find posterior mode `alpha_hat` and Hessian `H` for a leaf node given fixed outer `eta_outer`
@@ -1543,15 +1567,6 @@ fn eval_node_loglik(
                 id[i][i] = 1.0;
             }
             (vec![0.0; q], id, 0.0)
-        } else if method == IntMethod::Mcaghermite || method == IntMethod::Pcaghermite {
-            let mut c = vec![vec![0.0; q]; q];
-            let mut ld = 0.0;
-            for i in 0..q {
-                let s = 1.0 / hess[i][i].max(1e-12).sqrt();
-                c[i][i] = s;
-                ld += s.ln();
-            }
-            (alpha_hat, c, ld)
         } else {
             let (lh, _) = chol_logdet(&hess)?;
             let linv = invert_lower(&lh);
@@ -2431,16 +2446,7 @@ fn freeze_single_leaf(
         init_alpha,
     );
 
-    let (mut mu, mut c_mat, mut ld_c) = if method == IntMethod::Mcaghermite || method == IntMethod::Pcaghermite {
-        let mut c = vec![vec![0.0; q]; q];
-        let mut ld = 0.0;
-        for i in 0..q {
-            let s = 1.0 / hess[i][i].max(1e-12).sqrt();
-            c[i][i] = s;
-            ld += s.ln();
-        }
-        (alpha_hat, c, ld)
-    } else {
+    let (mut mu, mut c_mat, mut ld_c) = {
         let (lh, _) = chol_logdet(&hess)?;
         let linv = invert_lower(&lh);
         let mut c = vec![vec![0.0; q]; q];
@@ -5347,7 +5353,61 @@ pub fn fit_glmm_model(
         }
     }
 
-    // Build `obs` list + RE layouts
+    let parse_fixed_glmm = |mname: &str, q: usize| -> Result<(usize, Option<Vec<Vec<f64>>>, Option<Vec<Vec<i32>>>, Vec<i32>), String> {
+        let mat = matrices
+            .get(mname)
+            .or_else(|| matrices.get(&mname.to_ascii_lowercase()))
+            .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
+        if mat.rows != q || mat.cols != q {
+            return Err(rc_err(503, format!("matrix {mname} must be {q}x{q}")));
+        }
+        let mut fm = vec![vec![0.0; q]; q];
+        let mut pm = vec![vec![0i32; q]; q];
+        let mut codes = Vec::new();
+        let mut next_free = -1i32;
+        for r in 0..q {
+            for c in r..q {
+                let vij = mat.get(r, c);
+                let vji = mat.get(c, r);
+                let val = if r == c {
+                    vij
+                } else if !vij.is_finite() || !vji.is_finite() {
+                    if vij.is_finite() && vij != 0.0 {
+                        vij
+                    } else if vji.is_finite() && vji != 0.0 {
+                        vji
+                    } else {
+                        f64::NAN
+                    }
+                } else if vji != 0.0 {
+                    vji
+                } else {
+                    vij
+                };
+                if val.is_finite() {
+                    fm[r][c] = val;
+                    fm[c][r] = val;
+                } else {
+                    let code = next_free;
+                    next_free -= 1;
+                    pm[r][c] = code;
+                    pm[c][r] = code;
+                    codes.push(code);
+                }
+            }
+        }
+        if codes.is_empty() {
+            let mut sym = fm.clone();
+            symmetrize(&mut sym);
+            let (evals, _) = jacobi_eigen_symmetric(&sym);
+            if evals.iter().any(|&e| e < -1e-10) {
+                return Err(rc_err(506, format!("matrix {mname} is not positive semidefinite")));
+            }
+            Ok((0, Some(fm), None, Vec::new()))
+        } else {
+            Ok((codes.len(), Some(fm), Some(pm), codes))
+        }
+    };
     let n_eq = parsed.re_levels.len();
     let mut obs_eq_sg_ids: Vec<Vec<usize>> = vec![vec![0; n_obs]; n_eq];
     let mut total_sg_per_eq: Vec<usize> = vec![0; n_eq];
@@ -5576,6 +5636,8 @@ pub fn fit_glmm_model(
                     offset: re_off,
                     n_params: 2,
                     fixed_cov: None,
+                    pattern_mat: None,
+                    pattern_map: Vec::new(),
                     crossed_ranges: ranges,
                     crossed_keys: ckeys,
                     crossed_r_keys: r_cats,
@@ -5610,6 +5672,8 @@ pub fn fit_glmm_model(
                     offset: re_off,
                     n_params: 1,
                     fixed_cov: None,
+                    pattern_mat: None,
+                    pattern_map: Vec::new(),
                     crossed_ranges: ranges,
                     crossed_keys: ckeys,
                     crossed_r_keys: Vec::new(),
@@ -5648,26 +5712,12 @@ pub fn fit_glmm_model(
             } else {
                 sp.cov_type.clone()
             };
-            let (n_p, fixed_cov) = match &eff_cov {
-                ReCovType::Identity => (1, None),
-                ReCovType::Independent => (q, None),
-                ReCovType::Exchangeable => (2, None),
-                ReCovType::Unstructured => (q * (q + 1) / 2, None),
-                ReCovType::Fixed(mname) => {
-                    let mat = matrices
-                        .get(mname)
-                        .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
-                    if mat.rows != q || mat.cols != q {
-                        return Err(rc_err(503, format!("matrix {mname} must be {q}x{q}")));
-                    }
-                    let mut fm = vec![vec![0.0; q]; q];
-                    for r in 0..q {
-                        for c in 0..q {
-                            fm[r][c] = mat.get(r, c);
-                        }
-                    }
-                    (0, Some(fm))
-                }
+            let (n_p, fixed_cov, pattern_mat, pattern_map) = match &eff_cov {
+                ReCovType::Identity => (1, None, None, Vec::new()),
+                ReCovType::Independent => (q, None, None, Vec::new()),
+                ReCovType::Exchangeable => (2, None, None, Vec::new()),
+                ReCovType::Unstructured => (q * (q + 1) / 2, None, None, Vec::new()),
+                ReCovType::Fixed(mname) => parse_fixed_glmm(mname, q)?,
                 ReCovType::Pattern(_) => {
                     return Err(rc_err(198, "covariance(pattern()) not supported for this command"));
                 }
@@ -5680,6 +5730,8 @@ pub fn fit_glmm_model(
                 offset: re_off,
                 n_params: n_p,
                 fixed_cov,
+                pattern_mat,
+                pattern_map,
                 crossed_ranges: ranges,
                 crossed_keys: ckeys,
                 crossed_r_keys: Vec::new(),
@@ -5709,26 +5761,12 @@ pub fn fit_glmm_model(
             } else {
                 sp.cov_type.clone()
             };
-            let (n_p, fixed_cov) = match &eff_cov {
-                ReCovType::Identity => (1, None),
-                ReCovType::Independent => (q, None),
-                ReCovType::Exchangeable => (2, None),
-                ReCovType::Unstructured => (q * (q + 1) / 2, None),
-                ReCovType::Fixed(mname) => {
-                    let mat = matrices
-                        .get(mname)
-                        .ok_or_else(|| rc_err(111, format!("matrix {mname} not found")))?;
-                    if mat.rows != q || mat.cols != q {
-                        return Err(rc_err(503, format!("matrix {mname} must be {q}x{q}")));
-                    }
-                    let mut fm = vec![vec![0.0; q]; q];
-                    for r in 0..q {
-                        for c in 0..q {
-                            fm[r][c] = mat.get(r, c);
-                        }
-                    }
-                    (0, Some(fm))
-                }
+            let (n_p, fixed_cov, pattern_mat, pattern_map) = match &eff_cov {
+                ReCovType::Identity => (1, None, None, Vec::new()),
+                ReCovType::Independent => (q, None, None, Vec::new()),
+                ReCovType::Exchangeable => (2, None, None, Vec::new()),
+                ReCovType::Unstructured => (q * (q + 1) / 2, None, None, Vec::new()),
+                ReCovType::Fixed(mname) => parse_fixed_glmm(mname, q)?,
                 ReCovType::Pattern(_) => {
                     return Err(rc_err(198, "covariance(pattern()) not supported for this command"));
                 }
@@ -5741,6 +5779,8 @@ pub fn fit_glmm_model(
                 offset: re_off,
                 n_params: n_p,
                 fixed_cov,
+                pattern_mat,
+                pattern_map,
                 crossed_ranges: Vec::new(),
                 crossed_keys: Vec::new(),
                 crossed_r_keys: Vec::new(),
@@ -5777,8 +5817,18 @@ pub fn fit_glmm_model(
     // Apply `pwscale` if 2-level pweight requested (note: pisa2000 Ex 5 passes already-scaled pst1s1;
     // only rescale if explicit pwscale() was passed!)
     if let Some(pws) = parsed.pwscale {
-        if !is_crossed && !sg_weights.is_empty() {
-            let mut by_g: HashMap<usize, Vec<usize>> = HashMap::new();
+        if is_crossed
+            || ivars.len() != 1
+            || !is_pweight
+            || fe_weights_opt.is_none()
+            || sg_weights.first().is_none_or(|m| m.is_empty())
+        {
+            return Err(rc_err(
+                198,
+                "pwscale() is only allowed for two-level models with pweights",
+            ));
+        }
+        let mut by_g: HashMap<usize, Vec<usize>> = HashMap::new();
             for i in 0..n_obs {
                 by_g.entry(obs_eq_sg_ids[0][i]).or_default().push(i);
             }
@@ -5803,7 +5853,6 @@ pub fn fit_glmm_model(
                     }
                 }
             }
-        }
     }
 
     let mut n_unc = 0usize;
@@ -5885,7 +5934,7 @@ pub fn fit_glmm_model(
     let lvl_grids = if is_crossed || n_eq == 0 || int_method.is_laplace() {
         Vec::new()
     } else {
-        build_lvl_flat_grids(&re_layouts, &lvl_eqs, &gh_nodes, &gh_weights)
+        build_lvl_flat_grids(&re_layouts, &lvl_eqs, &gh_nodes, &gh_weights)?
     };
     let mut cache = GlmmCache {
         family,
@@ -6142,6 +6191,7 @@ pub fn fit_glmm_model(
     let use_frozen = !is_crossed
         && !cache.top_nodes.is_empty()
         && !cache.int_method.is_laplace()
+        && cache.lvl_grids.iter().all(|g| g.n_pts > 1)
         && cache.top_nodes.iter().all(|n| n.children.is_empty());
 
     let (mut opt_p, mut ll, iters, frozen_final) = if max_iter == 0 {
@@ -6866,7 +6916,12 @@ pub fn fit_glmm_model(
                 let lns = b_est[bi];
                 let se_l = vcov[bi][bi].max(0.0).sqrt();
                 let var = (2.0 * lns).exp();
-                p_labels.push("var(_cons)".to_string());
+                let lbl_id = if lay.is_r_factor {
+                    "var(_cons)".to_string()
+                } else {
+                    format!("var({})", tnames.join(" "))
+                };
+                p_labels.push(lbl_id);
                 p_ests.push(var);
                 p_ses.push(2.0 * var * se_l);
                 p_lo.push((2.0 * (lns - z_crit * se_l)).exp());
@@ -7074,11 +7129,12 @@ pub fn fit_glmm_model(
                 sp_set.insert((sk, pk));
             }
             let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
-            let b = re_weights_by_eq
-                .first()
-                .and_then(|o| o.as_ref())
-                .and_then(|v| v.get(r).and_then(|x| *x))
-                .unwrap_or(1.0);
+            let mut b = 1.0_f64;
+            for rw_opt in re_weights_by_eq {
+                if let Some(rw) = rw_opt {
+                    b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
+                }
+            }
             pop += a * b;
         }
         let ns = strata_set.len().max(1);
@@ -7211,11 +7267,12 @@ pub fn fit_glmm_model(
                 .iter()
                 .map(|&r| {
                     let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
-                    let b = re_weights_by_eq
-                        .first()
-                        .and_then(|opt| opt.as_ref())
-                        .and_then(|v| v.get(r).and_then(|x| *x))
-                        .unwrap_or(1.0);
+                    let mut b = 1.0_f64;
+                    for rw_opt in re_weights_by_eq {
+                        if let Some(rw) = rw_opt {
+                            b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
+                        }
+                    }
                     a * b
                 })
                 .sum();

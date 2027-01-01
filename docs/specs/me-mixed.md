@@ -22,7 +22,7 @@ Where `fe_equation` supports continuous covariates, factor variables (`i.`, `ib.
 - **Estimation:** `mle` (default), `reml`, `iterate(#)`, `tolerance(#)`
 - **Random-effects covariance (`covariance()`):** `independent` (default), `exchangeable`, `identity`, `unstructured`, `fixed(matrix)`, `pattern(matrix)`
 - **Residual covariance (`residuals()`):** `independent` (default), `exchangeable`, `ar #`, `ma #`, `unstructured`, `banded #`, `toeplitz #`, `exponential`, plus StataNow spatial structures (`sp_exponential`, `sp_power`, `sp_gaussian`, `sp_spherical`) with `t(var)`, `by(var)`, `coordinates(vars)`, `nugget`
-- **Small-sample inference:** `dfmethod(residual | repeated | anova | satterthwaite | kroger)` and `small` replay/display option
+- **Small-sample inference:** `dfmethod(residual | repeated | anova | satterthwaite | kroger)` and `dftable(default | pvalue | ci)` (with `small` supported on postestimation commands such as `test`, `lincom`, `contrast`, `pwcompare`, and `margins`)
 - **Reporting & VCE:** `variance` / `stddeviations`, `vce(oim | robust | cluster var)`, `level(#)`, `nofvlabel`, `nogroup`, `noheader`, `notable`, `dftable(default | ci | pvalue)`
 - **Postestimation (`predict`):** `xb`, `stdp`, `fitted`, `residuals`, `rstandard`, `reffects` (with `relevel()` and `reses()`), supporting `if`/`in` and wildcard stub naming (`u*`).
 

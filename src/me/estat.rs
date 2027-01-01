@@ -187,13 +187,17 @@ pub fn exec_estat_icc(
             ));
         }
     }
-    if m.family == MeFamily::Binomial
-        && (m.binomial_var.is_some() || m.binomial_const.is_some_and(|c| c > 1.0 + 1e-12))
-    {
-        return Err(rc_err(
-            321,
-            "estat icc not allowed after binomial models with n > 1",
-        ));
+    if m.family == MeFamily::Binomial {
+        let is_bern_trial = m.glmm_cache.as_ref().is_some_and(|c| {
+            c.binomial_col.is_none() && c.binomial_const.is_some_and(|n| (n - 1.0).abs() < 1e-12)
+        }) || (m.glmm_cache.is_none()
+            && m.binomial_const.is_some_and(|n| (n - 1.0).abs() < 1e-12));
+        if !is_bern_trial {
+            return Err(rc_err(
+                321,
+                "estat icc not allowed after binomial models with n > 1",
+            ));
+        }
     }
     let alpha = (100.0 - level) / 100.0;
     let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
@@ -657,8 +661,20 @@ pub fn exec_estat_sd(
                 let lbl = &blk.param_labels[i];
                 let est = blk.param_ests[i];
                 let se = blk.param_ses[i];
-                let lo = blk.param_ci_lo[i];
-                let hi = blk.param_ci_hi[i];
+                let (lo, hi) = if !se.is_finite() {
+                    (blk.param_ci_lo[i], blk.param_ci_hi[i])
+                } else if let Some(&bi) = blk.b_indices.get(i) {
+                    let bv = m.b[bi];
+                    let se_b = m.vcov[bi][bi].max(0.0).sqrt();
+                    let ll = lbl.to_ascii_lowercase();
+                    if ll.starts_with("var(") && se_b > 0.0 {
+                        ((2.0 * (bv - z_crit * se_b)).exp(), (2.0 * (bv + z_crit * se_b)).exp())
+                    } else {
+                        (est - z_crit * se, est + z_crit * se)
+                    }
+                } else {
+                    (est - z_crit * se, est + z_crit * se)
+                };
                 push_sd_row(&mut out, &blk.label, lbl, est, se, lo, hi);
                 b_vals.push(est);
                 b_eqs.push(blk.label.clone());
@@ -1012,7 +1028,33 @@ pub fn exec_estat_sd(
                 }
                 j_rows.push(g);
             } else {
-                push_sd_row(&mut out, "Residual", lbl, est, se, lo, hi);
+                let bi_opt = res.b_indices.get(i).copied();
+                let (r_lo, r_hi) = if !se.is_finite() {
+                    (lo, hi)
+                } else if let Some(b_i) = bi_opt {
+                    let bv = m.b[b_i];
+                    let se_b = m.vcov[b_i][b_i].max(0.0).sqrt();
+                    let bn = m.b_names.get(b_i).map(|s| s.as_str()).unwrap_or("").to_ascii_lowercase();
+                    let ll = lbl.to_ascii_lowercase();
+                    if se_b > 0.0 {
+                        if ll.starts_with("var(") || ll == "sigma2" {
+                            ((2.0 * (bv - z_crit * se_b)).exp(), (2.0 * (bv + z_crit * se_b)).exp())
+                        } else if ll == "const" || ll == "phi" || ll == "range" || bn.starts_with("ln") {
+                            ((bv - z_crit * se_b).exp(), (bv + z_crit * se_b).exp())
+                        } else if bn == "logitrho" || bn == "logit" || (ll == "rho" && m.cmd == MeCommand::Mixed && matches!(res.spec.cov_type, ResidualCovType::Exponential | ResidualCovType::SpPower)) {
+                            (1.0 / (1.0 + (-(bv - z_crit * se_b)).exp()), 1.0 / (1.0 + (-(bv + z_crit * se_b)).exp()))
+                        } else if bn.starts_with("ath") || ll == "rho" || ll == "corr" {
+                            ((bv - z_crit * se_b).tanh(), (bv + z_crit * se_b).tanh())
+                        } else {
+                            (bv - z_crit * se_b, bv + z_crit * se_b)
+                        }
+                    } else {
+                        (est - z_crit * se, est + z_crit * se)
+                    }
+                } else {
+                    (est - z_crit * se, est + z_crit * se)
+                };
+                push_sd_row(&mut out, "Residual", lbl, est, se, r_lo, r_hi);
                 b_vals.push(est);
                 b_eqs.push("Residual".to_string());
                 b_names.push(lbl.clone());
@@ -1206,18 +1248,21 @@ pub fn exec_estat_df(
 
     if do_post {
         let (dm, dfv, vkr, fstat, ddfm) = cols.into_iter().next().unwrap();
-        let dmin = dfv.iter().copied().fold(f64::INFINITY, f64::min);
-        let dmax = dfv.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let davg = if !dfv.is_empty() {
-            dfv.iter().sum::<f64>() / dfv.len() as f64
-        } else {
-            0.0
-        };
         m.df_method = Some(dm);
-        m.df_vec = Some(dfv);
-        m.df_min = Some(dmin);
-        m.df_avg = Some(davg);
-        m.df_max = Some(dmax);
+        if !dfv.is_empty() {
+            let dmin = dfv.iter().copied().fold(f64::INFINITY, f64::min);
+            let dmax = dfv.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let davg = dfv.iter().sum::<f64>() / dfv.len() as f64;
+            m.df_vec = Some(dfv);
+            m.df_min = Some(dmin);
+            m.df_avg = Some(davg);
+            m.df_max = Some(dmax);
+        } else {
+            m.df_vec = None;
+            m.df_min = None;
+            m.df_avg = None;
+            m.df_max = None;
+        }
         m.v_kr = vkr;
         m.f_stat = fstat;
         m.ddf_m = ddfm;
@@ -1235,6 +1280,12 @@ pub fn exec_estat_wcorrelation(
     dataset: &Dataset,
     opts_str: &str,
 ) -> Result<(String, HashMap<String, Cell>, HashMap<String, Matrix>), String> {
+    if m.wtype.is_some() || !m.higher_weights.is_empty() || m.is_svy {
+        return Err(rc_err(
+            321,
+            "estat wcorrelation not allowed with weights",
+        ));
+    }
     let mut show_cov = false;
     let mut show_list = false;
     let mut show_all = false;

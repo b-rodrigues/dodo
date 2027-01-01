@@ -2012,6 +2012,12 @@ impl Interpreter {
         let vce = get("_svy_vce").unwrap_or_else(|| "linearized".to_string());
         let singleunit = get("_svy_singleunit");
         if psu.is_some() || strata.is_some() || pweight.is_some() {
+            let s0 = SvyStage {
+                su: psu.clone().unwrap_or_else(|| "_n".to_string()),
+                strata: strata.clone(),
+                fpc: fpc.clone(),
+                weight: pweight.clone(),
+            };
             self.svy_design = Some(SvyDesign {
                 psu,
                 strata,
@@ -2021,8 +2027,8 @@ impl Interpreter {
                 vce: Some(vce),
                 singleunit,
                 dof: None,
-                stage2_su: None,
-                stage2_weight: None,
+                stages: vec![s0],
+                pweight_is_overall: false,
             });
         } else {
             self.svy_design = None;

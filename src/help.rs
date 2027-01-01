@@ -304,7 +304,7 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         aliases: &["xtmixed"],
         section: "[ME] mixed",
         summary: "Multilevel mixed-effects linear regression (ML/REML, structured covariances, Satterthwaite/KR DF)",
-        syntax: "mixed depvar [fe_equation] [|| re_equation ...] [, reml mle dfmethod(...) residuals(...) cov(...) vce(...) small]",
+        syntax: "mixed depvar [fe_equation] [|| re_equation ...] [, reml mle dfmethod(...) residuals(...) cov(...) vce(...)]",
         manual_slug: "memixed",
     },
     HelpEntry {

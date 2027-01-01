@@ -125,6 +125,7 @@ pub enum SpatialMetric {
     L2,
     L2Squared,
     GreatCircle,
+    Maximum,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,8 +135,8 @@ pub enum ResidualCovType {
     Ar(usize),
     Ma(usize),
     Unstructured,
-    Banded(usize),
-    Toeplitz(usize),
+    Banded(Option<usize>),
+    Toeplitz(Option<usize>),
     Exponential,
     /// StataNow spatial residual covariance structures
     SpExponential,
