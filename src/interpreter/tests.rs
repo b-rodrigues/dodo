@@ -2825,6 +2825,25 @@ end
 }
 
 #[test]
+fn query_born_stores_date_in_s1() {
+    let dir = std::env::temp_dir().join(format!("dodo_query_born_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+qui query born
+assert "$S_1" == "24064"
+assert td(19nov2025) == 24064
+assert cond($S_1 < td(16oct2019), 0, 1) == 1
+global S_1 "old"
+query born
+assert "$S_1" == "24064"
+qui query memory
+assert "$S_1" == "24064"
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",

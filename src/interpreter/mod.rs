@@ -6449,13 +6449,18 @@ impl Interpreter {
         Ok(())
     }
 
-    fn exec_query(&self, rest: &str, quiet: bool) {
-        if quiet {
-            return;
-        }
+    fn exec_query(&mut self, rest: &str, quiet: bool) {
         let topic = rest.trim().trim_start_matches(',').trim().to_ascii_lowercase();
         if topic.starts_with("born") {
+            // 19 Nov 2025, as days since 1 Jan 1960. Store it even when output is suppressed.
+            self.globals.insert("S_1".to_string(), "24064".to_string());
+            if quiet {
+                return;
+            }
             println!("19 Nov 2025 (Dodo runtime)");
+            return;
+        }
+        if quiet {
             return;
         }
         let show_all = topic.is_empty();
