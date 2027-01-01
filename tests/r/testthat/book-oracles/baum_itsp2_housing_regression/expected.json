@@ -1,0 +1,47 @@
+{
+  "source": "Christopher F. Baum, An Introduction to Stata Programming, 2nd edition, companion chapter10.do",
+  "command": "regress price nox dist rooms stratio proptax",
+  "oracle": "independent OLS computed in Python from hprice2a.dta; not Stata output",
+  "results": {
+    "N": 506,
+    "r2": 0.6238532501912184,
+    "r2_a": 0.6200917826931306,
+    "rmse": 5676.03459284246,
+    "F": 165.85368622973908,
+    "df_r": 500,
+    "rss": 16108684349.572138,
+    "mss": 26716846796.878456,
+    "coefficients": {
+      "_cons": {
+        "coef": 20440.078403354222,
+        "se": 5290.616257008942,
+        "t": 3.8634588884188044
+      },
+      "nox": {
+        "coef": -2570.162456005263,
+        "se": 407.37101715016695,
+        "t": -6.3091441163028
+      },
+      "dist": {
+        "coef": -955.7175166397998,
+        "se": 190.7124356140803,
+        "t": -5.011301510373239
+      },
+      "rooms": {
+        "coef": 6828.263954549355,
+        "se": 399.7034429877911,
+        "t": 17.08332533617411
+      },
+      "stratio": {
+        "coef": -1127.5342191121788,
+        "se": 140.76527414721878,
+        "t": -8.010031067271264
+      },
+      "proptax": {
+        "coef": -52.24271597662819,
+        "se": 22.537137292732744,
+        "t": -2.3180724019227683
+      }
+    }
+  }
+}

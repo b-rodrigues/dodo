@@ -2740,245 +2740,6 @@ impl Interpreter {
         Ok(())
     }
 
-    pub(super) fn exec_xtreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut opts = ParsedOptions::parse("xtreg", options);
-        let is_fe = opts.flag(&["fe"]);
-        if opts.flag(&["re"]) && is_fe {
-            return Err(rc_err(198, "options fe and re may not be combined"));
-        }
-        let panel_override = opts.value(&["i"]).map(|s| s.trim().to_string());
-        opts.accept_flag(&["theta", "sa"]);
-        opts.accept_value(&["level", "l"]);
-        let vce = opts.parse_vce(VcePolicy::OLS)?.unwrap_or(VceMode::Ols);
-        opts.finish()?;
-        let panel_var = panel_override
-            .or_else(|| self.panel_var.clone())
-            .or_else(|| {
-                use dta::stata::dta::characteristic::CharacteristicTarget;
-                let ds = self.dataset.as_ref()?;
-                let mut iis: Option<String> = None;
-                let mut tis: Option<String> = None;
-                for ch in &ds.characteristics {
-                    if matches!(ch.target(), CharacteristicTarget::Dataset) {
-                        if ch.name() == "iis" && !ch.value().trim().is_empty() {
-                            iis = Some(ch.value().trim().to_string());
-                        } else if ch.name() == "tis" && !ch.value().trim().is_empty() {
-                            tis = Some(ch.value().trim().to_string());
-                        }
-                    }
-                }
-                if self.time_var.is_none() {
-                    if let Some(tv) = tis {
-                        let _ = tv;
-                    }
-                }
-                iis
-            })
-            .ok_or_else(|| "must xtset data before xtreg".to_string())?;
-        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
-        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
-            return Err("xtreg requires a dependent variable".to_string());
-        };
-        let fitted = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            if is_fe {
-                crate::regression::fit_xtreg_fe(dataset, depvar, rhs_tokens, &panel_var, &mask, vce)?
-            } else {
-                crate::regression::fit_xtreg_re(dataset, depvar, rhs_tokens, &panel_var, &mask, vce)?
-            }
-        };
-        self.e_results = fitted.to_e_results();
-        self.e_results
-            .insert("cmd".to_string(), Cell::String("xtreg".to_string()));
-        self.e_results.insert(
-            "model".to_string(),
-            Cell::String(if is_fe { "fe" } else { "re" }.to_string()),
-        );
-        self.e_results
-            .insert("ivar".to_string(), Cell::String(panel_var.clone()));
-        if let Some(ref tv) = self.time_var {
-            self.e_results
-                .insert("tvar".to_string(), Cell::String(tv.clone()));
-        }
-        self.e_results
-            .insert("cmdline".to_string(), Cell::String(format!("xtreg {rest}")));
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        if !quiet {
-            let n_g = fitted
-                .extra_e
-                .get("N_g")
-                .and_then(Cell::as_number)
-                .map(|x| x.round() as usize)
-                .unwrap_or(0);
-            let title = if is_fe {
-                "Fixed-effects (within) regression"
-            } else {
-                "Random-effects GLS regression"
-            };
-            println!(
-                "{title:<48}Number of obs     = {:>10}",
-                coef_table::fmt_int_commas(fitted.n_obs)
-            );
-            let grp_line = format!("Group variable: {panel_var}");
-            println!(
-                "{grp_line:<48}Number of groups  = {:>10}",
-                coef_table::fmt_int_commas(n_g)
-            );
-            coef_table::print_stata_coef_table(
-                &fitted,
-                self.dataset.as_ref(),
-                &fitted.depvar_name,
-                if is_fe && fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
-                None,
-                self.level,
-                &[],
-            );
-        }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
-    pub(super) fn exec_xtregar(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut opts = ParsedOptions::parse("xtregar", options);
-        let is_fe = opts.flag(&["fe"]);
-        let _is_re = opts.flag(&["re"]);
-        opts.accept_flag(&["lbi", "twostep"]);
-        opts.accept_value(&["rhotype", "rhof", "level", "l"]);
-        let panel_override = opts.value(&["i"]).map(|s| s.trim().to_string());
-        opts.finish()?;
-        let panel_var = panel_override
-            .or_else(|| self.panel_var.clone())
-            .ok_or_else(|| rc_err(459, "must xtset data before xtregar"))?;
-        let time_var = self
-            .time_var
-            .clone()
-            .ok_or_else(|| rc_err(459, "must xtset panelvar timevar before xtregar"))?;
-        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
-        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
-            return Err(rc_err(198, "xtregar requires a dependent variable"));
-        };
-        let (fitted, rho_ar) = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            let _ = is_fe;
-            crate::regression::fit_xtregar_fe(
-                dataset,
-                depvar,
-                rhs_tokens,
-                &panel_var,
-                &time_var,
-                &mask,
-            )?
-        };
-        self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        if !quiet {
-            println!(
-                "FE (within) regression with AR(1) disturbances (N = {}, rho_ar = {:.4}, R2 within = {:.4})",
-                fitted.n_obs, rho_ar, fitted.r2
-            );
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                if fitted.df_r > 0 { Some(fitted.df_r as f64) } else { None },
-                None,
-                self.level,
-            );
-        }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
-    pub(super) fn exec_xtgls(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut opts = ParsedOptions::parse("xtgls", options);
-        let panels_str = opts
-            .value(&["panels", "p"])
-            .unwrap_or_else(|| "iid".to_string())
-            .to_ascii_lowercase();
-        let corr_str = opts
-            .value(&["corr", "c"])
-            .unwrap_or_else(|| "independent".to_string())
-            .to_ascii_lowercase();
-        let igls = opts.flag(&["igls"]);
-        let noconstant = opts.flag(NOCONSTANT_ALIASES);
-        let panel_override = opts.value(&["i"]).map(|s| s.trim().to_string());
-        opts.accept_flag(&["force", "nmk", "nolog"]);
-        opts.accept_value(&["rhotype", "iterate", "tolerance", "level", "l"]);
-        opts.finish()?;
-
-        let panels_mode = if panels_str.starts_with('h') {
-            crate::regression::XtglsPanels::Heteroskedastic
-        } else if panels_str.starts_with('c') {
-            crate::regression::XtglsPanels::Correlated
-        } else {
-            crate::regression::XtglsPanels::Iid
-        };
-        let corr_mode = if corr_str.starts_with("psar") {
-            crate::regression::XtglsCorr::Psar1
-        } else if corr_str.starts_with("ar") {
-            crate::regression::XtglsCorr::Ar1
-        } else {
-            crate::regression::XtglsCorr::Independent
-        };
-        let panel_var = panel_override
-            .or_else(|| self.panel_var.clone())
-            .ok_or_else(|| rc_err(459, "must xtset data before xtgls"))?;
-        let time_var = self.time_var.clone();
-        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
-        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
-            return Err(rc_err(198, "xtgls requires a dependent variable"));
-        };
-        let (fitted, rho_ar) = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            crate::regression::fit_xtgls(
-                dataset,
-                depvar,
-                rhs_tokens,
-                &panel_var,
-                time_var.as_deref(),
-                &mask,
-                panels_mode,
-                corr_mode,
-                igls,
-                noconstant,
-            )?
-        };
-        self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        if !quiet {
-            println!(
-                "Cross-sectional time-series FGLS regression (N = {}, rho = {:.4})",
-                fitted.n_obs, rho_ar
-            );
-            print_coef_table(&fitted, &fitted.depvar_name, None, None, self.level);
-        }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
     pub(super) fn exec_zip(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("zip", options);
@@ -5889,8 +5650,18 @@ impl Interpreter {
             let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
             println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
             if is_rob {
-                println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
-                println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                let rank_def = matches!(fitted.vce, VceMode::Cluster(_))
+                    && fitted
+                        .n_clust
+                        .is_some_and(|nc| nc <= fitted.df_m + 1);
+                if rank_def {
+                    let df_show = fitted.n_clust.unwrap_or(2).saturating_sub(2);
+                    println!("{:<48}Wald chi2({df_show}) =       .", "");
+                    println!("{:<48}Prob > chi2   =       .", "");
+                } else {
+                    println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
+                    println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                }
                 println!(
                     "{:<48}Pseudo R2     = {r2_p:.4}",
                     format!("Log pseudolikelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
@@ -5903,6 +5674,15 @@ impl Interpreter {
                     format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
                 );
             }
+            if let VceMode::Cluster(ref cvar) = fitted.vce {
+                if let Some(nc) = fitted.n_clust {
+                    println!();
+                    println!(
+                        "{:>78}",
+                        format!("(Std. err. adjusted for {nc} clusters in {cvar})")
+                    );
+                }
+            }
             let ds_ref = self.dataset.as_ref();
             coef_table::print_stata_coef_table_opts(
                 &fitted,
@@ -5914,6 +5694,19 @@ impl Interpreter {
                 self.level,
                 &[],
             );
+            if let Some(ov) = &offset_var {
+                let off_lbl = if offset_is_log {
+                    format!("ln({ov})")
+                } else {
+                    ov.clone()
+                };
+                let kind = if offset_is_log {
+                    "(exposure)"
+                } else {
+                    "(offset)"
+                };
+                println!("{off_lbl:>12}   {:>11}  {kind}", "1");
+            }
         }
         self.store_fitted_regression(fitted);
         Ok(())
@@ -6962,27 +6755,92 @@ impl Interpreter {
         if !quiet {
             let chi2_val = fitted.chi2.unwrap_or(0.0);
             let chi2_p = crate::regression::chi2_sf(chi2_val, fitted.df_m as f64);
+            let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
             println!(
                 "{:<48}Number of obs = {:>9}",
                 "Negative binomial regression",
                 coef_table::fmt_int_commas(fitted.n_obs)
             );
-            println!("{:<48}LR chi2({})   = {:>9.2}", "", fitted.df_m, chi2_val);
-            println!("{:<48}Prob > chi2   = {:>9.4}", "", chi2_p);
-            println!(
-                "{:<48}Pseudo R2     = {:>9.4}",
-                format!("Log likelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)),
-                fitted.r2_p.unwrap_or(0.0)
-            );
-            coef_table::print_stata_coef_table(
+            if is_rob {
+                println!("{:<48}Wald chi2({}) = {:>9.2}", "", fitted.df_m, chi2_val);
+                println!(
+                    "{:<48}Prob > chi2   = {:>9.4}",
+                    "Dispersion: mean", chi2_p
+                );
+                println!(
+                    "{:<48}Pseudo R2     = {:>9.4}",
+                    format!(
+                        "Log pseudolikelihood = {}",
+                        coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)
+                    ),
+                    fitted.r2_p.unwrap_or(0.0)
+                );
+            } else {
+                println!("{:<48}LR chi2({})   = {:>9.2}", "", fitted.df_m, chi2_val);
+                println!("{:<48}Prob > chi2   = {:>9.4}", "", chi2_p);
+                println!(
+                    "{:<48}Pseudo R2     = {:>9.4}",
+                    format!(
+                        "Log likelihood = {}",
+                        coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10)
+                    ),
+                    fitted.r2_p.unwrap_or(0.0)
+                );
+            }
+            if let VceMode::Cluster(ref cvar) = fitted.vce {
+                if let Some(nc) = fitted.n_clust {
+                    println!();
+                    println!(
+                        "{:>78}",
+                        format!("(Std. err. adjusted for {nc} clusters in {cvar})")
+                    );
+                }
+            }
+            coef_table::print_stata_coef_table_opts(
                 &fitted,
                 self.dataset.as_ref(),
                 &fitted.depvar_name,
                 None,
                 if irr { Some("IRR") } else { None },
+                irr,
                 self.level,
                 &[],
             );
+            if let Some(ov) = &offset_var {
+                let off_lbl = if offset_is_log {
+                    format!("ln({ov})")
+                } else {
+                    ov.clone()
+                };
+                let kind = if offset_is_log {
+                    "(exposure)"
+                } else {
+                    "(offset)"
+                };
+                println!("{off_lbl:>12}   {:>11}  {kind}", "1");
+            }
+            if let Some(last_nm) = fitted.term_names.last() {
+                if last_nm == "/lnalpha" {
+                    let lna = fitted.coefs[fitted.coefs.len() - 1];
+                    let lna_se = fitted.ses[fitted.ses.len() - 1];
+                    let z_crit = crate::regression::normal_inv_cdf(0.5 + self.level / 200.0);
+                    let alpha = lna.exp();
+                    let alpha_se = alpha * lna_se;
+                    let alpha_lo = (lna - z_crit * lna_se).exp();
+                    let alpha_hi = (lna + z_crit * lna_se).exp();
+                    println!(
+                        "{:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
+                        "alpha",
+                        coef_table::fmt_g(alpha, 9),
+                        coef_table::fmt_g(alpha_se, 9),
+                        "",
+                        "",
+                        coef_table::fmt_g(alpha_lo, 9),
+                        coef_table::fmt_g(alpha_hi, 9)
+                    );
+                    println!("{}", "-".repeat(78));
+                }
+            }
         }
         self.store_fitted_regression(fitted);
         Ok(())
@@ -21515,748 +21373,6 @@ impl Interpreter {
         Ok(())
     }
 
-    pub(super) fn exec_xtlogit(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut opts = ParsedOptions::parse("xtlogit", options);
-        let is_fe = opts.flag(&["fe"]);
-        let show_or = opts.flag(&["or"]);
-        let ivar_opt = opts.value(&["i", "group"]).map(|s| s.trim().to_string());
-        let offset_var = opts.value(&["offset"]).map(|s| s.trim().to_string());
-        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_flag(&["nolog"]);
-        opts.accept_value(&["level", "l"]);
-        opts.finish()?;
-        if !is_fe {
-            return Err("xtlogit currently supports the fe option (conditional fixed-effects logit)".to_string());
-        }
-        let ivar = ivar_opt
-            .or_else(|| self.panel_var.clone())
-            .ok_or_else(|| "must xtset data or specify i(varname) before xtlogit".to_string())?;
-        let (main_no_w, weight_raw) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
-        if tokens.is_empty() {
-            return Err("xtlogit requires a dependent variable".to_string());
-        }
-        let depvar_name = tokens[0].clone();
-        let rhs_tokens = &tokens[1..];
-        let mut fitted = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let depvar_col = dataset.column_index(&depvar_name)?;
-            let group_col = dataset.column_index(&ivar)?;
-            let offset_col = match offset_var {
-                Some(ref ov) => Some(dataset.column_index(ov)?),
-                None => None,
-            };
-            let weight = match weight_raw {
-                Some((kind, ref wvar)) => Some((kind, dataset.column_index(wvar)?)),
-                None => None,
-            };
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            let row_indices: Vec<usize> = mask
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
-                .collect();
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            fit_clogit(
-                dataset,
-                depvar_col,
-                depvar_name,
-                group_col,
-                ivar.clone(),
-                term_names,
-                terms,
-                &row_indices,
-                offset_col,
-                weight,
-                vce,
-            )?
-        };
-        fitted
-            .extra_e
-            .insert("cmd".to_string(), Cell::String("xtlogit".to_string()));
-        fitted
-            .extra_e
-            .insert("model".to_string(), Cell::String("fe".to_string()));
-        fitted
-            .extra_e
-            .insert("ivar".to_string(), Cell::String(ivar));
-        self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        self.r_matrices
-            .insert("table".to_string(), build_r_table(&fitted));
-        if !quiet {
-            println!(
-                "Conditional fixed-effects logistic regression (N = {}, Log likelihood = {:.6})",
-                fitted.n_obs,
-                fitted.ll.unwrap_or(0.0)
-            );
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                None,
-                if show_or { Some("Odds ratio") } else { None },
-                self.level,
-            );
-        }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
-    pub(super) fn exec_xtcloglog(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut opts = ParsedOptions::parse("xtcloglog", options);
-        let is_pa = opts.flag(&["pa"]);
-        let is_re = opts.flag(&["re"]);
-        let noconstant = opts.flag(NOCONSTANT_ALIASES);
-        let eform = opts.flag(&["eform"]);
-        let ivar_opt = opts.value(&["i"]).map(|s| s.trim().to_string());
-        let tvar_opt = opts.value(&["t"]).map(|s| s.trim().to_string());
-        let corr_opt = opts
-            .value(&["corr", "correlation"])
-            .unwrap_or_else(|| "exchangeable".to_string())
-            .to_ascii_lowercase();
-        let (offset_var, offset_is_log) = if let Some(inner) = opts.value(&["exposure", "exp"]) {
-            (Some(inner), true)
-        } else if let Some(inner) = opts.value(&["offset", "off"]) {
-            (Some(inner), false)
-        } else {
-            (None, false)
-        };
-        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_flag(&["nolog", "log", "coef"]);
-        opts.accept_value(&["level", "l", "iterate", "iter", "scale"]);
-        opts.finish()?;
-
-        if is_re && !is_pa {
-            return Err(rc_err(198, "xtcloglog: currently only the pa option is implemented"));
-        }
-        if !is_pa {
-            return Err(rc_err(198, "xtcloglog: currently requires the pa option"));
-        }
-
-        let panel_var = ivar_opt
-            .or_else(|| self.panel_var.clone())
-            .or_else(|| {
-                use dta::stata::dta::characteristic::CharacteristicTarget;
-                let ds = self.dataset.as_ref()?;
-                let mut found: Option<String> = None;
-                for ch in &ds.characteristics {
-                    if matches!(ch.target(), CharacteristicTarget::Dataset) {
-                        if ch.name() == "_TSpanel" && !ch.value().trim().is_empty() {
-                            return Some(ch.value().trim().to_string());
-                        }
-                        if ch.name() == "iis" && !ch.value().trim().is_empty() {
-                            found = Some(ch.value().trim().to_string());
-                        }
-                    }
-                }
-                found
-            })
-            .ok_or_else(|| {
-                rc_err(
-                    459,
-                    "must xtset data or specify i(varname) before xtcloglog",
-                )
-            })?;
-
-        let (main_no_w, _) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
-        let Some((depvar, rhs_tokens)) = tokens.split_first() else {
-            return Err(rc_err(100, "xtcloglog requires a dependent variable"));
-        };
-
-        let (fitted, n_groups, g_min, g_avg, g_max, corr_label, alpha_corr) = {
-            let ds = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(ds, &qualifiers)?;
-            let row_indices: Vec<usize> = mask
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &k)| if k { Some(i) } else { None })
-                .collect();
-            let depvar_col = ds.column_index(depvar)?;
-            let depvar_name = ds.variables[depvar_col].name.clone();
-            let ivar_col = ds.column_index(&panel_var)?;
-            let tvar_col = tvar_opt
-                .as_deref()
-                .or(self.time_var.as_deref())
-                .and_then(|nm| ds.variable_index(nm));
-            let offset_col = match &offset_var {
-                Some(ov) => Some(ds.column_index(ov)?),
-                None => None,
-            };
-            let (term_names, terms) = expand_rhs_design(ds, rhs_tokens, &row_indices)?;
-            let p = terms.len() + usize::from(!noconstant);
-
-            let mut y_vec: Vec<f64> = Vec::new();
-            let mut x_mat: Vec<Vec<f64>> = Vec::new();
-            let mut o_vec: Vec<f64> = Vec::new();
-            let mut t_vals: Vec<f64> = Vec::new();
-            let mut panels: std::collections::BTreeMap<String, Vec<usize>> =
-                std::collections::BTreeMap::new();
-            let mut sample_mask = vec![false; ds.row_count()];
-
-            for &r in &row_indices {
-                let cells = &ds.rows[r];
-                let Some(raw_y) = cells[depvar_col].as_number() else {
-                    continue;
-                };
-                if cells[ivar_col].is_missing() {
-                    continue;
-                }
-                let ov = if let Some(ocol) = offset_col {
-                    let Some(raw_o) = cells[ocol].as_number() else {
-                        continue;
-                    };
-                    if offset_is_log {
-                        if raw_o <= 0.0 {
-                            continue;
-                        }
-                        raw_o.ln()
-                    } else {
-                        raw_o
-                    }
-                } else {
-                    0.0
-                };
-                let mut x = Vec::with_capacity(p);
-                let mut ok = true;
-                for t in &terms {
-                    match t.eval(cells) {
-                        Some(v) => x.push(v),
-                        None => {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-                if !ok {
-                    continue;
-                }
-                if !noconstant {
-                    x.push(1.0);
-                }
-                let yv = if raw_y != 0.0 { 1.0 } else { 0.0 };
-                let pkey = crate::regression::cell_key_string(&cells[ivar_col]);
-                let tv = tvar_col
-                    .and_then(|tc| cells[tc].as_number())
-                    .unwrap_or(y_vec.len() as f64);
-                let idx = y_vec.len();
-                sample_mask[r] = true;
-                y_vec.push(yv);
-                x_mat.push(x);
-                o_vec.push(ov);
-                t_vals.push(tv);
-                panels.entry(pkey).or_default().push(idx);
-            }
-
-            let n_obs = y_vec.len();
-            if n_obs < p {
-                return Err(rc_err(2001, "insufficient observations for xtcloglog"));
-            }
-            let mut panel_list: Vec<Vec<usize>> = panels.into_values().collect();
-            for grp in &mut panel_list {
-                grp.sort_by(|&a, &b| t_vals[a].total_cmp(&t_vals[b]));
-            }
-            let n_groups = panel_list.len();
-            let g_min = panel_list.iter().map(|g| g.len()).min().unwrap_or(0);
-            let g_max = panel_list.iter().map(|g| g.len()).max().unwrap_or(0);
-            let g_avg = (n_obs as f64) / (n_groups.max(1) as f64);
-
-            let use_exch = corr_opt.starts_with("exc");
-            let use_ar1 = corr_opt.starts_with("ar");
-            let corr_label = if use_exch {
-                "exchangeable"
-            } else if use_ar1 {
-                "AR(1)"
-            } else {
-                "independent"
-            };
-
-            // Warm start with independent cloglog GLM (Fisher scoring)
-            let mut beta = vec![0.0; p];
-            let mean_y = (y_vec.iter().sum::<f64>() / (n_obs as f64)).clamp(1e-4, 1.0 - 1e-4);
-            if !noconstant {
-                beta[p - 1] = (-(1.0 - mean_y).ln()).ln();
-            }
-            for _ in 0..25 {
-                let mut h = vec![vec![0.0; p]; p];
-                let mut g = vec![0.0; p];
-                for i in 0..n_obs {
-                    let mut eta = o_vec[i];
-                    for j in 0..p {
-                        eta += x_mat[i][j] * beta[j];
-                    }
-                    let eta_c = eta.clamp(-30.0, 3.6);
-                    let lam = eta_c.exp();
-                    let mu = -(-lam).exp_m1();
-                    let mu_c = mu.clamp(1e-15, 1.0 - 1e-15);
-                    let v = mu_c * (1.0 - mu_c);
-                    let dm = (lam * (1.0 - mu)).max(1e-15);
-                    let wt = dm * dm / v;
-                    let sc = (y_vec[i] - mu) * dm / v;
-                    for a in 0..p {
-                        let xa = x_mat[i][a];
-                        g[a] += sc * xa;
-                        for b in a..p {
-                            h[a][b] += wt * xa * x_mat[i][b];
-                        }
-                    }
-                }
-                symmetrize_from_upper(&mut h);
-                let Ok(delta) = crate::regression::solve_linear_system(&h, &g) else {
-                    break;
-                };
-                let mut max_d = 0.0_f64;
-                for j in 0..p {
-                    beta[j] += delta[j];
-                    max_d = max_d.max(delta[j].abs());
-                }
-                if max_d < 1e-10 {
-                    break;
-                }
-            }
-
-            // GEE iterations matching Stata's xtgee/xtcloglog, pa (phi_n = sum r^2 / N for alpha, scale = 1 for V)
-            let mut alpha_corr = 0.0_f64;
-            let mut bread = vec![vec![0.0; p]; p];
-            let mut meat = vec![vec![0.0; p]; p];
-            let mut r_all = vec![0.0; n_obs];
-            let mut dm_all = vec![0.0; n_obs];
-            let mut sv_all = vec![0.0; n_obs];
-
-            for _ in 0..60 {
-                let mut sq_sum = 0.0;
-                for i in 0..n_obs {
-                    let mut eta = o_vec[i];
-                    for j in 0..p {
-                        eta += x_mat[i][j] * beta[j];
-                    }
-                    let eta_c = eta.clamp(-30.0, 3.6);
-                    let lam = eta_c.exp();
-                    let mu = -(-lam).exp_m1();
-                    let mu_c = mu.clamp(1e-15, 1.0 - 1e-15);
-                    let sv = (mu_c * (1.0 - mu_c)).sqrt();
-                    let r = (y_vec[i] - mu) / sv;
-                    r_all[i] = r;
-                    dm_all[i] = (lam * (1.0 - mu)).max(1e-15);
-                    sv_all[i] = sv;
-                    sq_sum += r * r;
-                }
-                let phi_n = (sq_sum / (n_obs as f64)).max(1e-12);
-
-                if use_exch {
-                    let mut num = 0.0;
-                    let mut den = 0.0;
-                    for grp in &panel_list {
-                        let ni = grp.len();
-                        if ni < 2 {
-                            continue;
-                        }
-                        let mut sr = 0.0;
-                        let mut sr2 = 0.0;
-                        for &obs in grp {
-                            let ri = r_all[obs];
-                            sr += ri;
-                            sr2 += ri * ri;
-                        }
-                        num += 0.5 * (sr * sr - sr2);
-                        den += 0.5 * ((ni * (ni - 1)) as f64);
-                    }
-                    alpha_corr = if den > 0.0 {
-                        (num / (phi_n * den)).clamp(-0.95, 0.99)
-                    } else {
-                        0.0
-                    };
-                } else if use_ar1 {
-                    let mut num = 0.0;
-                    let mut den = 0.0;
-                    for grp in &panel_list {
-                        for w in grp.windows(2) {
-                            num += r_all[w[0]] * r_all[w[1]];
-                            den += 1.0;
-                        }
-                    }
-                    alpha_corr = if den > 0.0 {
-                        (num / (phi_n * den)).clamp(-0.95, 0.99)
-                    } else {
-                        0.0
-                    };
-                } else {
-                    alpha_corr = 0.0;
-                }
-
-                let mut h = vec![vec![0.0; p]; p];
-                let mut g = vec![0.0; p];
-                for row in &mut meat {
-                    row.fill(0.0);
-                }
-
-                for grp in &panel_list {
-                    let ni = grp.len();
-                    let mut rg = vec![0.0; ni];
-                    let mut dg = vec![vec![0.0; p]; ni];
-                    for (local, &obs) in grp.iter().enumerate() {
-                        rg[local] = r_all[obs];
-                        let fac = dm_all[obs] / sv_all[obs];
-                        for j in 0..p {
-                            dg[local][j] = fac * x_mat[obs][j];
-                        }
-                    }
-                    if use_exch && ni > 1 && alpha_corr.abs() > 1e-12 {
-                        let c1 = 1.0 / (1.0 - alpha_corr);
-                        let c2 = alpha_corr / (1.0 + ((ni as f64) - 1.0) * alpha_corr);
-                        let sum_r: f64 = rg.iter().sum();
-                        let mut cs_d = vec![0.0; p];
-                        for row in dg.iter().take(ni) {
-                            for (c, x) in cs_d.iter_mut().zip(row) { *c += x; }
-                        }
-                        let mut gi = vec![0.0; p];
-                        for k in 0..ni {
-                            let rinv_rk = c1 * (rg[k] - c2 * sum_r);
-                            for j in 0..p {
-                                gi[j] += dg[k][j] * rinv_rk;
-                            }
-                        }
-                        for a in 0..p {
-                            g[a] += gi[a];
-                            for b in a..p {
-                                meat[a][b] += gi[a] * gi[b];
-                            }
-                        }
-                        // D_g' R^{-1} D_g = c1 * (D_g' D_g - c2 * cs_d cs_d')
-                        for a in 0..p {
-                            for b in a..p {
-                                let mut dot = 0.0;
-                                for row in dg.iter().take(ni) {
-                                    dot += row[a] * row[b];
-                                }
-                                h[a][b] += c1 * (dot - c2 * cs_d[a] * cs_d[b]);
-                            }
-                        }
-                    } else if use_ar1 && ni > 1 && alpha_corr.abs() > 1e-12 {
-                        let a = alpha_corr;
-                        let a2 = a * a;
-                        let d_ar = 1.0 / (1.0 - a2);
-                        let apply_ar = |v: &[f64]| -> Vec<f64> {
-                            let mut out = vec![0.0; ni];
-                            for k in 0..ni {
-                                let diag = if k == 0 || k == ni - 1 { 1.0 } else { 1.0 + a2 };
-                                let mut val = diag * v[k];
-                                if k > 0 {
-                                    val -= a * v[k - 1];
-                                }
-                                if k + 1 < ni {
-                                    val -= a * v[k + 1];
-                                }
-                                out[k] = d_ar * val;
-                            }
-                            out
-                        };
-                        let rinv_r = apply_ar(&rg);
-                        let mut gi = vec![0.0; p];
-                        for k in 0..ni {
-                            for j in 0..p {
-                                gi[j] += dg[k][j] * rinv_r[k];
-                            }
-                        }
-                        for row in 0..p {
-                            g[row] += gi[row];
-                            for col in row..p {
-                                meat[row][col] += gi[row] * gi[col];
-                            }
-                        }
-                        for col in 0..p {
-                            let col_v: Vec<f64> = (0..ni).map(|k| dg[k][col]).collect();
-                            let rinv_c = apply_ar(&col_v);
-                            for row in 0..=col {
-                                let mut s = 0.0;
-                                for k in 0..ni {
-                                    s += dg[k][row] * rinv_c[k];
-                                }
-                                h[row][col] += s;
-                            }
-                        }
-                    } else {
-                        let mut gi = vec![0.0; p];
-                        for k in 0..ni {
-                            for j in 0..p {
-                                gi[j] += dg[k][j] * rg[k];
-                            }
-                        }
-                        for a in 0..p {
-                            g[a] += gi[a];
-                            for b in a..p {
-                                meat[a][b] += gi[a] * gi[b];
-                            }
-                        }
-                        for a in 0..p {
-                            for b in a..p {
-                                let mut dot = 0.0;
-                                for row in dg.iter().take(ni) {
-                                    dot += row[a] * row[b];
-                                }
-                                h[a][b] += dot;
-                            }
-                        }
-                    }
-                }
-                for a in 0..p {
-                    for b in 0..a {
-                        h[a][b] = h[b][a];
-                        meat[a][b] = meat[b][a];
-                    }
-                }
-                let delta = crate::regression::solve_linear_system(&h, &g)?;
-                bread = crate::regression::invert_matrix(&h)?;
-                let mut max_d = 0.0_f64;
-                for j in 0..p {
-                    beta[j] += delta[j];
-                    max_d = max_d.max(delta[j].abs());
-                }
-                if max_d < 1e-12 {
-                    break;
-                }
-            }
-
-            let vcov = match &vce {
-                VceMode::Robust | VceMode::Cluster(_) => {
-                    crate::regression::sandwich_matrix(&bread, &meat, 1.0)
-                }
-                _ => bread,
-            };
-            let ses: Vec<f64> = (0..p).map(|j| vcov[j][j].max(0.0).sqrt()).collect();
-            let df_m = terms.len();
-            let chi2_opt = if df_m > 0 {
-                let mut r_m = vec![vec![0.0; p]; df_m];
-                for (j, row) in r_m.iter_mut().enumerate() {
-                    row[j] = 1.0;
-                }
-                crate::regression::wald_stat(&beta, &vcov, &r_m, &vec![0.0; df_m]).ok()
-            } else {
-                Some(0.0)
-            };
-
-            let mut extra_e = HashMap::new();
-            extra_e.insert("cmd".to_string(), Cell::String("xtcloglog".to_string()));
-            extra_e.insert("model".to_string(), Cell::String("pa".to_string()));
-            extra_e.insert("family".to_string(), Cell::String("binomial".to_string()));
-            extra_e.insert("link".to_string(), Cell::String("cloglog".to_string()));
-            extra_e.insert("corr".to_string(), Cell::String(corr_label.to_string()));
-            extra_e.insert("ivar".to_string(), Cell::String(panel_var.clone()));
-            extra_e.insert("N_g".to_string(), Cell::Number(n_groups as f64));
-            extra_e.insert("g_min".to_string(), Cell::Number(g_min as f64));
-            extra_e.insert("g_avg".to_string(), Cell::Number(g_avg));
-            extra_e.insert("g_max".to_string(), Cell::Number(g_max as f64));
-            extra_e.insert("scale".to_string(), Cell::Number(1.0));
-            extra_e.insert("chi2type".to_string(), Cell::String("Wald".to_string()));
-
-            let fr = FittedRegression {
-                kind: ModelKind::Cloglog,
-                depvar_col,
-                depvar_name,
-                term_names,
-                terms,
-                coefs: beta,
-                ses,
-                vcov,
-                noconstant,
-                sample_mask,
-                n_obs,
-                df_m,
-                df_r: 0,
-                df_a: None,
-                absvar: None,
-                mss: 0.0,
-                rss: 0.0,
-                r2: 0.0,
-                r2_a: 0.0,
-                rmse: 0.0,
-                f_stat: None,
-                ll: None,
-                ll_0: None,
-                chi2: chi2_opt,
-                r2_p: None,
-                rank: p,
-                vce,
-                n_clust: None,
-                offset_col,
-                offset_is_log,
-                categories: Vec::new(),
-                base_outcome: None,
-                extra_e,
-            };
-            (fr, n_groups, g_min, g_avg, g_max, corr_label, alpha_corr)
-        };
-
-        self.e_results = fitted.to_e_results();
-        self.e_results.insert(
-            "cmdline".to_string(),
-            Cell::String(format!("xtcloglog {rest}")),
-        );
-        self.e_results
-            .insert("rho".to_string(), Cell::Number(alpha_corr));
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        self.r_matrices
-            .insert("table".to_string(), build_r_table(&fitted));
-
-        if !quiet {
-            use super::coef_table::fmt_int_commas;
-            let chi2_v = fitted.chi2.unwrap_or(0.0);
-            let p_v = crate::regression::chi2_sf(chi2_v, fitted.df_m as f64);
-            println!(
-                "{:<48}Number of obs     = {:>10}",
-                "GEE population-averaged model",
-                fmt_int_commas(fitted.n_obs)
-            );
-            println!(
-                "{:<48}Number of groups  = {:>10}",
-                format!("Group variable: {panel_var}"),
-                fmt_int_commas(n_groups)
-            );
-            println!("{:<48}Obs per group:", "Family: Binomial");
-            println!(
-                "{:<48}              min = {:>10}",
-                "Link:   Complementary log-log", g_min
-            );
-            println!(
-                "{:<48}              avg = {:>10.1}",
-                format!("Correlation: {corr_label}"),
-                g_avg
-            );
-            println!("{:<48}              max = {:>10}", "", g_max);
-            println!("{:<48}Wald chi2({})      = {:>10.2}", "", fitted.df_m, chi2_v);
-            println!(
-                "{:<48}Prob > chi2       = {:>10.4}",
-                "Scale parameter = 1", p_v
-            );
-            coef_table::print_stata_coef_table(
-                &fitted,
-                self.dataset.as_ref(),
-                &fitted.depvar_name,
-                None,
-                if eform { Some("exp(b)") } else { None },
-                self.level,
-                &[],
-            );
-        }
-
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
-    pub(super) fn exec_xtpoisson(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (main, options) = split_comma(rest);
-        let mut opts = ParsedOptions::parse("xtpoisson", options);
-        let is_fe = opts.flag(&["fe"]);
-        opts.accept_flag(&["re", "nolog"]);
-        let show_irr = opts.flag(&["irr"]);
-        let noconstant = opts.flag(NOCONSTANT_ALIASES);
-        let ivar_opt = opts.value(&["i", "group"]).map(|s| s.trim().to_string());
-        let offset_var = opts
-            .value(&["exposure", "exp"])
-            .map(|s| (s.trim().to_string(), true))
-            .or_else(|| opts.value(&["offset", "off"]).map(|s| (s.trim().to_string(), false)));
-        let vce = opts.parse_vce(VcePolicy::MLE)?.unwrap_or(VceMode::Oim);
-        opts.accept_value(&["level", "l"]);
-        opts.finish()?;
-        let ivar = ivar_opt
-            .or_else(|| self.panel_var.clone())
-            .ok_or_else(|| "must xtset data or specify i(varname) before xtpoisson".to_string())?;
-        let (main_no_w, _weight_clause) = split_weight_clause(main)?;
-        let (varlist_str, qualifiers) = split_qualifiers(&main_no_w)?;
-        let tokens = split_names(&varlist_str);
-        if tokens.is_empty() {
-            return Err("xtpoisson requires a dependent variable".to_string());
-        }
-        let depvar_name = tokens[0].clone();
-        let rhs_tokens = &tokens[1..];
-        let fitted = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let depvar_col = dataset.column_index(&depvar_name)?;
-            let group_col = dataset.column_index(&ivar)?;
-            let (offset_col, offset_is_log) = match offset_var {
-                Some((ref ov, is_log)) => (Some(dataset.column_index(ov)?), is_log),
-                None => (None, false),
-            };
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            let row_indices: Vec<usize> = mask
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &keep)| if keep { Some(i) } else { None })
-                .collect();
-            let (term_names, terms) = expand_rhs_design(dataset, rhs_tokens, &row_indices)?;
-            if is_fe {
-                fit_xtpoisson_fe(
-                    dataset,
-                    depvar_col,
-                    depvar_name,
-                    group_col,
-                    ivar,
-                    term_names,
-                    terms,
-                    &row_indices,
-                    offset_col,
-                    offset_is_log,
-                    vce,
-                )?
-            } else {
-                fit_xtpoisson_re(
-                    dataset,
-                    depvar_col,
-                    depvar_name,
-                    group_col,
-                    ivar,
-                    term_names,
-                    terms,
-                    &row_indices,
-                    noconstant,
-                    offset_col,
-                    offset_is_log,
-                )?
-            }
-        };
-        self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
-        self.r_matrices
-            .insert("table".to_string(), build_r_table(&fitted));
-        if !quiet {
-            let title = if is_fe {
-                "Conditional fixed-effects Poisson regression"
-            } else {
-                "Random-effects Poisson regression"
-            };
-            println!(
-                "{title} (N = {}, Log likelihood = {:.6})",
-                fitted.n_obs,
-                fitted.ll.unwrap_or(0.0)
-            );
-            print_coef_table(
-                &fitted,
-                &fitted.depvar_name,
-                None,
-                if show_irr { Some("IRR") } else { None },
-                self.level,
-            );
-        }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
     pub(super) fn exec_prais(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, options) = split_comma(rest);
         let mut opts = ParsedOptions::parse("prais", options);
@@ -22919,83 +22035,6 @@ impl Interpreter {
         if !quiet {
             print_clogit(self.dataset.as_ref(), &fitted, self.level, show_or, true, bare_weight);
         }
-        self.store_fitted_regression(fitted);
-        Ok(())
-    }
-
-    pub(super) fn exec_xtivreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let panel_var = self
-            .panel_var
-            .clone()
-            .ok_or_else(|| "panel variable not set; use xtset".to_string())?;
-        let (main, options) = split_comma(rest);
-        let mut is_fe = false;
-        for opt in split_option_tokens(options) {
-            let low = opt.to_ascii_lowercase();
-            if low == "fe" {
-                is_fe = true;
-            } else if low == "first" || low == "regress" {
-                // accepted
-            } else {
-                return Err(format!("xtivreg option is not implemented: {opt} (supported: fe)"));
-            }
-        }
-        if !is_fe {
-            return Err("xtivreg currently requires the fe option".to_string());
-        }
-        let open = main
-            .find('(')
-            .ok_or_else(|| "xtivreg requires (endog = instruments)".to_string())?;
-        let close = main
-            .rfind(')')
-            .ok_or_else(|| "unclosed '(' in xtivreg".to_string())?;
-        let before = main[..open].trim();
-        let inside = main[open + 1..close].trim();
-        let after = main[close + 1..].trim();
-        let (endog_str, instr_str) = inside
-            .split_once('=')
-            .ok_or_else(|| "xtivreg requires '=' inside (endog = instruments)".to_string())?;
-        let (_, qualifiers) = split_qualifiers(after)?;
-        let before_tokens = split_names(before);
-        let Some((depvar, exog_tokens)) = before_tokens.split_first() else {
-            return Err("xtivreg requires a dependent variable".to_string());
-        };
-        let endog_tokens = split_names(endog_str);
-        let instr_tokens = split_names(instr_str);
-        if endog_tokens.is_empty() || instr_tokens.is_empty() {
-            return Err("xtivreg requires endogenous variables and instruments".to_string());
-        }
-
-        let (fitted, n_g, sigma_u, sigma_e, rho) = {
-            let ds = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(ds, &qualifiers)?;
-            crate::regression::fit_xtivreg_fe(
-                ds,
-                depvar,
-                exog_tokens,
-                &endog_tokens,
-                &instr_tokens,
-                &panel_var,
-                &mask,
-            )?
-        };
-        if !quiet {
-            println!(
-                "Fixed-effects (within) IV regression   Obs = {}, Groups = {}, sigma_u = {:.6}, sigma_e = {:.6}, rho = {:.6}",
-                fitted.n_obs, n_g, sigma_u, sigma_e, rho
-            );
-            for (i, name) in fitted.term_names.iter().enumerate() {
-                println!("  {:14} | {:11.7}  {:10.7}", name, fitted.coefs[i], fitted.ses[i]);
-            }
-            let ci = fitted.coefs.len() - 1;
-            println!("  {:14} | {:11.7}  {:10.7}", "_cons", fitted.coefs[ci], fitted.ses[ci]);
-        }
-        self.e_results = fitted.to_e_results();
-        self.b_coefs = Some(fitted.coef_map());
-        self.se_coefs = Some(fitted.se_map());
         self.store_fitted_regression(fitted);
         Ok(())
     }

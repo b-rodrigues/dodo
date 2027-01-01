@@ -1,0 +1,19 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, lmb_9",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "rdr": {
+        "class": "rdrobust",
+        "coefficients": {
+          "Conventional": 46.49137306120265,
+          "Bias-Corrected": 46.17262913680098,
+          "Robust": 46.17262913680098
+        }
+      }
+    }
+  },
+  "note": "rdrobust estimate from the R run. Earlier lm_robust objects were inherited from lmb_1 and are not results of this script."
+}

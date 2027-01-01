@@ -1,0 +1,29 @@
+{
+  "source": "OpenIntro Statistics labs, 02_intro_to_data",
+  "oracle": "independent R summary statistics from nycflights.dta; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Lab summaries",
+  "results": {
+    "dep_delay": {
+      "N": 32735,
+      "mean": 12.70514739575378,
+      "sd": 40.407425908015419,
+      "min": -21,
+      "max": 1301
+    },
+    "dep_delay_LAX": {
+      "N": 1583,
+      "mean": 9.7820593809223002,
+      "sd": 33.486093595358795,
+      "min": -13,
+      "max": 345
+    },
+    "dep_delay_SFO_feb": {
+      "N": 68,
+      "mean": 10.5,
+      "sd": 33.279683193095991,
+      "min": -10,
+      "max": 209
+    }
+  }
+}

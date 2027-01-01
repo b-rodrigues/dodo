@@ -633,6 +633,164 @@ impl IvDesign {
         })
     }
 
+
+    /// Drop included exogenous regressors, collinear endogenous regressors, and excluded
+    /// instruments that are collinear with the constant and earlier columns (Stata drops these
+    /// instead of failing). Returns the names that were dropped.
+    fn prune_collinear(&mut self, noconstant: bool) -> Vec<String> {
+        let n = self.est_rows.len();
+        let mut basis: Vec<Vec<f64>> = Vec::new();
+        // Centered squared-norm tolerance (~1e-13, Stata invsym()-grade) and constant-spread
+        // tolerance (1e-24, sigma/mu <= 1e-12) so shifted variables (e.g. 1e6 + i) and
+        // quadratic year trends (year^2 for 1985..2000) are preserved rather than dropped.
+        let tol = 1e-13;
+        let const_tol = 1e-24;
+        let try_add = |col: Vec<f64>, basis: &mut Vec<Vec<f64>>| -> bool {
+            let raw_norm2: f64 = col.iter().map(|v| v * v).sum();
+            if !raw_norm2.is_finite() || raw_norm2 <= 0.0 {
+                return false;
+            }
+            let mut r = col;
+            let ref_norm2 = if !noconstant {
+                let mean = r.iter().sum::<f64>() / (n as f64);
+                for v in r.iter_mut() {
+                    *v -= mean;
+                }
+                let centered_norm2: f64 = r.iter().map(|v| v * v).sum();
+                if !centered_norm2.is_finite() || centered_norm2 <= const_tol * raw_norm2 {
+                    return false;
+                }
+                centered_norm2
+            } else {
+                raw_norm2
+            };
+            // Two Gram-Schmidt passes ("twice is enough") keep the basis orthogonal to working
+            // precision even for badly scaled columns.
+            for _pass in 0..2 {
+                for b in basis.iter() {
+                    let dot: f64 = r.iter().zip(b).map(|(x, y)| x * y).sum();
+                    for (ri, bi) in r.iter_mut().zip(b) {
+                        *ri -= dot * bi;
+                    }
+                }
+            }
+            let rn2: f64 = r.iter().map(|v| v * v).sum();
+            if !rn2.is_finite() || rn2 <= tol * ref_norm2 {
+                return false;
+            }
+            let s = rn2.sqrt();
+            for v in r.iter_mut() {
+                *v /= s;
+            }
+            basis.push(r);
+            true
+        };
+        if !noconstant {
+            let c = vec![1.0 / (n as f64).sqrt(); n];
+            basis.push(c);
+        }
+        let mut dropped = Vec::new();
+        let k1 = self.x1_nc.first().map_or(0, |r| r.len());
+        debug_assert_eq!(self.exog_terms.len(), k1, "exog_terms must align with x1_nc columns");
+        let ke = self.y_endog.first().map_or(0, |r| r.len());
+        debug_assert_eq!(self.endog_terms.len(), ke, "endog_terms must align with y_endog columns");
+        let k2 = self.x2.first().map_or(0, |r| r.len());
+
+        let mut keep1 = vec![true; k1];
+        for j in 0..k1 {
+            let col: Vec<f64> = self.x1_nc.iter().map(|r| r[j]).collect();
+            if !try_add(col, &mut basis) {
+                keep1[j] = false;
+                if let Some(nm) = self.exog_names.get(j) {
+                    dropped.push(nm.clone());
+                }
+            }
+        }
+
+        // Check endogenous regressors against [_cons, kept x1_nc, earlier y_endog] using a
+        // cloned basis so excluded instruments are not tested against endogenous columns.
+        let mut endog_basis = basis.clone();
+        let mut keep_e = vec![true; ke];
+        for j in 0..ke {
+            let col: Vec<f64> = self.y_endog.iter().map(|r| r[j]).collect();
+            if !try_add(col, &mut endog_basis) {
+                keep_e[j] = false;
+                if let Some(nm) = self.endog_names.get(j) {
+                    dropped.push(nm.clone());
+                }
+            }
+        }
+
+        let mut keep2 = vec![true; k2];
+        for j in 0..k2 {
+            let col: Vec<f64> = self.x2.iter().map(|r| r[j]).collect();
+            if !try_add(col, &mut basis) {
+                keep2[j] = false;
+                if let Some(nm) = self.excl_names.get(j) {
+                    dropped.push(nm.clone());
+                }
+            }
+        }
+        if keep1.iter().all(|&k| k) && keep_e.iter().all(|&k| k) && keep2.iter().all(|&k| k) {
+            return dropped;
+        }
+        let filter = |rows: &mut Vec<Vec<f64>>, keep: &[bool]| {
+            for r in rows.iter_mut() {
+                let mut idx = 0;
+                r.retain(|_| {
+                    let k = keep[idx];
+                    idx += 1;
+                    k
+                });
+            }
+        };
+        filter(&mut self.x1_nc, &keep1);
+        filter(&mut self.y_endog, &keep_e);
+        filter(&mut self.x2, &keep2);
+        let retain_vec = |v: &mut Vec<String>, keep: &[bool]| {
+            let mut idx = 0;
+            v.retain(|_| {
+                let k = keep.get(idx).copied().unwrap_or(true);
+                idx += 1;
+                k
+            });
+        };
+        retain_vec(&mut self.exog_names, &keep1);
+        retain_vec(&mut self.endog_names, &keep_e);
+        retain_vec(&mut self.excl_names, &keep2);
+        let retain_terms = |v: &mut Vec<DesignTerm>, keep: &[bool]| {
+            let mut idx = 0;
+            v.retain(|_| {
+                let k = keep.get(idx).copied().unwrap_or(true);
+                idx += 1;
+                k
+            });
+        };
+        retain_terms(&mut self.exog_terms, &keep1);
+        retain_terms(&mut self.endog_terms, &keep_e);
+        dropped
+    }
+
+    fn prune_and_validate(&mut self, noconstant: bool, quiet: bool) -> Result<(), String> {
+        let dropped = self.prune_collinear(noconstant);
+        if !quiet {
+            for nm in &dropped {
+                println!("note: {nm} omitted because of collinearity.");
+            }
+        }
+        let p = self.endog_names.len();
+        if p == 0 {
+            return Err(rc_err(
+                498,
+                "all endogenous variables are collinear with exogenous variables",
+            ));
+        }
+        if self.excl_names.len() < p {
+            return Err(rc_err(481, "equation not identified; must have at least as many instruments not in the regression as there are instrumented variables"));
+        }
+        Ok(())
+    }
+
     fn x_mat(&self, noconstant: bool) -> Vec<Vec<f64>> {
         self.y_endog
             .iter()
@@ -1505,7 +1663,7 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let base_mask = self.selected_mask(dataset, &qualifiers)?;
-            let d = IvDesign::build(
+            let mut d = IvDesign::build(
                 dataset,
                 &base_mask,
                 &spec.depvar,
@@ -1514,6 +1672,7 @@ impl Interpreter {
                 &spec.instr_tokens,
                 cluster_var,
             )?;
+            d.prune_and_validate(noconstant, quiet)?;
             let xm = d.x_mat(noconstant);
             let x1m = d.x1_mat(noconstant);
             let zm = d.z_mat(noconstant);
@@ -1523,11 +1682,7 @@ impl Interpreter {
         let n = design.est_rows.len();
         let k = x_mat[0].len();
         let kz = z_mat[0].len();
-        let p = design.endog_names.len();
         let c = usize::from(!noconstant);
-        if design.excl_names.len() < p {
-            return Err(rc_err(481, "equation not identified; must have at least as many instruments not in the regression as there are instrumented variables"));
-        }
         if n <= k || n <= kz {
             return Err(rc_err(2001, "insufficient observations"));
         }
@@ -2723,7 +2878,7 @@ impl Interpreter {
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
             let base_mask = self.selected_mask(dataset, &qualifiers)?;
-            let d = IvDesign::build(
+            let mut d = IvDesign::build(
                 dataset,
                 &base_mask,
                 &spec.depvar,
@@ -2732,6 +2887,7 @@ impl Interpreter {
                 &spec.instr_tokens,
                 cluster_var,
             )?;
+            d.prune_and_validate(false, quiet)?;
             let zm = d.x_mat(false); // [Y, X1, 1]
             let xm = d.z_mat(false); // [X1, X2, 1]
             (d, zm, xm)

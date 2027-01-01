@@ -1,0 +1,165 @@
+{
+  "source": "Hernan and Robins, Causal Inference: What If, companion code, program_13_1",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "fit": {
+        "class": "glm,lm",
+        "coefficients": {
+          "(Intercept)": -1.588165661657143,
+          "qsmk": 2.5595940925748075,
+          "sex": -1.430271658603862,
+          "race": 0.5601096040741306,
+          "age": 0.35963526180369765,
+          "I(age * age)": -0.00610095538282235,
+          "as.factor(education)2": 0.7904440282474677,
+          "as.factor(education)3": 0.5563124031241777,
+          "as.factor(education)4": 1.491569523659351,
+          "as.factor(education)5": -0.1949770358596375,
+          "smokeintensity": 0.04913647170232653,
+          "I(smokeintensity * smokeintensity)": -0.0009906511917229487,
+          "smokeyrs": 0.13436856901922417,
+          "I(smokeyrs * smokeyrs)": -0.001866429489199422,
+          "as.factor(exercise)1": 0.2959753574479922,
+          "as.factor(exercise)2": 0.3539127736187418,
+          "as.factor(active)1": -0.9475694870450554,
+          "as.factor(active)2": -0.2613778942951951,
+          "wt71": 0.045501790452969794,
+          "I(wt71 * wt71)": -0.0009653251051893778,
+          "qsmk:smokeintensity": 0.04666283948649897
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": -1.588165661657143,
+            "Std. Error": 4.313035923610853,
+            "t value": -0.36822453830329754,
+            "Pr(>|t|)": 0.712756258165437
+          },
+          "qsmk": {
+            "Estimate": 2.5595940925748075,
+            "Std. Error": 0.8091486133672027,
+            "t value": 3.16331765301219,
+            "Pr(>|t|)": 0.0015901757618768818
+          },
+          "sex": {
+            "Estimate": -1.430271658603862,
+            "Std. Error": 0.46895755292293306,
+            "t value": -3.0498957734857255,
+            "Pr(>|t|)": 0.0023281369853272475
+          },
+          "race": {
+            "Estimate": 0.5601096040741306,
+            "Std. Error": 0.5818887783996971,
+            "t value": 0.9625715856121795,
+            "Pr(>|t|)": 0.33591318822944793
+          },
+          "age": {
+            "Estimate": 0.35963526180369765,
+            "Std. Error": 0.1633187643309018,
+            "t value": 2.2020449596045006,
+            "Pr(>|t|)": 0.027809436016901605
+          },
+          "I(age * age)": {
+            "Estimate": -0.00610095538282235,
+            "Std. Error": 0.0017261355180298622,
+            "t value": -3.5344590961118287,
+            "Pr(>|t|)": 0.0004206536909723699
+          },
+          "as.factor(education)2": {
+            "Estimate": 0.7904440282474677,
+            "Std. Error": 0.6070004614915734,
+            "t value": 1.3022132245255977,
+            "Pr(>|t|)": 0.1930375994106932
+          },
+          "as.factor(education)3": {
+            "Estimate": 0.5563124031241777,
+            "Std. Error": 0.5561015705431013,
+            "t value": 1.0003791260306467,
+            "Pr(>|t|)": 0.3172837172026522
+          },
+          "as.factor(education)4": {
+            "Estimate": 1.491569523659351,
+            "Std. Error": 0.832270373943395,
+            "t value": 1.7921694323830355,
+            "Pr(>|t|)": 0.07330143420398069
+          },
+          "as.factor(education)5": {
+            "Estimate": -0.1949770358596375,
+            "Std. Error": 0.7413691861340366,
+            "t value": -0.2629958723755028,
+            "Pr(>|t|)": 0.7925888268020675
+          },
+          "smokeintensity": {
+            "Estimate": 0.04913647170232653,
+            "Std. Error": 0.05172543660470948,
+            "t value": 0.949947935245708,
+            "Pr(>|t|)": 0.342287278541769
+          },
+          "I(smokeintensity * smokeintensity)": {
+            "Estimate": -0.0009906511917229487,
+            "Std. Error": 0.0009380461189617176,
+            "t value": -1.056079409847628,
+            "Pr(>|t|)": 0.29109704260755703
+          },
+          "smokeyrs": {
+            "Estimate": 0.13436856901922417,
+            "Std. Error": 0.09171219436334405,
+            "t value": 1.465111264123555,
+            "Pr(>|t|)": 0.14309402374614855
+          },
+          "I(smokeyrs * smokeyrs)": {
+            "Estimate": -0.001866429489199422,
+            "Std. Error": 0.0015437197175212913,
+            "t value": -1.2090468677800508,
+            "Pr(>|t|)": 0.22682982914891386
+          },
+          "as.factor(exercise)1": {
+            "Estimate": 0.2959753574479922,
+            "Std. Error": 0.5351532708762039,
+            "t value": 0.5530665204818671,
+            "Pr(>|t|)": 0.5802978748116021
+          },
+          "as.factor(exercise)2": {
+            "Estimate": 0.3539127736187418,
+            "Std. Error": 0.5588586850027778,
+            "t value": 0.6332777553899563,
+            "Pr(>|t|)": 0.5266460034111716
+          },
+          "as.factor(active)1": {
+            "Estimate": -0.9475694870450554,
+            "Std. Error": 0.4099343732669399,
+            "t value": -2.3115150834839113,
+            "Pr(>|t|)": 0.020935438816122164
+          },
+          "as.factor(active)2": {
+            "Estimate": -0.2613778942951951,
+            "Std. Error": 0.6845576708731514,
+            "t value": -0.38182012329481063,
+            "Pr(>|t|)": 0.7026472984100607
+          },
+          "wt71": {
+            "Estimate": 0.045501790452969794,
+            "Std. Error": 0.08337091542604536,
+            "t value": 0.5457753488784997,
+            "Pr(>|t|)": 0.5852991599949002
+          },
+          "I(wt71 * wt71)": {
+            "Estimate": -0.0009653251051893778,
+            "Std. Error": 0.0005247129186805915,
+            "t value": -1.8397204849019546,
+            "Pr(>|t|)": 0.06600102918160021
+          },
+          "qsmk:smokeintensity": {
+            "Estimate": 0.04666283948649897,
+            "Std. Error": 0.03514477415823393,
+            "t value": 1.3277319488925075,
+            "Pr(>|t|)": 0.18446280654614777
+          }
+        },
+        "nobs": 1566
+      }
+    }
+  }
+}

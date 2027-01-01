@@ -750,16 +750,40 @@ impl Interpreter {
                 let mut lo = 0.0_f64;
                 let mut hi = 1.0_f64;
                 let mut n_pts = 300usize;
+                let mut horizontal = false;
                 let mut style = crate::graphics::SeriesStyle::default();
                 for opt in split_option_tokens(l_opts) {
-                    if let Some(inner) = parse_paren_option(&opt, &["range"]) {
-                        let nums: Vec<f64> = inner
-                            .split_whitespace()
+                    let olow = opt.to_ascii_lowercase();
+                    if olow == "horizontal" || olow == "horiz" {
+                        horizontal = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["range"]) {
+                        let toks: Vec<&str> = inner.split_whitespace().collect();
+                        let nums: Vec<f64> = toks
+                            .iter()
                             .filter_map(|s| s.parse::<f64>().ok())
                             .collect();
                         if nums.len() >= 2 && nums[0].is_finite() && nums[1].is_finite() && nums[0] < nums[1] {
                             lo = nums[0];
                             hi = nums[1];
+                        } else if toks.len() == 1 {
+                            if let Some(ds) = self.dataset.as_ref() {
+                                if let Some(idx) = ds.variable_index(toks[0]) {
+                                    let mut vmin = f64::INFINITY;
+                                    let mut vmax = f64::NEG_INFINITY;
+                                    for row in &ds.rows {
+                                        if let Some(v) = row[idx].as_number() {
+                                            if v.is_finite() {
+                                                vmin = vmin.min(v);
+                                                vmax = vmax.max(v);
+                                            }
+                                        }
+                                    }
+                                    if vmin.is_finite() && vmax.is_finite() && vmin < vmax {
+                                        lo = vmin;
+                                        hi = vmax;
+                                    }
+                                }
+                            }
                         }
                     } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
                         n_pts = inner.trim().parse::<usize>().unwrap_or(300).max(2);
@@ -780,8 +804,13 @@ impl Interpreter {
                     let xv = lo + (i as f64) * step;
                     if let Ok(yv) = self.eval_scalar_expr_with_x(&fexpr, xv) {
                         if yv.is_finite() {
-                            xs.push(xv);
-                            ys.push(yv);
+                            if horizontal {
+                                xs.push(yv);
+                                ys.push(xv);
+                            } else {
+                                xs.push(xv);
+                                ys.push(yv);
+                            }
                         }
                     }
                 }

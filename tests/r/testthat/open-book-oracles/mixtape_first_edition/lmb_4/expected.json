@@ -1,0 +1,71 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, lmb_4",
+  "oracle": "independent R computation of original.R models on lmb-data.dta; coefficients from lm_robust; clustered standard errors use se_type=\"stata\" because default CR2 did not finish; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Interaction",
+  "results": {
+    "lm_1": {
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 31.43517866398642,
+          "se_stata_cluster": 0.54095986514969241
+        },
+        "lagdemocrat": {
+          "coef": 30.508034919458314,
+          "se_stata_cluster": 0.81723426671525978
+        },
+        "demvoteshare_c": {
+          "coef": 66.041812494109394,
+          "se_stata_cluster": 3.1595722470342196
+        },
+        "lagdemocrat:demvoteshare_c": {
+          "coef": -96.474740796140523,
+          "se_stata_cluster": 3.8517343738255874
+        }
+      },
+      "nobs": 13577
+    },
+    "lm_2": {
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 16.815983660659004,
+          "se_stata_cluster": 0.4184825838190856
+        },
+        "democrat": {
+          "coef": 55.431358727079832,
+          "se_stata_cluster": 0.63737677509265345
+        },
+        "demvoteshare_c": {
+          "coef": -5.6827854504183151,
+          "se_stata_cluster": 2.6091238092775781
+        },
+        "democrat:demvoteshare_c": {
+          "coef": -55.151884096578215,
+          "se_stata_cluster": 3.2176516804948743
+        }
+      },
+      "nobs": 13577
+    },
+    "lm_3": {
+      "coefficients": {
+        "(Intercept)": {
+          "coef": 0.2868887300032989,
+          "se_stata_cluster": 0.0077505675615850457
+        },
+        "lagdemocrat": {
+          "coef": 0.52572309547267548,
+          "se_stata_cluster": 0.010451358995212188
+        },
+        "demvoteshare_c": {
+          "coef": 1.4029222535278667,
+          "se_stata_cluster": 0.044348742777872069
+        },
+        "lagdemocrat:demvoteshare_c": {
+          "coef": -0.84860676840490634,
+          "se_stata_cluster": 0.049001486109416827
+        }
+      },
+      "nobs": 13577
+    }
+  }
+}

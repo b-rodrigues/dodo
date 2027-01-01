@@ -2380,7 +2380,7 @@ impl Interpreter {
     }
 
     /// `stcurve` for `mestreg` (marginal survivor / hazard curves).
-    pub(super) fn exec_stcurve(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+    pub(super) fn exec_stcurve_me(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let m = self
             .active_me()
             .cloned()

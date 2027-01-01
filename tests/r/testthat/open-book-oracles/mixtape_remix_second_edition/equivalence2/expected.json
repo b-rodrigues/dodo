@@ -1,0 +1,25 @@
+{
+  "source": "Causal Inference: The Remix, second edition, equivalence2",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "model1": {
+        "(Intercept)": 1.7753979609562807,
+        "post": 0.09459601915799531
+      },
+      "model2": {
+        "factor(year)2006": 0.09459601915799655
+      },
+      "model3": {
+        "(Intercept)": 0.09459601915799655
+      }
+    },
+    "printed": [
+      "OLS estimation, Dep. Var.: l_homicide\nObservations: 26\nStandard-errors: Clustered (sid) \n            Estimate Std. Error  t value   Pr(>|t|)    \n(Intercept) 1.775398   0.107239 16.55556 1.2513e-09 ***\npost        0.094596   0.039015  2.42463 3.2045e-02 *  \n... 2 variables were removed because of collinearity (treat and\npost:treat)\n---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\nRMSE: 0.347342   Adj. R2: -0.022703",
+      "OLS estimation, Dep. Var.: l_homicide\nObservations: 26\nFixed-effects: sid: 13\nStandard-errors: Clustered (sid) \n                 Estimate Std. Error t value Pr(>|t|)    \nfactor(year)2006 0.094596   0.039015 2.42463 0.032045 *  \n... 1 variable was removed because of collinearity (treat:post)\n---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\nRMSE: 0.06621     Adj. R2: 0.925679\n                Within R2: 0.337886",
+      "OLS estimation, Dep. Var.: diff\nObservations: 13\nStandard-errors: Clustered (sid) \n            Estimate Std. Error t value Pr(>|t|)    \n(Intercept) 0.094596   0.038226 2.47463 0.029245 *  \n... 1 variable was removed because of collinearity (treat)\n---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\nRMSE: 0.13242"
+    ]
+  }
+}

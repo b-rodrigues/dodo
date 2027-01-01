@@ -1,0 +1,15 @@
+{
+  "source": "OpenIntro Statistics labs, 05_sampling_distributions",
+  "oracle": "independent R summary statistics from ames.dta; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Population summaries. Sampling draws depend on the random-number generator and are not treated as a fixed oracle.",
+  "results": {
+    "area": {
+      "N": 2930,
+      "mean": 1499.6904436860068,
+      "sd": 505.50888747204101,
+      "min": 334,
+      "max": 5642
+    }
+  }
+}

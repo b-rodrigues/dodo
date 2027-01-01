@@ -1,0 +1,90 @@
+{
+  "source": "Hernan and Robins, Causal Inference: What If, companion code, program_11_1",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "A": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "A2": [
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        4,
+        4,
+        4,
+        4
+      ],
+      "Y": [
+        200,
+        150,
+        220,
+        110,
+        50,
+        180,
+        90,
+        170,
+        170,
+        30,
+        70,
+        110,
+        80,
+        50,
+        10,
+        20
+      ],
+      "Y2": [
+        110,
+        80,
+        50,
+        40,
+        170,
+        30,
+        70,
+        50,
+        110,
+        50,
+        180,
+        130,
+        200,
+        150,
+        220,
+        210
+      ]
+    },
+    "printed": [
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n   10.0    27.5    60.0    67.5    87.5   170.0",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n   50.0   105.0   160.0   146.2   185.0   220.0",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n   40.0    47.5    65.0    70.0    87.5   110.0",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n     30      45      60      80      95     170",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n   50.0    95.0   120.0   117.5   142.5   180.0",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n  150.0   187.5   205.0   195.0   212.5   220.0"
+    ]
+  }
+}

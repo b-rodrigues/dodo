@@ -1,0 +1,24 @@
+{
+  "source": "OpenIntro Statistics labs, 07_inf_for_numerical_data",
+  "oracle": "independent R summaries and equal-variance t tests from nc.dta; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Stata ttest default is equal variances",
+  "results": {
+    "gained": {
+      "N": 973,
+      "mean": 30.325796505652622,
+      "sd": 14.241296616843488,
+      "min": 0,
+      "max": 85
+    },
+    "ttest_weight_by_habit_equal_var": {
+      "statistic": 2.2033962812961687,
+      "p.value": 0.027794878776407867,
+      "estimate": {
+        "mean in group 1": 7.1442726231386029,
+        "mean in group 2": 6.828730158730159
+      },
+      "parameter": 997
+    }
+  }
+}

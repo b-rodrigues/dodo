@@ -1,0 +1,547 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, lmb.do",
+  "command": "clustered regressions in lmb.do",
+  "oracle": "R results from the split lmb companion scripts and independent R computations of those models; not Stata output",
+  "oracle_method": "ran R and computed independently",
+  "results": {
+    "lmb_1": {
+      "models": {
+        "lm_1": {
+          "class": "lm_robust",
+          "coefficients": {
+            "(Intercept)": 31.195758241906304,
+            "lagdemocrat": 21.28387225626061
+          },
+          "coef_table": {
+            "(Intercept)": {
+              "Estimate": 31.195758241906304,
+              "Std. Error": 1.3339907219916773,
+              "t value": 23.385288763725697,
+              "Pr(>|t|)": 5.880428302411123e-80,
+              "CI Lower": 28.574195709552694,
+              "CI Upper": 33.81732077425991,
+              "DF": 454.00000000120116
+            },
+            "lagdemocrat": {
+              "Estimate": 21.28387225626061,
+              "Std. Error": 1.951233210541478,
+              "t value": 10.907907953429216,
+              "Pr(>|t|)": 3.988265546597999e-26,
+              "CI Lower": 17.45444827704219,
+              "CI Upper": 25.113296235479034,
+              "DF": 912.8907200540019
+            }
+          },
+          "r.squared": 0.11521622412798316,
+          "adj.r.squared": 0.11424712908321644,
+          "nobs": 915
+        },
+        "lm_2": {
+          "class": "lm_robust",
+          "coefficients": {
+            "(Intercept)": 18.746900330493336,
+            "democrat": 47.70559960996112
+          },
+          "coef_table": {
+            "(Intercept)": {
+              "Estimate": 18.746900330493336,
+              "Std. Error": 0.8432163551329125,
+              "t value": 22.23260995398784,
+              "Pr(>|t|)": 2.3131837802990776e-75,
+              "CI Lower": 17.089959810385118,
+              "CI Upper": 20.403840850601554,
+              "DF": 470.0000000014429
+            },
+            "democrat": {
+              "Estimate": 47.70559960996112,
+              "Std. Error": 1.3560225575309273,
+              "t value": 35.18053541588897,
+              "Pr(>|t|)": 7.433613989889579e-172,
+              "CI Lower": 45.044303909230656,
+              "CI Upper": 50.36689531069158,
+              "DF": 909.8214261397356
+            }
+          },
+          "r.squared": 0.5783433119173933,
+          "adj.r.squared": 0.577881475457281,
+          "nobs": 915
+        },
+        "lm_3": {
+          "class": "lm_robust",
+          "coefficients": {
+            "(Intercept)": 0.24175824175824318,
+            "lagdemocrat": 0.48432871476349487
+          },
+          "coef_table": {
+            "(Intercept)": {
+              "Estimate": 0.24175824175824318,
+              "Std. Error": 0.020094007824248958,
+              "t value": 12.031359989145383,
+              "Pr(>|t|)": 3.93452459246516e-29,
+              "CI Lower": 0.20226943784945556,
+              "CI Upper": 0.2812470456670308,
+              "DF": 454.00000000120116
+            },
+            "lagdemocrat": {
+              "Estimate": 0.48432871476349487,
+              "Std. Error": 0.028932146904349615,
+              "t value": 16.740158148812718,
+              "Pr(>|t|)": 4.6268927579086324e-55,
+              "CI Lower": 0.4275474666137462,
+              "CI Upper": 0.5411099629132435,
+              "DF": 912.8907200540019
+            }
+          },
+          "r.squared": 0.2347717230713634,
+          "adj.r.squared": 0.23393357599915243,
+          "nobs": 915
+        }
+      }
+    },
+    "lmb_2": {
+      "lm_1": {
+        "class": "lm_robust",
+        "nobs": 13588,
+        "coefficients": {
+          "(Intercept)": {
+            "Estimate": 23.539456823902796,
+            "Std. Error": 0.3374618332343568,
+            "t value": 69.75442703636169,
+            "Pr(>|t|)": 0,
+            "CI Lower": 22.87790253940602,
+            "CI Upper": 24.201011108399573,
+            "DF": 5668.999997113395
+          },
+          "lagdemocrat": {
+            "Estimate": 31.506280810772452,
+            "Std. Error": 0.4836668880749384,
+            "t value": 65.1404542828471,
+            "Pr(>|t|)": 0,
+            "CI Lower": 30.558217158882055,
+            "CI Upper": 32.454344462662846,
+            "DF": 12211.255726274707
+          }
+        }
+      },
+      "lm_2": {
+        "class": "lm_robust",
+        "nobs": 13588,
+        "coefficients": {
+          "(Intercept)": {
+            "Estimate": 17.575598589492614,
+            "Std. Error": 0.2625505461625642,
+            "t value": 66.9417711994028,
+            "Pr(>|t|)": 0,
+            "CI Lower": 17.06089527232255,
+            "CI Upper": 18.090301906662678,
+            "DF": 5479.000003195972
+          },
+          "democrat": {
+            "Estimate": 40.76265875047651,
+            "Std. Error": 0.4181662425685172,
+            "t value": 97.47955382552786,
+            "Pr(>|t|)": 0,
+            "CI Lower": 39.942983599000826,
+            "CI Upper": 41.5823339019522,
+            "DF": 11758.063451346088
+          }
+        }
+      },
+      "lm_3": {
+        "class": "lm_robust",
+        "nobs": 13588,
+        "coefficients": {
+          "(Intercept)": {
+            "Estimate": 0.1201058201058357,
+            "Std. Error": 0.004317616060556877,
+            "t value": 27.817623990018397,
+            "Pr(>|t|)": 9.395565102744422e-160,
+            "CI Lower": 0.11164164098282994,
+            "CI Upper": 0.12856999922884146,
+            "DF": 5668.999997113395
+          },
+          "lagdemocrat": {
+            "Estimate": 0.8178835711545678,
+            "Std. Error": 0.005097910751199479,
+            "t value": 160.43505095928353,
+            "Pr(>|t|)": 0,
+            "CI Lower": 0.8078908592221259,
+            "CI Upper": 0.8278762830870097,
+            "DF": 12211.255726274707
+          }
+        }
+      }
+    },
+    "lmb_3": {
+      "lm_1": {
+        "class": "lm_robust",
+        "coefficients": {
+          "(Intercept)": {
+            "Estimate": 22.88344732500435,
+            "Std. Error": 0.443341509824386,
+            "t value": 51.615846515407085,
+            "Pr(>|t|)": 0,
+            "CI Lower": 22.01434574840821,
+            "CI Upper": 23.75254890160049,
+            "DF": 6254.598218718905
+          },
+          "lagdemocrat": {
+            "Estimate": 33.451184342410095,
+            "Std. Error": 0.8482436363373235,
+            "t value": 39.43582115965025,
+            "Pr(>|t|)": 4.501787946615115e-307,
+            "CI Lower": 31.788367203620197,
+            "CI Upper": 35.11400148119999,
+            "DF": 6936.17007751996
+          },
+          "demvoteshare_c": {
+            "Estimate": -5.625579729324527,
+            "Std. Error": 1.8982397528110457,
+            "t value": -2.963577030242769,
+            "Pr(>|t|)": 0.003056359330193007,
+            "CI Lower": -9.347034872870841,
+            "CI Upper": -1.904124585778213,
+            "DF": 4626.464199386354
+          }
+        }
+      },
+      "lm_2": {
+        "class": "lm_robust",
+        "coefficients": {
+          "(Intercept)": {
+            "Estimate": 11.034134347864114,
+            "Std. Error": 0.33630939996835707,
+            "t value": 32.80947350535639,
+            "Pr(>|t|)": 2.3837797215993394e-219,
+            "CI Lower": 10.374863033003622,
+            "CI Upper": 11.693405662724606,
+            "DF": 6819.949423800429
+          },
+          "democrat": {
+            "Estimate": 58.50235585344315,
+            "Std. Error": 0.6563908281350364,
+            "t value": 89.12732071479786,
+            "Pr(>|t|)": 0,
+            "CI Lower": 57.21567482126072,
+            "CI Upper": 59.78903688562558,
+            "DF": 8717.35861545564
+          },
+          "demvoteshare_c": {
+            "Estimate": -48.937608261399795,
+            "Std. Error": 1.641599146071352,
+            "t value": -29.810936718940475,
+            "Pr(>|t|)": 9.261717827800276e-180,
+            "CI Lower": -52.155869645481665,
+            "CI Upper": -45.719346877317925,
+            "DF": 4954.654330768657
+          }
+        }
+      },
+      "lm_3": {
+        "class": "lm_robust",
+        "coefficients": {
+          "(Intercept)": {
+            "Estimate": 0.2116663760902155,
+            "Std. Error": 0.005274500850967377,
+            "t value": 40.13012455034386,
+            "Pr(>|t|)": 1.5117932683e-313,
+            "CI Lower": 0.20132654346964887,
+            "CI Upper": 0.2220062087107821,
+            "DF": 6254.598218718905
+          },
+          "lagdemocrat": {
+            "Estimate": 0.5516114938257856,
+            "Std. Error": 0.010323953949749541,
+            "t value": 53.43025516296183,
+            "Pr(>|t|)": 0,
+            "CI Lower": 0.5313733843577949,
+            "CI Upper": 0.5718496032937762,
+            "DF": 6936.17007751996
+          },
+          "demvoteshare_c": {
+            "Estimate": 0.7725247669645353,
+            "Std. Error": 0.01875772967162129,
+            "t value": 41.184342694377015,
+            "Pr(>|t|)": 3.72085344e-316,
+            "CI Lower": 0.7357506716668614,
+            "CI Upper": 0.8092988622622093,
+            "DF": 4626.464199386354
+          }
+        }
+      }
+    },
+    "lmb_4": {
+      "lm_1": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 31.43517866398642,
+            "se_stata_cluster": 0.5409598651496924
+          },
+          "lagdemocrat": {
+            "coef": 30.508034919458314,
+            "se_stata_cluster": 0.8172342667152598
+          },
+          "demvoteshare_c": {
+            "coef": 66.0418124941094,
+            "se_stata_cluster": 3.1595722470342196
+          },
+          "lagdemocrat:demvoteshare_c": {
+            "coef": -96.47474079614052,
+            "se_stata_cluster": 3.8517343738255874
+          }
+        },
+        "nobs": 13577
+      },
+      "lm_2": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 16.815983660659004,
+            "se_stata_cluster": 0.4184825838190856
+          },
+          "democrat": {
+            "coef": 55.43135872707983,
+            "se_stata_cluster": 0.6373767750926534
+          },
+          "demvoteshare_c": {
+            "coef": -5.682785450418315,
+            "se_stata_cluster": 2.609123809277578
+          },
+          "democrat:demvoteshare_c": {
+            "coef": -55.151884096578215,
+            "se_stata_cluster": 3.2176516804948743
+          }
+        },
+        "nobs": 13577
+      },
+      "lm_3": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 0.2868887300032989,
+            "se_stata_cluster": 0.007750567561585046
+          },
+          "lagdemocrat": {
+            "coef": 0.5257230954726755,
+            "se_stata_cluster": 0.010451358995212188
+          },
+          "demvoteshare_c": {
+            "coef": 1.4029222535278667,
+            "se_stata_cluster": 0.04434874277787207
+          },
+          "lagdemocrat:demvoteshare_c": {
+            "coef": -0.8486067684049063,
+            "se_stata_cluster": 0.04900148610941683
+          }
+        },
+        "nobs": 13577
+      }
+    },
+    "lmb_5": {
+      "lm_1": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 33.547452891625554,
+            "se_stata_cluster": 0.7068697277984521
+          },
+          "lagdemocrat": {
+            "coef": 13.029681540957107,
+            "se_stata_cluster": 1.2684385773722051
+          },
+          "demvoteshare_c": {
+            "coef": 134.97650596874996,
+            "se_stata_cluster": 9.634336576167353
+          },
+          "demvoteshare_sq": {
+            "coef": 212.12692831303576,
+            "se_stata_cluster": 22.394686281689356
+          },
+          "lagdemocrat:demvoteshare_c": {
+            "coef": 57.05469516616418,
+            "se_stata_cluster": 15.151784709698266
+          },
+          "lagdemocrat:demvoteshare_sq": {
+            "coef": -641.8508890540311,
+            "se_stata_cluster": 30.802408412085036
+          }
+        },
+        "nobs": 13577
+      },
+      "lm_2": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 15.606346532696524,
+            "se_stata_cluster": 0.5747061189716942
+          },
+          "democrat": {
+            "coef": 44.402289106559785,
+            "se_stata_cluster": 0.9086222385876485
+          },
+          "demvoteshare_c": {
+            "coef": -23.84960384480459,
+            "se_stata_cluster": 6.710943479467255
+          },
+          "demvoteshare_sq": {
+            "coef": -41.729174044467584,
+            "se_stata_cluster": 14.671917234241343
+          },
+          "democrat:demvoteshare_c": {
+            "coef": 111.89627650193637,
+            "se_stata_cluster": 9.779382818840153
+          },
+          "democrat:demvoteshare_sq": {
+            "coef": -229.9543637157423,
+            "se_stata_cluster": 19.535768859125504
+          }
+        },
+        "nobs": 13577
+      },
+      "lm_3": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 0.3296467867626033,
+            "se_stata_cluster": 0.012553515246216236
+          },
+          "lagdemocrat": {
+            "coef": 0.32168368544894443,
+            "se_stata_cluster": 0.018191274668706455
+          },
+          "demvoteshare_c": {
+            "coef": 2.7983440684162,
+            "se_stata_cluster": 0.19285877828080614
+          },
+          "demvoteshare_sq": {
+            "coef": 4.294014064226812,
+            "se_stata_cluster": 0.4472408857706751
+          },
+          "lagdemocrat:demvoteshare_c": {
+            "coef": 0.09094024617352708,
+            "se_stata_cluster": 0.23716110716885033
+          },
+          "lagdemocrat:demvoteshare_sq": {
+            "coef": -8.804368412789833,
+            "se_stata_cluster": 0.5077002816699631
+          }
+        },
+        "nobs": 13577
+      }
+    },
+    "lmb_6": {
+      "lm_1": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 37.120734532682384,
+            "se_stata_cluster": 0.9692734107821562
+          },
+          "lagdemocrat": {
+            "coef": 7.346867792533727,
+            "se_stata_cluster": 1.5875580046705224
+          },
+          "demvoteshare_c": {
+            "coef": 830.924571032887,
+            "se_stata_cluster": 20.935588030833305
+          },
+          "demvoteshare_sq": {
+            "coef": 5333.334700517968,
+            "se_stata_cluster": 837.7950413368359
+          },
+          "lagdemocrat:demvoteshare_c": {
+            "coef": -156.87649204269403,
+            "se_stata_cluster": 35.69184746037784
+          },
+          "lagdemocrat:demvoteshare_sq": {
+            "coef": -10116.67827866296,
+            "se_stata_cluster": 1433.7212637094076
+          }
+        },
+        "nobs": 2387
+      },
+      "lm_2": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 21.43721185600819,
+            "se_stata_cluster": 1.816515512649668
+          },
+          "democrat": {
+            "coef": 45.191405973531445,
+            "se_stata_cluster": 2.675967972202384
+          },
+          "demvoteshare_c": {
+            "coef": 450.84606370325037,
+            "se_stata_cluster": 161.20099717797365
+          },
+          "demvoteshare_sq": {
+            "coef": 7878.904463466172,
+            "se_stata_cluster": 2992.602097434444
+          },
+          "democrat:demvoteshare_c": {
+            "coef": -688.3429407839151,
+            "se_stata_cluster": 247.4901395850278
+          },
+          "democrat:demvoteshare_sq": {
+            "coef": -3887.819887842866,
+            "se_stata_cluster": 4798.096500731884
+          }
+        },
+        "nobs": 2387
+      },
+      "lm_3": {
+        "coefficients": {
+          "(Intercept)": {
+            "coef": 0.41808956824182014,
+            "se_stata_cluster": 0.013166632988517604
+          },
+          "lagdemocrat": {
+            "coef": 0.16742927586541984,
+            "se_stata_cluster": 0.019549642424934895
+          },
+          "demvoteshare_c": {
+            "coef": 15.698961080169825,
+            "se_stata_cluster": 0.2271085334299855
+          },
+          "demvoteshare_sq": {
+            "coef": 91.60690432314381,
+            "se_stata_cluster": 10.882268281191443
+          },
+          "lagdemocrat:demvoteshare_c": {
+            "coef": 0.1245100761280804,
+            "se_stata_cluster": 0.35600598166381703
+          },
+          "lagdemocrat:demvoteshare_sq": {
+            "coef": -188.3286499431004,
+            "se_stata_cluster": 16.32458041806104
+          }
+        },
+        "nobs": 2387
+      }
+    },
+    "lmb_9": {
+      "models": {
+        "rdr": {
+          "class": "rdrobust",
+          "coefficients": {
+            "Conventional": 46.49137306120265,
+            "Bias-Corrected": 46.17262913680098,
+            "Robust": 46.17262913680098
+          }
+        }
+      }
+    },
+    "lmb_10": {
+      "rddensity": {
+        "N_left": [
+          13577
+        ],
+        "N_right": [
+          5480
+        ],
+        "t_jk": 0.36278386517607114,
+        "p_jk": 0.716766345673909,
+        "h_left": [
+          0.0811236336731992
+        ],
+        "h_right": [
+          0.10310379197527408
+        ]
+      }
+    }
+  }
+}

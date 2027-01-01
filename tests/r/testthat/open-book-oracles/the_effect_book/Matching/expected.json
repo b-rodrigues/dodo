@@ -1,0 +1,15 @@
+{
+  "source": "Nick Huntington-Klein, The Effect, book code, Matching",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed by an actual R run before a later missing optional package stopped the script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "note": "Run ended with: there is no package called \u2018ebal\u2019. Results below were produced before that error.",
+  "results": {
+    "models": {},
+    "printed": [
+      "\nCall:\nlm(formula = responded ~ leg_black, data = matched_br, weights = weight)\n\nCoefficients:\n(Intercept)    leg_black  \n   0.398531    -0.007346  \n",
+      "\nCall:\nlm(formula = responded ~ leg_black, data = brcem, weights = cem_weight)\n\nCoefficients:\n(Intercept)    leg_black  \n    0.34680      0.02302  \n",
+      "\n            G0  G1\nAll       5229 364\nMatched   4491 338\nUnmatched  738  26\n\nLinear regression model on CEM matched data:\n\nSATT point estimate: 0.023020 (p.value=0.391783)\n95% conf. interval: [-0.029659, 0.075699]\n"
+    ]
+  }
+}

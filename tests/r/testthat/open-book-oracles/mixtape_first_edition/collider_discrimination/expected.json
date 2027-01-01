@@ -1,0 +1,121 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, collider_discrimination",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "lm_1": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": 1.9426931739753217,
+          "female": -2.8064942328933773
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 1.9426931739753217,
+            "Std. Error": 0.0598598480065911,
+            "t value": 32.454027844531346,
+            "Pr(>|t|)": 9.149680602942697e-220
+          },
+          "female": {
+            "Estimate": -2.8064942328933773,
+            "Std. Error": 0.08485851430767886,
+            "t value": -33.07262984498678,
+            "Pr(>|t|)": 1.0125945373266983e-227
+          }
+        },
+        "r.squared": 0.09861329619858361,
+        "adj.r.squared": 0.09852313949686309,
+        "sigma": 4.24287683659843,
+        "nobs": 10000,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": 1.9426931739753217,
+          "female": -2.8064942328933773
+        }
+      },
+      "lm_2": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": 0.21568666744630735,
+          "female": 0.6052973521754283,
+          "occupation": 1.7950033168619135
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 0.21568666744630735,
+            "Std. Error": 0.01984488770060114,
+            "t value": 10.868626252784175,
+            "Pr(>|t|)": 2.3126500846230273e-27
+          },
+          "female": {
+            "Estimate": 0.6052973521754283,
+            "Std. Error": 0.029233606558806333,
+            "t value": 20.705531182333317,
+            "Pr(>|t|)": 2.752248200066791e-93
+          },
+          "occupation": {
+            "Estimate": 1.7950033168619135,
+            "Std. Error": 0.0060036903334340554,
+            "t value": 298.9833281149909,
+            "Pr(>|t|)": 0
+          }
+        },
+        "r.squared": 0.9093335200082815,
+        "adj.r.squared": 0.9093153812706618,
+        "sigma": 1.3457052572413457,
+        "nobs": 10000,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": 0.21568666744630735,
+          "female": 0.6052973521754283,
+          "occupation": 1.7950033168619135
+        }
+      },
+      "lm_3": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": 1.0061706579257095,
+          "female": -0.9882759798083112,
+          "occupation": 0.9963597873265059,
+          "ability": 2.0066484845316106
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 1.0061706579257095,
+            "Std. Error": 0.017243408215931424,
+            "t value": 58.35103161311778,
+            "Pr(>|t|)": 0
+          },
+          "female": {
+            "Estimate": -0.9882759798083112,
+            "Std. Error": 0.028170021114461295,
+            "t value": -35.08254309759719,
+            "Pr(>|t|)": 2.1717032828320033e-254
+          },
+          "occupation": {
+            "Estimate": 0.9963597873265059,
+            "Std. Error": 0.009999114682361492,
+            "t value": 99.6448004625941,
+            "Pr(>|t|)": 0
+          },
+          "ability": {
+            "Estimate": 2.0066484845316106,
+            "Std. Error": 0.022464146258182428,
+            "t value": 89.32671918482997,
+            "Pr(>|t|)": 0
+          }
+        },
+        "r.squared": 0.9495805904992065,
+        "adj.r.squared": 0.949565458623606,
+        "sigma": 1.0035688468698174,
+        "nobs": 10000,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": 1.0061706579257095,
+          "female": -0.9882759798083112,
+          "occupation": 0.9963597873265059,
+          "ability": 2.0066484845316106
+        }
+      }
+    }
+  }
+}

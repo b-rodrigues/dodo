@@ -68,8 +68,11 @@
             lme4
             lmerTest
             maxLik
+            meta
+            metafor
             mice
             mirt
+            mixmeta
             mlogit
             mvtnorm
             nlme
@@ -77,6 +80,7 @@
             ordinal
             pbkrtest
             pscl
+            psychmeta
             quadprog
             sampleSelection
             sandwich

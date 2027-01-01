@@ -1,0 +1,43 @@
+{
+  "source": "OpenIntro Statistics labs, 03_normal_distribution",
+  "oracle": "independent R summary statistics from bdims.dta; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Lab summaries",
+  "results": {
+    "hgt": {
+      "N": 507,
+      "mean": 171.14378698224851,
+      "sd": 9.4072052035179414,
+      "min": 147.19999999999999,
+      "max": 198.09999999999999
+    },
+    "bii_di": {
+      "N": 507,
+      "mean": 27.829980276134123,
+      "sd": 2.2063080154182324,
+      "min": 18.699999999999999,
+      "max": 34.700000000000003
+    },
+    "elb_di": {
+      "N": 507,
+      "mean": 13.385207100591716,
+      "sd": 1.3529057100133166,
+      "min": 9.9000000000000004,
+      "max": 16.699999999999999
+    },
+    "age": {
+      "N": 507,
+      "mean": 30.181459566074949,
+      "sd": 9.6084722290757121,
+      "min": 18,
+      "max": 67
+    },
+    "che_de": {
+      "N": 507,
+      "mean": 19.226035502958581,
+      "sd": 2.5158769879507012,
+      "min": 14.300000000000001,
+      "max": 27.5
+    }
+  }
+}

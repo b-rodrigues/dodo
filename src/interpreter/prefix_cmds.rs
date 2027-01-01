@@ -1872,6 +1872,14 @@ impl Interpreter {
         }
         if let Some(ref f) = f_stat {
             self.e_results.insert("F".to_string(), Cell::Number(*f));
+            if let Some(ref reg) = orig_reg {
+                if reg.df_m > 0 && df_r > 0 {
+                    self.e_results.insert(
+                        "p".to_string(),
+                        Cell::Number(f_sf(*f, reg.df_m as f64, df_r as f64)),
+                    );
+                }
+            }
         }
         if let Some(ref w) = wald_chi2 {
             self.e_results.insert("chi2".to_string(), Cell::Number(*w));
@@ -1964,6 +1972,14 @@ impl Interpreter {
                         .unwrap_or_else(|| {
                             if cmdname.eq_ignore_ascii_case("regress") {
                                 "Linear regression".to_string()
+                            } else if cmdname.eq_ignore_ascii_case("xtlogit")
+                                && orig_e_results
+                                    .get("model")
+                                    .map(format_cell_for_display)
+                                    .as_deref()
+                                    == Some("fe")
+                            {
+                                "Conditional fixed-effects logistic regression".to_string()
                             } else {
                                 "Jackknife results".to_string()
                             }
@@ -1976,11 +1992,40 @@ impl Interpreter {
                 println!("{title:<48}Number of obs = {:>9}", fmt_int_commas(n_obs_disp));
                 println!("{:<48}Replications  = {:>9}", "", fmt_int_commas(n_reps));
                 if use_coef_list {
+                    if let (Some(Cell::String(ivar)), Some(ng)) = (
+                        orig_e_results.get("ivar"),
+                        orig_e_results.get("N_g").and_then(Cell::as_number),
+                    ) {
+                        let gmin = orig_e_results
+                            .get("g_min")
+                            .and_then(Cell::as_number)
+                            .unwrap_or(0.0);
+                        let gavg = orig_e_results
+                            .get("g_avg")
+                            .and_then(Cell::as_number)
+                            .unwrap_or(0.0);
+                        let gmax = orig_e_results
+                            .get("g_max")
+                            .and_then(Cell::as_number)
+                            .unwrap_or(0.0);
+                        println!(
+                            "{:<48}Number of groups = {:>6}",
+                            format!("Group variable: {ivar}"),
+                            fmt_int_commas(ng.round() as usize)
+                        );
+                        println!("{:<48}Obs per group:", "");
+                        println!("{:<48}             min = {:>6}", "", gmin.round() as usize);
+                        println!("{:<48}             avg = {:>6.1}", "", gavg);
+                        println!("{:<48}             max = {:>6}", "", gmax.round() as usize);
+                    }
                     if let Some(ref reg) = orig_reg {
                         if let Some(f) = f_stat {
                             let fp = f_sf(f, reg.df_m as f64, df_r as f64);
-                            println!("{:<48}F({:>2}, {:>4})   = {:>9.2}", "", reg.df_m, df_r, f);
+                            println!("{:<48}F({}, {})   = {:>9.2}", "", reg.df_m, df_r, f);
                             println!("{:<48}Prob > F      = {:>9.4}", "", fp);
+                        }
+                        if let Some(ll) = reg.ll {
+                            println!("Log likelihood = {ll:.5}");
                         }
                         if matches!(reg.kind, ModelKind::Ols | ModelKind::Areg) {
                             println!("{:<48}R-squared     = {:>9.4}", "", reg.r2);
@@ -2015,6 +2060,7 @@ impl Interpreter {
                 };
                 let coef_hdr = eform_label.as_deref().unwrap_or("Coefficient");
                 println!("{}", "-".repeat(78));
+                println!("{:>26}{:>10}", "", "Jackknife");
                 println!(
                     "{dep:>12}   {coef_hdr:>11} {:>10} {:>7} {:>8}     [{}% conf. interval]",
                     "std. err.", "t", "P>|t|", fmt_level(level)
@@ -4379,6 +4425,11 @@ impl Interpreter {
                     dsge: None,
                     erm: None,
                     me: None,
+                    mi_est_cache: None,
+                    xt_state: XtEstState::default(),
+                    meta_reg: None,
+                    meta_me: None,
+                    meta_mv: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

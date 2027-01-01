@@ -98,6 +98,21 @@ pub struct Dataset {
 }
 
 impl Dataset {
+    pub fn empty() -> Self {
+        Self {
+            release: Release::V118,
+            byte_order: ByteOrder::LittleEndian,
+            dataset_label: String::new(),
+            timestamp: None,
+            variables: Vec::new(),
+            rows: Vec::new(),
+            value_labels: Vec::new(),
+            characteristics: Vec::new(),
+            sort_order: Vec::new(),
+            sort_preserve_tags: Vec::new(),
+        }
+    }
+
     pub fn from_dta(path: &Path) -> Result<Self, String> {
         let mut characteristic_reader = DtaReader::new()
             .from_path(path)

@@ -21,12 +21,14 @@ mod lexer;
 mod mata;
 mod matrix;
 mod me;
+mod meta;
 mod mi;
 mod output;
 mod pkg;
 mod regression;
 mod repl;
 mod rng;
+mod xt;
 mod ts_models;
 
 use std::env;

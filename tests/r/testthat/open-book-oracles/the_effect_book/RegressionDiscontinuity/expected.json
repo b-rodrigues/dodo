@@ -1,0 +1,39 @@
+{
+  "source": "Nick Huntington-Klein, The Effect, Regression Discontinuity",
+  "oracle": "independent R computation of the models in original.R; the slow fuzzy rdrobust block was not required for these estimates; not Stata output",
+  "oracle_method": "computed independently",
+  "results": {
+    "quadratic": {
+      "(Intercept)": 0.76899568592010337,
+      "Income_Centered": -11.566631256156302,
+      "Participation": 0.092855341038807618,
+      "I(Income_Centered^2)": 562.24726181063477,
+      "Income_Centered:Participation": 19.299985864377998,
+      "Participation:I(Income_Centered^2)": -101.10250263138538
+    },
+    "linear_kernel": {
+      "(Intercept)": 0.81940733306716806,
+      "Income_Centered": -23.696690655472015,
+      "Participation": 0.033481753960857646,
+      "Income_Centered:Participation": 26.593672515376213
+    },
+    "rdrobust": {
+      "coef": [
+        0.024701841941232594,
+        0.045466916469862451,
+        0.045466916469862451
+      ],
+      "se": [
+        0.062358939772344704,
+        0.062358939772344704,
+        0.072887758653687004
+      ]
+    },
+    "fuzzy_iv_feols": {
+      "fit_vet_wwko": 0.17011853191247006,
+      "fit_vet_wwko:qob_minus_kw": -0.0028739646280294684,
+      "nonwhite": -0.19042893135932215,
+      "qob_minus_kw": -0.00714578023156065
+    }
+  }
+}

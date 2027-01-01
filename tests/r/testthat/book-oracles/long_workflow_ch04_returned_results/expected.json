@@ -1,0 +1,11 @@
+{
+  "source": "J. Scott Long, The Workflow of Data Analysis Using Stata, companion wf4-returned.do",
+  "oracle": "independent calculation in Python from wf-lfp.dta; not Stata output; age_mean is rounded to 32-bit float, Stata's default storage type for generated variables",
+  "results": {
+    "N": 753,
+    "age_mean": 42.537848605577686,
+    "age_sd": 8.072574014303674,
+    "age_mean_minus_42.53785_mean": -1.4899973850326233e-06,
+    "age_centered_with_r_mean_mean": 0.0
+  }
+}
