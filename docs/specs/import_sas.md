@@ -25,10 +25,11 @@
 - Variable names are case-adjusted per `case(preserve|lower|upper)`. Names that do not satisfy Stata identifier rules are replaced with unique `v#` names and the original name is stored in a variable characteristic (`sas_orig_name`).
 - Numeric values (widths 3–8 bytes) are decoded as IEEE-754 doubles (zero-padded in low-significance bytes when narrower than 8 bytes). NaN payloads with inverted byte `(bits >> 40) & 0xFF` in `'A'..='Z'` map to extended missing values `.a`..`.z`; all other NaN payloads map to system missing `.`.
 - Variables with SAS date formats (`DATE`, `YYMMDD`, `MMDDYY`, `DDMMYY`, `MONYY`, `WORDDATE`, `WEEKDATE`, `E8601DA`, etc.) retain their day count since 1960-01-01 and receive Stata display format `%td`.
-- Variables with SAS datetime formats (`DATETIME`, `E8601DT`, `DTDATE`, etc.) are multiplied by `1000.0` (seconds to milliseconds since 1960-01-01) and receive Stata display format `%tc`.
-- Character values are decoded using the requested `encoding()` option or the encoding byte in the SAS header (UTF-8, Latin-1, Windows-1252), with trailing ASCII spaces trimmed.
+- Variables with SAS datetime formats (`DATETIME`, `E8601DT`, `DTDATE`, etc.) are multiplied by `1000.0` (seconds to milliseconds since 1960-01-01) and receive Stata display format `%tc`. Variables with SAS time formats are multiplied by `1000.0` (seconds to milliseconds since midnight) and receive Stata display format `%tcHH:MM:SS`.
+- Character values are decoded using the requested `encoding()` option or the encoding byte in the SAS header (UTF-8, Latin-1, Windows-1252), with trailing ASCII spaces trimmed. Character columns wider than 2,045 bytes map to `strL` (`%9s`).
+- Numeric value labels from a `.sas7bcat` catalog passed via `bcat()` are deduplicated/sorted by integer key, given sanitized `<= 32`-character Stata label names, and attached to numeric variables whose normalized SAS format name matches (case-insensitively).
 - Variable labels longer than 80 characters are truncated to 80 characters and the full label is stored in a variable characteristic (`sas_orig_label`). Dataset labels longer than 80 characters are truncated similarly (`sas_orig_label` on `_dta`).
-- `namelist` selects variables by SAS name (matched case-insensitively after loading). `if` and `in` qualifiers filter rows after loading.
+- `case(preserve|lower|upper)` runs before `if`/`in`/`namelist`, disambiguating case-folding collisions (keeping variable-scoped characteristics in sync and reserving valid raw `v#` names). `if` expressions reference post-`case()` variable names, `namelist` matches post-`case()` / sanitized Stata variable names case-insensitively, and characteristics for dropped variables are pruned.
 
 ## Returned results contract
 
@@ -40,4 +41,4 @@
 1. Real SAS-generated `haven` fixture `examples/iris.sas7bdat` (32-bit, `align1=0x22`, `align2=0x33`, 150x5).
 2. `haven::write_sas()` dataset (64-bit) containing numerics, strings, `.`, `.A`/`.Z` extended missings, dates, datetimes, and variable labels.
 3. Options: `clear`, `case(lower)`, `case(upper)`, `namelist`, `if`/`in`, `r(N)`, `r(k)`.
-4. Unit tests in `src/sas7bdat.rs` for RLE and RDC decompression, endian/width numeric decoding, and missing-value tag mapping.
+4. Unit tests in `src/sas7bdat.rs` for missing-value tag mapping, invalid file rejection, catalog label name sanitization/matching, and `v#` column collision avoidance (RLE/RDC decompression and endian/width decoding are handled upstream by the `sas7bdat` crate).
