@@ -390,6 +390,7 @@ pub enum PwScale {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeVce {
     Oim,
+    #[allow(dead_code)]
     Opg,
     Robust,
     Cluster,

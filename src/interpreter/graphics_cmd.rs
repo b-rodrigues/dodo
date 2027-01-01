@@ -1317,18 +1317,42 @@ impl Interpreter {
             return self.exec_graph_combine(subrest, quiet);
         } else if low == "save" {
             let (fname_raw, opts_str) = split_comma(subrest);
-            let raw_name = strip_quotes(fname_raw.trim()).to_string();
+            let toks = split_quoted_tokens(fname_raw.trim());
+            let (graph_name_opt, raw_name) = match toks.as_slice() {
+                [] => return Err("graph save requires a filename".to_string()),
+                [f] => (None, strip_quotes(f).to_string()),
+                [gn, f] => (
+                    Some(strip_quotes(gn).to_string()),
+                    strip_quotes(f).to_string(),
+                ),
+                _ => return Err("invalid syntax in graph save".to_string()),
+            };
             if raw_name.is_empty() {
                 return Err("graph save requires a filename".to_string());
             }
             let replace = split_option_tokens(opts_str)
                 .iter()
                 .any(|o| o.eq_ignore_ascii_case("replace"));
-            let Some(svg) = self.last_graph_svg.clone() else {
-                if self.options.allow_gui_noop {
-                    return Ok(());
+            let svg = if let Some(ref gn) = graph_name_opt {
+                match self.named_graphs.get(gn).cloned() {
+                    Some(s) => s,
+                    None => {
+                        if self.options.allow_gui_noop {
+                            return Ok(());
+                        }
+                        return Err(rc_err(111, format!("graph {gn} not found")));
+                    }
                 }
-                return Err("graph save: no graph in memory".to_string());
+            } else {
+                match self.last_graph_svg.clone() {
+                    Some(s) => s,
+                    None => {
+                        if self.options.allow_gui_noop {
+                            return Ok(());
+                        }
+                        return Err("graph save: no graph in memory".to_string());
+                    }
+                }
             };
             let file_name = if raw_name.contains('.') {
                 raw_name.clone()
@@ -1349,7 +1373,9 @@ impl Interpreter {
             }
             fs::write(&path, &svg)
                 .map_err(|e| format!("could not write {}: {e}", path.display()))?;
-            self.named_graphs.insert(raw_name.clone(), svg.clone());
+            if graph_name_opt.is_none() {
+                self.named_graphs.insert(raw_name.clone(), svg.clone());
+            }
             self.named_graphs.insert(file_name.clone(), svg);
             if !quiet {
                 println!("(file {} saved)", path.display());

@@ -43,8 +43,9 @@ impl Interpreter {
         let matches_cmd = match me.cmd {
             MeCommand::Mixed => cmd == "mixed",
             MeCommand::Menl => cmd == "menl",
-            MeCommand::Mestreg => cmd2 == "mestreg" || cmd == "gsem",
-            _ => cmd2 == me.cmd.as_str() || cmd == "meglm",
+            MeCommand::Mestreg => cmd == "gsem" && cmd2 == "mestreg",
+            MeCommand::Meglm => cmd == "meglm" && cmd2.is_empty(),
+            other => cmd == "meglm" && cmd2 == other.as_str(),
         };
         matches_cmd.then_some(me)
     }
@@ -252,6 +253,9 @@ impl Interpreter {
                 .active_me()
                 .cloned()
                 .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            if !(disp.cmd == cmd || (cmd == MeCommand::Meglm && disp.cmd.e_cmd() == "meglm")) {
+                return Err(rc_err(301, format!("last estimates not from {}", cmd.as_str())));
+            }
             if parsed.dftable.is_some() && disp.df_method.is_none() {
                 return Err(rc_err(198, "dftable() requires dfmethod()"));
             }
@@ -414,6 +418,8 @@ impl Interpreter {
         // In 1-stage svyset: pweight is level-1 weight.
         let (fe_w, re_w) = if let (Some(sw1), Some(sw2)) = (w1_svy, w2_svy) {
             (Some(eval_w(sw2)?), Some(eval_w(sw1)?))
+        } else if let Some(sw2) = w2_svy {
+            (Some(eval_w(sw2)?), None)
         } else if let Some(sw1) = w1_svy {
             (Some(eval_w(sw1)?), None)
         } else {
@@ -568,7 +574,7 @@ impl Interpreter {
                 Ok(true)
             }
             "sd" => {
-                let (out, r_s, r_m, post_opt) = exec_estat_sd(&model, opts);
+                let (out, r_s, r_m, post_opt) = exec_estat_sd(&model, opts)?;
                 if !quiet {
                     print!("{out}");
                 }
@@ -696,15 +702,17 @@ impl Interpreter {
         let (var_part, quals) = split_qualifiers(main)?;
         let vp_trim = var_part.trim();
 
-        // Special `menl` named expression syntax: `predict [double] (phi1 = {phi1:})`
+        // Special `menl` named expression syntax: `predict [type] (phi1 = {phi1:})`
         if model.cmd == MeCommand::Menl && vp_trim.contains('(') && vp_trim.contains('=') {
             let open = vp_trim.find('(').unwrap();
             let close = vp_trim.rfind(')').unwrap_or(vp_trim.len());
             let prefix = vp_trim[..open].trim().to_ascii_lowercase();
-            let var_type = if prefix == "double" {
-                VariableType::Double
-            } else {
-                VariableType::Float
+            let var_type = match prefix.as_str() {
+                "byte" => VariableType::Byte,
+                "int" => VariableType::Int,
+                "long" => VariableType::Long,
+                "double" => VariableType::Double,
+                _ => VariableType::Float,
             };
             let inner = &vp_trim[open + 1..close];
             if let Some((new_nm, expr_rhs)) = inner.split_once('=') {
@@ -720,6 +728,9 @@ impl Interpreter {
                     .menl_state
                     .as_ref()
                     .ok_or_else(|| rc_err(301, "missing menl state"))?;
+                if !st.define_map.contains_key(&ref_nm) && ref_nm != st.depvar_name {
+                    return Err(rc_err(111, format!("named expression {{{ref_nm}:}} not found")));
+                }
                 let ds_ref = self
                     .dataset
                     .as_ref()
@@ -766,6 +777,9 @@ impl Interpreter {
             "byte" | "int" | "long" | "float" | "double"
         ) {
             let vt = match first_low.as_str() {
+                "byte" => VariableType::Byte,
+                "int" => VariableType::Int,
+                "long" => VariableType::Long,
                 "double" => VariableType::Double,
                 _ => VariableType::Float,
             };
@@ -798,6 +812,7 @@ impl Interpreter {
         let mut e_bounds: Option<(Option<f64>, Option<f64>)> = None;
         let mut ystar_bounds: Option<(Option<f64>, Option<f64>)> = None;
         let mut use_modes = false;
+        let mut nooffset = false;
         let mut cond_mode = GlmmCondMode::EbMeans;
         let mut outcome_idx: Option<usize> = None;
         let mut reses_names: Option<Vec<String>> = None;
@@ -862,8 +877,10 @@ impl Interpreter {
                 is_reffects = true;
             } else if low == "reses" {
                 is_reses = true;
-            } else if low == "yhat" || low == "nooffset" || low == "fixed" {
-                // Supported no-op / default flags across [ME] predict
+            } else if low == "nooffset" {
+                nooffset = true;
+            } else if low == "yhat" {
+                // Supported default flag for menl predict
             } else if "ebmodes".starts_with(&low) && low.len() >= 4 {
                 use_modes = true;
                 cond_mode = GlmmCondMode::EbModes;
@@ -985,6 +1002,12 @@ impl Interpreter {
                 }
                 return Ok(());
             }
+            if var_names.len() != 1 {
+                return Err(rc_err(
+                    103,
+                    format!("too many variables specified: expected 1, got {}", var_names.len()),
+                ));
+            }
             let mode = if is_resid {
                 crate::me::menl::MenlPredictMode::Residuals
             } else if is_rstd {
@@ -1068,12 +1091,13 @@ impl Interpreter {
             } else {
                 GlmmPredictMode::Mu { cond: cond_mode, outcome_idx }
             };
-            let preds = predict_glmm(&model, ds_ref, &glmm_mode)?;
+            let preds = predict_glmm(&model, ds_ref, &glmm_mode, nooffset)?;
             let se_preds = if is_reffects && is_reses {
                 Some(predict_glmm(
                     &model,
                     ds_ref,
                     &GlmmPredictMode::Reses { use_modes, relevel },
+                    false,
                 )?)
             } else {
                 None
@@ -1764,12 +1788,9 @@ impl Interpreter {
                 .sum();
             s / w_sum
         };
-        let eval_mean_override = |b_vec: &[f64], overrides: &[(usize, f64)]| -> f64 {
-            eval_mean_override_pk(pred_kind, b_vec, overrides)
-        };
 
-        let eval_mean_deriv = |b_vec: &[f64], base_ov: &[(usize, f64)], col: usize| -> f64 {
-            if matches!(pred_kind, MarginsMePred::MenlPred) {
+        let eval_mean_deriv_pk = |pk: MarginsMePred, b_vec: &[f64], base_ov: &[(usize, f64)], col: usize| -> f64 {
+            if matches!(pk, MarginsMePred::MenlPred) {
                 if let Some(ref st) = m.menl_state {
                     return crate::me::menl::eval_menl_fixed_deriv(st, ds, &rows, b_vec, base_ov, col);
                 }
@@ -1792,8 +1813,48 @@ impl Interpreter {
                 ov_m.retain(|&(c, _)| c != col);
                 ov_p.push((col, xv + h));
                 ov_m.push((col, xv - h));
-                let fp = eval_row_with_overrides(r, b_vec, &ov_p);
-                let fm = eval_row_with_overrides(r, b_vec, &ov_m);
+                let eval_r_pk = |ov: &[(usize, f64)]| -> f64 {
+                    if let MarginsMePred::GlmmMu { outcome_idx, fixedonly } = pk {
+                        let mut row_buf = ds.rows[r].clone();
+                        for &(c, v) in ov {
+                            row_buf[c] = Cell::Number(v);
+                        }
+                        let mut xb = 0.0;
+                        for (k, t) in active_terms.iter().enumerate() {
+                            xb += t.eval(&row_buf).unwrap_or(0.0) * b_vec[k];
+                        }
+                        if active_has_cons {
+                            xb += b_vec[active_terms.len()];
+                        }
+                        if let Some(oc) = m.offset_col {
+                            if let Some(ov_v) = row_buf[oc].as_number() {
+                                xb += if m.offset_is_log { ov_v.max(1e-30).ln() } else { ov_v };
+                            }
+                        }
+                        let aux_v: Vec<f64> = m.aux_b_indices.iter().map(|&bi| b_vec[bi]).collect();
+                        let n_t = if m.family == crate::me::MeFamily::Binomial {
+                            bin_col.and_then(|c| row_buf[c].as_number()).or(bin_const).unwrap_or(1.0).max(1.0)
+                        } else {
+                            1.0
+                        };
+                        let vr = if fixedonly { 0.0 } else { eval_row_re_var(&row_buf, b_vec) };
+                        crate::me::glmm::eval_glmm_marginal_mu(
+                            m.family,
+                            m.link,
+                            xb,
+                            vr,
+                            n_t,
+                            &aux_v,
+                            Some(outcome_idx),
+                            &gh_z,
+                            &gh_w,
+                        )
+                    } else {
+                        eval_row_with_overrides(r, b_vec, ov)
+                    }
+                };
+                let fp = eval_r_pk(&ov_p);
+                let fm = eval_r_pk(&ov_m);
                 sum += w * (fp - fm) / (2.0 * h);
                 w_tot += w;
             }
@@ -1869,6 +1930,34 @@ impl Interpreter {
                 })
             })
         };
+
+        let outcome_targets: Vec<Option<usize>> = if ordinal_all_outcomes {
+            (0..m.categories.len()).map(Some).collect()
+        } else {
+            vec![None]
+        };
+        let fixedonly_glmm = matches!(pred_kind, MarginsMePred::GlmmMu { fixedonly: true, .. });
+
+        for out_opt in outcome_targets {
+            let pk_cur = if let Some(k_out) = out_opt {
+                MarginsMePred::GlmmMu {
+                    outcome_idx: k_out,
+                    fixedonly: fixedonly_glmm,
+                }
+            } else {
+                pred_kind
+            };
+            let fmt_ord_lbl = |base: String| -> String {
+                if let Some(k_out) = out_opt {
+                    if base.is_empty() || base == "_cons" {
+                        format!("{}._predict", k_out + 1)
+                    } else {
+                        format!("{}._predict#{base}", k_out + 1)
+                    }
+                } else {
+                    base
+                }
+            };
 
         if let Some(ref dv_str) = dydx_raw {
             let mut var_specs: Vec<(String, bool, bool)> = Vec::new();
@@ -1978,7 +2067,8 @@ impl Interpreter {
                                 ov_lo.retain(|&(c, _)| c != col);
                                 ov_hi.push((col, lvl));
                                 ov_lo.push((col, base));
-                                eval_mean_override(bv, &ov_hi) - eval_mean_override(bv, &ov_lo)
+                                eval_mean_override_pk(pk_cur, bv, &ov_hi)
+                                    - eval_mean_override_pk(pk_cur, bv, &ov_lo)
                             };
                             let est = eval_fn(&m.b);
                             let mut g = vec![0.0; k_b];
@@ -1999,21 +2089,22 @@ impl Interpreter {
                             } else {
                                 format!("{lv_s}.{vn}@{at_lbl}")
                             };
-                            labels.push(lbl);
+                            labels.push(fmt_ord_lbl(lbl));
                             ests.push(est);
                             grads.push(g);
                         }
                     }
                 } else {
                     for (at_lbl, at_ov) in &at_scenarios {
-                        let est = eval_mean_deriv(&m.b, at_ov, col);
+                        let est = eval_mean_deriv_pk(pk_cur, &m.b, at_ov, col);
                         let mut g = vec![0.0; k_b];
                         for j in 0..k_b {
                             let mut bp = m.b.clone();
                             let mut bm = m.b.clone();
                             bp[j] += h_vec[j];
                             bm[j] -= h_vec[j];
-                            g[j] = (eval_mean_deriv(&bp, at_ov, col) - eval_mean_deriv(&bm, at_ov, col))
+                            g[j] = (eval_mean_deriv_pk(pk_cur, &bp, at_ov, col)
+                                - eval_mean_deriv_pk(pk_cur, &bm, at_ov, col))
                                 / (2.0 * h_vec[j]);
                         }
                         let lbl = if at_lbl.is_empty() {
@@ -2021,7 +2112,7 @@ impl Interpreter {
                         } else {
                             format!("{vn}@{at_lbl}")
                         };
-                        labels.push(lbl);
+                        labels.push(fmt_ord_lbl(lbl));
                         ests.push(est);
                         grads.push(g);
                     }
@@ -2078,14 +2169,15 @@ impl Interpreter {
                                 full_ov.retain(|&(ec, _)| ec != c);
                                 full_ov.push((c, v));
                             }
-                            let est = eval_mean_override(&m.b, &full_ov);
+                            let est = eval_mean_override_pk(pk_cur, &m.b, &full_ov);
                             let mut g = vec![0.0; k_b];
                             for j in 0..k_b {
                                 let mut bp = m.b.clone();
                                 let mut bm = m.b.clone();
                                 bp[j] += h_vec[j];
                                 bm[j] -= h_vec[j];
-                                g[j] = (eval_mean_override(&bp, &full_ov) - eval_mean_override(&bm, &full_ov))
+                                g[j] = (eval_mean_override_pk(pk_cur, &bp, &full_ov)
+                                    - eval_mean_override_pk(pk_cur, &bm, &full_ov))
                                     / (2.0 * h_vec[j]);
                             }
                             let lbl = if at_lbl.is_empty() {
@@ -2093,7 +2185,7 @@ impl Interpreter {
                             } else {
                                 format!("{}@{at_lbl}", lc.join("#"))
                             };
-                            labels.push(lbl);
+                            labels.push(fmt_ord_lbl(lbl));
                             ests.push(est);
                             grads.push(g);
                         }
@@ -2115,14 +2207,15 @@ impl Interpreter {
                             let mut ov = at_ov.clone();
                             ov.retain(|&(c, _)| c != col);
                             ov.push((col, lvl));
-                            let est = eval_mean_override(&m.b, &ov);
+                            let est = eval_mean_override_pk(pk_cur, &m.b, &ov);
                             let mut g = vec![0.0; k_b];
                             for j in 0..k_b {
                                 let mut bp = m.b.clone();
                                 let mut bm = m.b.clone();
                                 bp[j] += h_vec[j];
                                 bm[j] -= h_vec[j];
-                                g[j] = (eval_mean_override(&bp, &ov) - eval_mean_override(&bm, &ov))
+                                g[j] = (eval_mean_override_pk(pk_cur, &bp, &ov)
+                                    - eval_mean_override_pk(pk_cur, &bm, &ov))
                                     / (2.0 * h_vec[j]);
                             }
                             let raw_lbl = if (lvl - lvl.round()).abs() < 1e-9 {
@@ -2141,7 +2234,7 @@ impl Interpreter {
                             } else {
                                 format!("{base_lbl}@{at_lbl}")
                             };
-                            labels.push(lbl);
+                            labels.push(fmt_ord_lbl(lbl));
                             ests.push(est);
                             grads.push(g);
                         }
@@ -2150,55 +2243,42 @@ impl Interpreter {
             }
         } else if !at_groups.is_empty() {
             for (idx, (at_lbl, ov)) in at_scenarios.iter().enumerate() {
-                let est = eval_mean_override(&m.b, ov);
+                let est = eval_mean_override_pk(pk_cur, &m.b, ov);
                 let mut g = vec![0.0; k_b];
                 for j in 0..k_b {
                     let mut bp = m.b.clone();
                     let mut bm = m.b.clone();
                     bp[j] += h_vec[j];
                     bm[j] -= h_vec[j];
-                    g[j] = (eval_mean_override(&bp, ov) - eval_mean_override(&bm, ov)) / (2.0 * h_vec[j]);
+                    g[j] = (eval_mean_override_pk(pk_cur, &bp, ov)
+                        - eval_mean_override_pk(pk_cur, &bm, ov))
+                        / (2.0 * h_vec[j]);
                 }
                 let lbl = if at_groups.len() == 1 {
                     format!("{}", idx + 1)
                 } else {
                     at_lbl.clone()
                 };
-                labels.push(lbl);
-                ests.push(est);
-                grads.push(g);
-            }
-        } else if ordinal_all_outcomes {
-            let fixedonly = p_low.contains("fixedonly") || p_low.contains("fixed");
-            for k_out in 0..m.categories.len() {
-                let pk = MarginsMePred::GlmmMu { outcome_idx: k_out, fixedonly };
-                let est = eval_mean_override_pk(pk, &m.b, &[]);
-                let mut g = vec![0.0; k_b];
-                for j in 0..k_b {
-                    let mut bp = m.b.clone();
-                    let mut bm = m.b.clone();
-                    bp[j] += h_vec[j];
-                    bm[j] -= h_vec[j];
-                    g[j] = (eval_mean_override_pk(pk, &bp, &[]) - eval_mean_override_pk(pk, &bm, &[]))
-                        / (2.0 * h_vec[j]);
-                }
-                labels.push(format!("{}._predict", k_out + 1));
+                labels.push(fmt_ord_lbl(lbl));
                 ests.push(est);
                 grads.push(g);
             }
         } else {
-            let est = eval_mean_override(&m.b, &[]);
+            let est = eval_mean_override_pk(pk_cur, &m.b, &[]);
             let mut g = vec![0.0; k_b];
             for j in 0..k_b {
                 let mut bp = m.b.clone();
                 let mut bm = m.b.clone();
                 bp[j] += h_vec[j];
                 bm[j] -= h_vec[j];
-                g[j] = (eval_mean_override(&bp, &[]) - eval_mean_override(&bm, &[])) / (2.0 * h_vec[j]);
+                g[j] = (eval_mean_override_pk(pk_cur, &bp, &[])
+                    - eval_mean_override_pk(pk_cur, &bm, &[]))
+                    / (2.0 * h_vec[j]);
             }
-            labels.push("_cons".to_string());
+            labels.push(fmt_ord_lbl("_cons".to_string()));
             ests.push(est);
             grads.push(g);
+        }
         }
 
         let use_small = small_opt && m.df_method.is_some() && m.k_f <= k_b;

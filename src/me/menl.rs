@@ -21,7 +21,7 @@ use super::{
 pub enum MenlResType {
     Identity,
     PowerYhat { noconstant: bool },
-    Ar1 { t_var: String },
+    Ar1 { t_var: String, group_var: Option<String> },
     Ctar1 { t_var: String, group_var: Option<String> },
     Exchangeable { group_var: String },
 }
@@ -558,7 +558,7 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
             if h_low.starts_with("ctar") {
                 out.res_type = MenlResType::Ctar1 { t_var, group_var: g_var };
             } else if h_low.starts_with("ar") {
-                out.res_type = MenlResType::Ar1 { t_var };
+                out.res_type = MenlResType::Ar1 { t_var, group_var: g_var };
             }
         } else if let Some(inner) = parse_menl_paren_opt(&opt, &["rescovariance", "rescov"]) {
             let (head, subopts) = split_top_level_comma(&inner);
@@ -1938,9 +1938,14 @@ fn build_r_corr_or_var(
         MenlResType::Ar1 { .. } => {
             let rho = theta_r[1].clamp(-10.0, 10.0).tanh();
             let tc = st.res_t_col;
+            let gc = st.res_group_col;
             for i in 0..n {
                 let ti = tc.and_then(|c| ds.rows[obs_rows[i]][c].as_number()).unwrap_or(i as f64);
+                let gi = gc.map(|c| cell_key(&ds.rows[obs_rows[i]][c]));
                 for j in 0..n {
+                    if gi.is_some() && gi != gc.map(|c| cell_key(&ds.rows[obs_rows[j]][c])) {
+                        continue;
+                    }
                     let tj = tc.and_then(|c| ds.rows[obs_rows[j]][c].as_number()).unwrap_or(j as f64);
                     r[i][j] = sigma2 * rho.powf((ti - tj).abs());
                 }
@@ -2196,7 +2201,13 @@ pub fn fit_menl_model(
     };
 
     let (res_t_col, mut res_group_col) = match &parsed.res_type {
-        MenlResType::Ar1 { t_var } => (Some(dataset.column_index(t_var)?), None),
+        MenlResType::Ar1 { t_var, group_var } => (
+            Some(dataset.column_index(t_var)?),
+            group_var
+                .as_deref()
+                .map(|g| dataset.column_index(g))
+                .transpose()?,
+        ),
         MenlResType::Ctar1 { t_var, group_var } => (
             Some(dataset.column_index(t_var)?),
             group_var
@@ -2379,37 +2390,71 @@ pub fn fit_menl_model(
     for (pats, ct) in &parsed.cov_specs {
         let mut matched: Vec<usize> = Vec::new();
         for pat in pats {
+            let mut pat_hit = false;
             for (ri, rn) in comp.re_names.iter().enumerate() {
-                if !assigned_re.contains(&ri) && !matched.contains(&ri) && glob_match(pat, rn) {
-                    matched.push(ri);
+                if glob_match(pat, rn) {
+                    pat_hit = true;
+                    if !assigned_re.contains(&ri) && !matched.contains(&ri) {
+                        matched.push(ri);
+                    }
                 }
+            }
+            if !pat_hit {
+                return Err(rc_err(111, format!("random effect '{pat}' not found")));
             }
         }
         if matched.is_empty() {
-            continue;
+            return Err(rc_err(
+                198,
+                "covariance() matched no unassigned random effects",
+            ));
         }
-        let li = re_lvl_idx[matched[0]];
-        let q = matched.len();
-        let names: Vec<String> = matched.iter().map(|&ri| comp.re_names[ri].clone()).collect();
-        for ri in matched {
-            assigned_re.insert(ri);
+        let mut distinct_lvls: Vec<usize> = Vec::new();
+        for &ri in &matched {
+            let li = re_lvl_idx[ri];
+            if !distinct_lvls.contains(&li) {
+                distinct_lvls.push(li);
+            }
         }
-        let n_p = match ct {
-            ReCovType::Identity => 1,
-            ReCovType::Independent => q,
-            ReCovType::Exchangeable => 2,
-            ReCovType::Unstructured => q * (q + 1) / 2,
-            _ => q,
-        };
-        cov_blocks.push(MenlCovBlock {
-            lvl_idx: li,
-            path_label: level_paths[li].join(">"),
-            re_names: names,
-            cov_type: ct.clone(),
-            theta_offset: theta_off,
-            n_params: n_p,
-        });
-        theta_off += n_p;
+        if distinct_lvls.len() > 1 && !matches!(ct, ReCovType::Independent) {
+            return Err(rc_err(
+                198,
+                "covariance(): random effects must belong to the same level",
+            ));
+        }
+        for li in distinct_lvls {
+            let grp: Vec<usize> = matched
+                .iter()
+                .copied()
+                .filter(|&ri| re_lvl_idx[ri] == li)
+                .collect();
+            let q = grp.len();
+            let names: Vec<String> = grp.iter().map(|&ri| comp.re_names[ri].clone()).collect();
+            for ri in grp {
+                assigned_re.insert(ri);
+            }
+            let eff_cov = if *ct == ReCovType::Exchangeable && q <= 1 {
+                ReCovType::Independent
+            } else {
+                ct.clone()
+            };
+            let n_p = match eff_cov {
+                ReCovType::Identity => 1,
+                ReCovType::Independent => q,
+                ReCovType::Exchangeable => 2,
+                ReCovType::Unstructured => q * (q + 1) / 2,
+                _ => q,
+            };
+            cov_blocks.push(MenlCovBlock {
+                lvl_idx: li,
+                path_label: level_paths[li].join(">"),
+                re_names: names,
+                cov_type: eff_cov,
+                theta_offset: theta_off,
+                n_params: n_p,
+            });
+            theta_off += n_p;
+        }
     }
     for (ri, rn) in comp.re_names.iter().enumerate() {
         if !assigned_re.contains(&ri) {
@@ -3765,11 +3810,13 @@ pub fn fit_menl_model(
                 b_est.push(g[0][0].max(1e-16).sqrt().ln());
                 b_eqs.push(format!("/{}", blk.path_label));
                 b_names.push(format!("lnsd({})", blk.re_names[0]));
-                let rho = if q > 1 && g[0][0] > 1e-16 { (g[0][1] / g[0][0]).clamp(-0.9999, 0.9999) } else { 0.0 };
-                idxs.push(b_est.len());
-                b_est.push(rho.atanh());
-                b_eqs.push(format!("/{}", blk.path_label));
-                b_names.push(format!("athcorr({},{})", blk.re_names[0], blk.re_names[1]));
+                if q > 1 {
+                    let rho = if g[0][0] > 1e-16 { (g[0][1] / g[0][0]).clamp(-0.9999, 0.9999) } else { 0.0 };
+                    idxs.push(b_est.len());
+                    b_est.push(rho.atanh());
+                    b_eqs.push(format!("/{}", blk.path_label));
+                    b_names.push(format!("athcorr({},{})", blk.re_names[0], blk.re_names[1]));
+                }
             }
             ReCovType::Unstructured => {
                 for j in 0..q {

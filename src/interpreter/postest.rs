@@ -11403,24 +11403,26 @@ impl Interpreter {
                 _ => p_raw,
             }
         };
-        let mc_crit_for_term = |t_idx: usize| -> f64 {
+        let mc_crit_for_term = |t_idx: usize, ddf_override: Option<f64>| -> f64 {
             let m = mc_m_for_term(t_idx);
             let alpha_c = match mcompare_method.as_str() {
                 "bonferroni" if m > 1 => alpha / (m as f64),
                 "sidak" if m > 1 => 1.0 - (1.0 - alpha).powf(1.0 / (m as f64)),
                 _ => alpha,
             };
+            let eff_use_f = use_f || ddf_override.is_some();
+            let eff_df_r = ddf_override.unwrap_or(reg.df_r as f64);
             if mcompare_method == "scheffe" {
                 let df_t = m.max(1) as f64;
-                if use_f {
+                if eff_use_f {
                     // Bisection for F quantile: f_sf(x, df_t, df_r) == alpha
                     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
-                    while crate::regression::f_sf(hi, df_t, reg.df_r as f64) > alpha && hi < 1e12 {
+                    while crate::regression::f_sf(hi, df_t, eff_df_r) > alpha && hi < 1e12 {
                         hi *= 2.0;
                     }
                     for _ in 0..80 {
                         let mid = 0.5 * (lo + hi);
-                        if crate::regression::f_sf(mid, df_t, reg.df_r as f64) > alpha {
+                        if crate::regression::f_sf(mid, df_t, eff_df_r) > alpha {
                             lo = mid;
                         } else {
                             hi = mid;
@@ -11443,8 +11445,8 @@ impl Interpreter {
                     return (0.5 * (lo + hi)).sqrt();
                 }
             }
-            if use_f {
-                crate::regression::t_inv_two_sided(alpha_c, reg.df_r as f64)
+            if eff_use_f {
+                crate::regression::t_inv_two_sided(alpha_c, eff_df_r)
             } else {
                 normal_inv_cdf(1.0 - alpha_c / 2.0)
             }
@@ -11772,26 +11774,20 @@ impl Interpreter {
                         println!("{:>28}   (not estimable)", er.label);
                         continue;
                     }
-                    let c_crit = if has_mcompare {
-                        mc_crit_for_term(er.term_idx)
-                    } else if me_small_model.is_some() {
-                        if let Some(mm_ref) = me_small_model.as_ref() {
-                            if let Some(cv) = stored_contrast_vecs.get(er_idx) {
-                                if cv.len() >= mm_ref.k_f && cv[mm_ref.k_f..].iter().all(|&v| v == 0.0) {
-                                    let cv_fe = cv[..mm_ref.k_f].to_vec();
-                                    let d = crate::me::mixed::compute_linear_contrast_df(mm_ref, &[cv_fe], None)
-                                        .map(|(dv, _)| dv)
-                                        .unwrap_or(100.0);
-                                    crate::regression::t_inv_two_sided(alpha, d)
-                                } else {
-                                    base_crit
-                                }
-                            } else {
-                                base_crit
-                            }
+                    let er_ddf = me_small_model.as_ref().and_then(|mm_ref| {
+                        let cv = stored_contrast_vecs.get(er_idx)?;
+                        if cv.len() >= mm_ref.k_f && cv[mm_ref.k_f..].iter().all(|&v| v == 0.0) {
+                            let cv_fe = cv[..mm_ref.k_f].to_vec();
+                            crate::me::mixed::compute_linear_contrast_df(mm_ref, &[cv_fe], None)
+                                .map(|(d, _)| d)
                         } else {
-                            base_crit
+                            None
                         }
+                    });
+                    let c_crit = if has_mcompare {
+                        mc_crit_for_term(er.term_idx, er_ddf)
+                    } else if let Some(d) = er_ddf {
+                        crate::regression::t_inv_two_sided(alpha, d)
                     } else {
                         base_crit
                     };
@@ -19782,6 +19778,7 @@ impl Interpreter {
                 }
                 if !copy {
                     self.last_regression = None;
+                    self.last_me = None;
                     self.mi_est_cache = None;
                     self.last_lasso = None;
                     self.last_erm = None;
@@ -19826,6 +19823,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.last_me = None;
                         self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_erm = None;
@@ -19858,12 +19856,14 @@ impl Interpreter {
                     self.b_coefs = Some(reg.coef_map());
                     self.se_coefs = Some(reg.se_map());
                     self.last_regression = Some(reg);
+                    self.last_me = None;
                     self.last_erm = None;
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
                 } else {
                     self.last_regression = None;
+                    self.last_me = None;
                     self.mi_est_cache = None;
                     self.last_lasso = None;
                     self.last_erm = None;

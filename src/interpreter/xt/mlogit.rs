@@ -1139,6 +1139,7 @@ impl Interpreter {
         self.e_sample = Some(meta.sample_mask.clone());
         self.clear_xt_est_state();
         self.last_regression = Some(fitted);
+        self.last_me = None;
         self.r_matrices.insert("table".to_string(), r_tbl);
         self.last_xtmlogit = Some(meta.clone());
 

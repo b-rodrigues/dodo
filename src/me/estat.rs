@@ -117,10 +117,20 @@ pub fn exec_estat_icc(
     let mut level = m.level;
     for opt in split_option_tokens(opts_str) {
         if let Some(v) = parse_paren_option(&opt, &["level", "l"]) {
-            if let Ok(lv) = v.trim().parse::<f64>() {
-                level = lv;
+            let lv = v
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid level({v})")))?;
+            if !(10.0..=99.99).contains(&lv) {
+                return Err(rc_err(198, "level() must be between 10 and 99.99"));
             }
+            level = lv;
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
+    }
+    if m.is_crossed {
+        return Err(rc_err(321, "estat icc not allowed after crossed-effects models"));
     }
     let alpha = (100.0 - level) / 100.0;
     let z_crit = normal_inv_cdf(1.0 - alpha / 2.0);
@@ -311,6 +321,8 @@ pub fn exec_estat_recovariance(
             show_corr = true;
         } else if let Some(v) = parse_paren_option(&opt, &["relevel", "rel"]) {
             relevel = Some(v.trim().to_string());
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
     }
 
@@ -410,20 +422,30 @@ pub fn exec_estat_recovariance(
 pub fn exec_estat_sd(
     m: &MeFittedModel,
     opts_str: &str,
-) -> (
+) -> Result<
+    (
+        String,
+        HashMap<String, Cell>,
+        HashMap<String, Matrix>,
+        Option<(Matrix, Matrix)>,
+    ),
     String,
-    HashMap<String, Cell>,
-    HashMap<String, Matrix>,
-    Option<(Matrix, Matrix)>,
-) {
+> {
     let mut show_var = false;
     let mut do_post = false;
+    let mut coeflegend = false;
     for opt in split_option_tokens(opts_str) {
         let low = opt.trim().to_ascii_lowercase();
         if "variance".starts_with(&low) && low.len() >= 3 {
             show_var = true;
         } else if low == "post" {
             do_post = true;
+        } else if low == "coeflegend" || low == "coefl" {
+            coeflegend = true;
+        } else if "verbose".starts_with(&low) && low.len() >= 4 {
+            // accepted
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
     }
 
@@ -437,11 +459,34 @@ pub fn exec_estat_sd(
 
     let mut out = String::new();
     out.push('\n');
-    out.push_str(&format!(
-        "  Random-effects parameters  |   Estimate   Std. err.     [{}% conf. interval]\n",
-        level_lbl
-    ));
+    if coeflegend {
+        out.push_str("  Random-effects parameters  |   Estimate  Legend\n");
+    } else {
+        out.push_str(&format!(
+            "  Random-effects parameters  |   Estimate   Std. err.     [{}% conf. interval]\n",
+            level_lbl
+        ));
+    }
     out.push_str("-----------------------------+--------------------------------------------------\n");
+
+    let push_sd_row = |out: &mut String, eq: &str, lbl: &str, est: f64, se: f64, lo: f64, hi: f64| {
+        if coeflegend {
+            out.push_str(&format!(
+                "{:>28} | {}  _b[{eq}:{lbl}]\n",
+                lbl,
+                fmt_stata_num(est, 11),
+            ));
+        } else {
+            out.push_str(&format!(
+                "{:>28} | {} {}   {} {}\n",
+                lbl,
+                fmt_stata_num(est, 11),
+                fmt_stata_num(se, 10),
+                fmt_stata_num(lo, 11),
+                fmt_stata_num(hi, 11),
+            ));
+        }
+    };
 
     let mut b_vals = Vec::new();
     let mut b_eqs = Vec::new();
@@ -459,14 +504,7 @@ pub fn exec_estat_sd(
                 let se = blk.param_ses[i];
                 let lo = blk.param_ci_lo[i];
                 let hi = blk.param_ci_hi[i];
-                out.push_str(&format!(
-                    "{:>28} | {} {}   {} {}\n",
-                    lbl,
-                    fmt_stata_num(est, 11),
-                    fmt_stata_num(se, 10),
-                    fmt_stata_num(lo, 11),
-                    fmt_stata_num(hi, 11),
-                ));
+                push_sd_row(&mut out, &blk.label, lbl, est, se, lo, hi);
                 b_vals.push(est);
                 b_eqs.push(blk.label.clone());
                 b_names.push(lbl.clone());
@@ -555,14 +593,7 @@ pub fn exec_estat_sd(
                         } else {
                             format!("sd({})", blk.term_names.join(" "))
                         };
-                        out.push_str(&format!(
-                            "{:>28} | {} {}   {} {}\n",
-                            lbl,
-                            fmt_stata_num(sd, 11),
-                            fmt_stata_num(sd_se, 10),
-                            fmt_stata_num(lo, 11),
-                            fmt_stata_num(hi, 11),
-                        ));
+                        push_sd_row(&mut out, &blk.label, &lbl, sd, sd_se, lo, hi);
                         b_vals.push(sd);
                         b_eqs.push(blk.label.clone());
                         b_names.push(lbl);
@@ -584,14 +615,7 @@ pub fn exec_estat_sd(
                         if blk.is_r_factor {
                             let rv = blk.r_var.as_deref().unwrap_or("");
                             let lbl = format!("sd(R.{rv})");
-                            out.push_str(&format!(
-                                "{:>28} | {} {}   {} {}\n",
-                                lbl,
-                                fmt_stata_num(sd, 11),
-                                fmt_stata_num(sd_se, 10),
-                                fmt_stata_num(lo, 11),
-                                fmt_stata_num(hi, 11),
-                            ));
+                            push_sd_row(&mut out, &blk.label, &lbl, sd, sd_se, lo, hi);
                             b_vals.push(sd);
                             b_eqs.push(blk.label.clone());
                             b_names.push(lbl);
@@ -605,14 +629,7 @@ pub fn exec_estat_sd(
                             let c_lo = (atr - z_crit * se_atr).tanh();
                             let c_hi = (atr + z_crit * se_atr).tanh();
                             let c_lbl = format!("corr(R.{rv})");
-                            out.push_str(&format!(
-                                "{:>28} | {} {}   {} {}\n",
-                                c_lbl,
-                                fmt_stata_num(rho, 11),
-                                fmt_stata_num(rho_se, 10),
-                                fmt_stata_num(c_lo, 11),
-                                fmt_stata_num(c_hi, 11),
-                            ));
+                            push_sd_row(&mut out, &blk.label, &c_lbl, rho, rho_se, c_lo, c_hi);
                             b_vals.push(rho);
                             b_eqs.push(blk.label.clone());
                             b_names.push(c_lbl);
@@ -622,14 +639,7 @@ pub fn exec_estat_sd(
                         } else {
                             for tn in &blk.term_names {
                                 let lbl = format!("sd({tn})");
-                                out.push_str(&format!(
-                                    "{:>28} | {} {}   {} {}\n",
-                                    lbl,
-                                    fmt_stata_num(sd, 11),
-                                    fmt_stata_num(sd_se, 10),
-                                    fmt_stata_num(lo, 11),
-                                    fmt_stata_num(hi, 11),
-                                ));
+                                push_sd_row(&mut out, &blk.label, &lbl, sd, sd_se, lo, hi);
                                 b_vals.push(sd);
                                 b_eqs.push(blk.label.clone());
                                 b_names.push(lbl);
@@ -646,14 +656,7 @@ pub fn exec_estat_sd(
                             for i in 0..blk.term_names.len() {
                                 for j in (i + 1)..blk.term_names.len() {
                                     let lbl = format!("corr({},{})", blk.term_names[i], blk.term_names[j]);
-                                    out.push_str(&format!(
-                                        "{:>28} | {} {}   {} {}\n",
-                                        lbl,
-                                        fmt_stata_num(rho, 11),
-                                        fmt_stata_num(rho_se, 10),
-                                        fmt_stata_num(c_lo, 11),
-                                        fmt_stata_num(c_hi, 11),
-                                    ));
+                                    push_sd_row(&mut out, &blk.label, &lbl, rho, rho_se, c_lo, c_hi);
                                     b_vals.push(rho);
                                     b_eqs.push(blk.label.clone());
                                     b_names.push(lbl);
@@ -676,14 +679,7 @@ pub fn exec_estat_sd(
                             let hi = (lns + z_crit * se_lns).exp();
                             let rv = blk.r_var.as_deref().unwrap_or("");
                             let lbl = format!("sd(R.{rv})");
-                            out.push_str(&format!(
-                                "{:>28} | {} {}   {} {}\n",
-                                lbl,
-                                fmt_stata_num(sd, 11),
-                                fmt_stata_num(sd_se, 10),
-                                fmt_stata_num(lo, 11),
-                                fmt_stata_num(hi, 11),
-                            ));
+                            push_sd_row(&mut out, &blk.label, &lbl, sd, sd_se, lo, hi);
                             b_vals.push(sd);
                             b_eqs.push(blk.label.clone());
                             b_names.push(lbl);
@@ -701,14 +697,7 @@ pub fn exec_estat_sd(
                             let lo = (lns - z_crit * se_lns).exp();
                             let hi = (lns + z_crit * se_lns).exp();
                             let lbl = format!("sd({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"));
-                            out.push_str(&format!(
-                                "{:>28} | {} {}   {} {}\n",
-                                lbl,
-                                fmt_stata_num(sd, 11),
-                                fmt_stata_num(sd_se, 10),
-                                fmt_stata_num(lo, 11),
-                                fmt_stata_num(hi, 11),
-                            ));
+                            push_sd_row(&mut out, &blk.label, &lbl, sd, sd_se, lo, hi);
                             b_vals.push(sd);
                             b_eqs.push(blk.label.clone());
                             b_names.push(lbl);
@@ -728,14 +717,7 @@ pub fn exec_estat_sd(
                         let lo = (lns - z_crit * se_lns).exp();
                         let hi = (lns + z_crit * se_lns).exp();
                         let lbl = format!("sd({})", blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons"));
-                        out.push_str(&format!(
-                            "{:>28} | {} {}   {} {}\n",
-                            lbl,
-                            fmt_stata_num(sd, 11),
-                            fmt_stata_num(sd_se, 10),
-                            fmt_stata_num(lo, 11),
-                            fmt_stata_num(hi, 11),
-                        ));
+                        push_sd_row(&mut out, &blk.label, &lbl, sd, sd_se, lo, hi);
                         b_vals.push(sd);
                         b_eqs.push(blk.label.clone());
                         b_names.push(lbl);
@@ -757,14 +739,7 @@ pub fn exec_estat_sd(
                             let lo = (atr - z_crit * se_atr).tanh();
                             let hi = (atr + z_crit * se_atr).tanh();
                             let lbl = format!("corr({},{})", blk.term_names[i], blk.term_names[j]);
-                            out.push_str(&format!(
-                                "{:>28} | {} {}   {} {}\n",
-                                lbl,
-                                fmt_stata_num(rho, 11),
-                                fmt_stata_num(rho_se, 10),
-                                fmt_stata_num(lo, 11),
-                                fmt_stata_num(hi, 11),
-                            ));
+                            push_sd_row(&mut out, &blk.label, &lbl, rho, rho_se, lo, hi);
                             b_vals.push(rho);
                             b_eqs.push(blk.label.clone());
                             b_names.push(lbl);
@@ -793,14 +768,7 @@ pub fn exec_estat_sd(
                         } else {
                             (sd_se, lo, hi)
                         };
-                        out.push_str(&format!(
-                            "{:>28} | {} {}   {} {}\n",
-                            lbl,
-                            fmt_stata_num(sd, 11),
-                            fmt_stata_num(sd_se, 10),
-                            fmt_stata_num(lo, 11),
-                            fmt_stata_num(hi, 11),
-                        ));
+                        push_sd_row(&mut out, &blk.label, &lbl, sd, sd_se, lo, hi);
                         b_vals.push(sd);
                         b_eqs.push(blk.label.clone());
                         b_names.push(lbl);
@@ -819,14 +787,7 @@ pub fn exec_estat_sd(
                                 let ti = blk.term_names.get(i).map(|s| s.as_str()).unwrap_or("_cons");
                                 let tj = blk.term_names.get(j).map(|s| s.as_str()).unwrap_or("_cons");
                                 let lbl = format!("corr({ti},{tj})");
-                                out.push_str(&format!(
-                                    "{:>28} | {} {}   {} {}\n",
-                                    lbl,
-                                    fmt_stata_num(rho, 11),
-                                    fmt_stata_num(0.0, 10),
-                                    fmt_stata_num(rho, 11),
-                                    fmt_stata_num(rho, 11),
-                                ));
+                                push_sd_row(&mut out, &blk.label, &lbl, rho, 0.0, rho, rho);
                                 b_vals.push(rho);
                                 b_eqs.push(blk.label.clone());
                                 b_names.push(lbl);
@@ -864,14 +825,7 @@ pub fn exec_estat_sd(
                     (s, s_se, lo.max(0.0).sqrt(), hi.max(0.0).sqrt())
                 };
                 let sd_lbl = lbl.replacen("var(", "sd(", 1);
-                out.push_str(&format!(
-                    "{:>28} | {} {}   {} {}\n",
-                    sd_lbl,
-                    fmt_stata_num(sd, 11),
-                    fmt_stata_num(sd_se, 10),
-                    fmt_stata_num(sd_lo, 11),
-                    fmt_stata_num(sd_hi, 11),
-                ));
+                push_sd_row(&mut out, "Residual", &sd_lbl, sd, sd_se, sd_lo, sd_hi);
                 b_vals.push(sd);
                 b_eqs.push("Residual".to_string());
                 b_names.push(sd_lbl);
@@ -881,14 +835,7 @@ pub fn exec_estat_sd(
                 }
                 j_rows.push(g);
             } else {
-                out.push_str(&format!(
-                    "{:>28} | {} {}   {} {}\n",
-                    lbl,
-                    fmt_stata_num(est, 11),
-                    fmt_stata_num(se, 10),
-                    fmt_stata_num(lo, 11),
-                    fmt_stata_num(hi, 11),
-                ));
+                push_sd_row(&mut out, "Residual", lbl, est, se, lo, hi);
                 b_vals.push(est);
                 b_eqs.push("Residual".to_string());
                 b_names.push(lbl.clone());
@@ -953,7 +900,7 @@ pub fn exec_estat_sd(
     r_mats.insert("V".to_string(), v_mat.clone());
 
     let post_opt = if do_post { Some((b_mat, v_mat)) } else { None };
-    (out, HashMap::new(), r_mats, post_opt)
+    Ok((out, HashMap::new(), r_mats, post_opt))
 }
 
 /// `estat df [, method(methods) post eim oim]`
@@ -978,6 +925,8 @@ pub fn exec_estat_df(
             do_post = true;
         } else if low == "eim" || low == "oim" {
             // accepted
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
     }
     if methods.is_empty() {
@@ -1093,7 +1042,11 @@ pub fn exec_estat_wcorrelation(
         } else if let Some(a) = parse_paren_option(&opt, &["at"]) {
             if let Some((k, v)) = a.split_once('=') {
                 at_val = Some((k.trim().to_string(), v.trim().to_string()));
+            } else {
+                return Err(rc_err(198, format!("invalid at({a})")));
             }
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
     }
 

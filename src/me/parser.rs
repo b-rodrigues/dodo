@@ -687,11 +687,16 @@ fn apply_global_opts(parsed: &mut ParsedMeCommand, opts_str: &str) -> Result<(),
             let vt = ws.next().unwrap_or("").to_ascii_lowercase();
             match vt.as_str() {
                 "oim" | "conventional" => parsed.vce = MeVce::Oim,
-                "opg" => parsed.vce = MeVce::Opg,
                 "robust" | "rob" | "r" => parsed.vce = MeVce::Robust,
                 "cluster" | "cl" => {
+                    let cv = ws
+                        .next()
+                        .ok_or_else(|| rc_err(198, "vce(cluster) requires a cluster variable"))?;
+                    if ws.next().is_some() {
+                        return Err(rc_err(198, "vce(cluster) allows only one cluster variable"));
+                    }
                     parsed.vce = MeVce::Cluster;
-                    parsed.clustvar = ws.next().map(|s| s.to_string());
+                    parsed.clustvar = Some(cv.to_string());
                 }
                 other => return Err(rc_err(198, format!("vce({other}) not allowed"))),
             }

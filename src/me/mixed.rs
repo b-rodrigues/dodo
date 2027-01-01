@@ -4789,6 +4789,12 @@ pub fn fit_mixed_model(
         || is_pweight
     {
         let clust_ids = if let Some(ref cv) = parsed.clustvar {
+            if is_crossed {
+                return Err(rc_err(
+                    498,
+                    "vce(cluster) not supported for crossed-effects models",
+                ));
+            }
             let cc = dataset.column_index(cv)?;
             let mut m: HashMap<String, usize> = HashMap::new();
             let ids: Vec<usize> = sample_rows
@@ -4799,6 +4805,16 @@ pub fn fit_mixed_model(
                     *m.entry(k).or_insert(next)
                 })
                 .collect();
+            if top_var_col.is_some() {
+                for cl in &cache.clusters {
+                    if let Some(&first_li) = cl.local_idx.first() {
+                        let first_cid = ids[first_li];
+                        if cl.local_idx[1..].iter().any(|&li| ids[li] != first_cid) {
+                            return Err(rc_err(459, "panels are not nested within clusters"));
+                        }
+                    }
+                }
+            }
             Some(ids)
         } else {
             None

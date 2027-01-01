@@ -47,11 +47,20 @@ impl Interpreter {
                     settings.push_str(", ");
                     settings.push_str(&opt_parts.join(" "));
                 }
+                if let Some(ref w2) = d.stage2_weight {
+                    settings.push_str(&format!(" || _n, weight({w2})"));
+                }
                 self.r_results
                     .insert("settings".to_string(), Cell::String(settings));
                 self.r_results
                     .insert("su1".to_string(), Cell::String(su1.to_string()));
-                self.r_results.insert("stages".to_string(), Cell::Number(1.0));
+                let stages = if d.stage2_weight.is_some() { 2.0 } else { 1.0 };
+                self.r_results.insert("stages".to_string(), Cell::Number(stages));
+                if let Some(ref w2) = d.stage2_weight {
+                    self.r_results.insert("su2".to_string(), Cell::String("_n".to_string()));
+                    self.r_results.insert("wtype2".to_string(), Cell::String("pweight".to_string()));
+                    self.r_results.insert("wvar2".to_string(), Cell::String(w2.clone()));
+                }
                 self.r_results.insert(
                     "vce".to_string(),
                     Cell::String(d.vce.clone().unwrap_or_else(|| "linearized".to_string())),
@@ -162,13 +171,20 @@ impl Interpreter {
         }
         let mut stage2_weight: Option<String> = None;
         if let Some(s2) = stage2_str {
-            let (_, s2_opts) = split_comma(s2);
+            let (s2_main, s2_opts) = split_comma(s2);
+            if let Ok((_, Some((_, w2)))) = split_weight_clause(s2_main) {
+                stage2_weight = Some(w2);
+            }
             for opt in split_option_tokens(s2_opts) {
                 if let Some(inner) = parse_paren_option(&opt, &["weight", "pw", "pweight"]) {
                     let s = inner.trim();
                     if !s.is_empty() {
                         stage2_weight = Some(s.to_string());
                     }
+                } else if parse_paren_option(&opt, &["strata", "strat", "str", "fpc"]).is_some() {
+                    // accepted stage-2 design metadata
+                } else {
+                    return Err(format!("svyset stage-2 option is not implemented: {opt}"));
                 }
             }
         }

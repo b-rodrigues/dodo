@@ -6857,8 +6857,13 @@ impl Interpreter {
             let span = rank_pos[a].abs_diff(rank_pos[b]) + 1;
             let pair_ddf = if let Some(ref me_m) = me_small_model {
                 let c_diff: Vec<f64> = (0..p).map(|j| c_mat[a][j] - c_mat[b][j]).collect();
-                crate::me::mixed::compute_linear_contrast_df(me_m, &[c_diff], None)
-                    .map(|(d, _)| d)
+                if c_diff.len() >= me_m.k_f && c_diff[me_m.k_f..].iter().all(|&v| v == 0.0) {
+                    let c_fe = c_diff[..me_m.k_f].to_vec();
+                    crate::me::mixed::compute_linear_contrast_df(me_m, &[c_fe], None)
+                        .map(|(d, _)| d)
+                } else {
+                    df
+                }
             } else {
                 df
             };
@@ -6964,7 +6969,7 @@ impl Interpreter {
             r_table_vs.data[3 * m_comp + j] = pr.p;
             r_table_vs.data[4 * m_comp + j] = llj;
             r_table_vs.data[5 * m_comp + j] = ulj;
-            r_table_vs.data[6 * m_comp + j] = df_val;
+            r_table_vs.data[6 * m_comp + j] = pr.ddf.unwrap_or(df_val);
             r_table_vs.data[7 * m_comp + j] = pr.crit;
             r_table_vs.data[8 * m_comp + j] = ef;
         }

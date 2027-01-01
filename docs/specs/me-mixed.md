@@ -24,7 +24,7 @@ Where `fe_equation` supports continuous covariates, factor variables (`i.`, `ib.
 - **Residual covariance (`residuals()`):** `independent` (default), `exchangeable`, `ar #`, `ma #`, `unstructured`, `banded #`, `toeplitz #`, `exponential`, plus StataNow spatial structures (`sp_exponential`, `sp_power`, `sp_gaussian`, `sp_spherical`) with `t(var)`, `by(var)`, `coordinates(vars)`, `nugget`
 - **Small-sample inference:** `dfmethod(residual | repeated | anova | satterthwaite | kroger)` and `small` replay/display option
 - **Reporting & VCE:** `variance` / `stddeviations`, `vce(oim | robust | cluster var)`, `level(#)`, `nofvlabel`, `nogroup`, `noheader`, `notable`, `dftable(default | ci | pvalue)`
-- **Postestimation (`predict`):** `xb`, `stdp`, `fitted`, `residuals`, `rstandard`, `scores`, `reffects` (with `relevel()` and `reses()`), supporting `if`/`in` and wildcard stub naming (`u*`).
+- **Postestimation (`predict`):** `xb`, `stdp`, `fitted`, `residuals`, `rstandard`, `reffects` (with `relevel()` and `reses()`), supporting `if`/`in` and wildcard stub naming (`u*`).
 
 ## Returned Results & Output
 

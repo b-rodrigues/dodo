@@ -1077,3 +1077,178 @@ test_that("Audit3 2.2-2.7 & carry-over 1-9: surv_marg_median, stcurve, ordinal m
   expect_true(as.numeric(sub("SL_LL=", "", regmatches(res_co$output, sl_m))) < -100)
   expect_manual_output_match(res_co, "OR_EF=1 OR_EF_RE=0")
 })
+
+test_that("Audit4 1.1-1.5 & low items: Bernoulli norm, domain checks, replay/last_me, menl cov/ar1, predict fixed/nooffset, vce/icc, contrast/pwcompare, ordinal margins, estat, svyset, fweight metobit, graph save", {
+  # 1.1: Bernoulli nonzero normalization & domain checks
+  res_11 <- run_manual_example(
+    c(
+      'use "bangladesh.dta", clear',
+      'melogit c_use urban age || district:, nolog',
+      'scalar ll1 = e(ll)',
+      'predict p1, pearson',
+      'predict d1, deviance',
+      'predict a1, anscombe',
+      'gen c2 = cond(c_use == 1, 2, 0)',
+      'melogit c2 urban age || district:, nolog',
+      'display "DLL=" abs(e(ll) - scalar(ll1))',
+      'predict p2, pearson',
+      'predict d2, deviance',
+      'predict a2, anscombe',
+      'gen dp = abs(p1 - p2)',
+      'gen dd = abs(d1 - d2)',
+      'gen da = abs(a1 - a2)',
+      'summarize dp dd da',
+      'gen neg_y = -1',
+      'capture noisily mepoisson neg_y urban || district:',
+      'display "RC_NEG=" _rc',
+      'gen z_y = 0',
+      'capture noisily meglm z_y urban || district:, family(gamma)',
+      'display "RC_GAM=" _rc',
+      'gen bad_exp = 0',
+      'capture noisily mepoisson c_use urban || district:, exposure(bad_exp)',
+      'display "RC_EXP=" _rc',
+      'gen const_y = 1',
+      'capture noisily meologit const_y urban || district:',
+      'display "RC_ORD=" _rc',
+      'use "admissions.dta", clear',
+      'gen bad_y = napplied + 1',
+      'capture noisily melogit bad_y female || department:, binomial(napplied)',
+      'display "RC_BIN=" _rc'
+    ),
+    data = c("bangladesh", "admissions")
+  )
+  expect_identical(res_11$status, 0L, info = res_11$output)
+  dll_m <- regexpr("DLL=([0-9.eE+-]+)", res_11$output, perl = TRUE)
+  expect_true(dll_m > 0)
+  expect_lt(as.numeric(sub("DLL=", "", regmatches(res_11$output, dll_m))), 1e-8)
+  expect_manual_row_approx(res_11, "^\\s*dp\\s+", c(1934, 0, 0, 0, 0), tol = 1e-8, label = "bernoulli nonzero pearson")
+  expect_manual_row_approx(res_11, "^\\s*dd\\s+", c(1934, 0, 0, 0, 0), tol = 1e-8, label = "bernoulli nonzero deviance")
+  expect_manual_row_approx(res_11, "^\\s*da\\s+", c(1934, 0, 0, 0, 0), tol = 1e-8, label = "bernoulli nonzero anscombe")
+  expect_manual_output_match(res_11, "RC_NEG=459")
+  expect_manual_output_match(res_11, "RC_GAM=459")
+  expect_manual_output_match(res_11, "RC_EXP=459")
+  expect_manual_output_match(res_11, "RC_ORD=148")
+  expect_manual_output_match(res_11, "RC_BIN=459")
+
+  # 1.2 & 1.4 & 1.5: Replay guard, stale last_me, predict fixed/nooffset, vce/icc validation
+  res_12 <- run_manual_example(
+    c(
+      'use "pig.dta", clear',
+      'mixed weight week || id:, nolog',
+      'capture noisily melogit',
+      'display "RPL_ML=" _rc',
+      'capture noisily mestreg',
+      'display "RPL_ST=" _rc',
+      'mixed',
+      'capture noisily mixed weight week || id:, vce(opg)',
+      'display "VCE_OPG=" _rc',
+      'capture noisily mixed weight week || id:, vce(cluster)',
+      'display "VCE_CL0=" _rc',
+      'capture noisily mixed weight week || id:, vce(cluster id week)',
+      'display "VCE_CL2=" _rc',
+      'gen bad_cl = mod(_n, 2)',
+      'capture noisily mixed weight week || id:, vce(cluster bad_cl)',
+      'display "VCE_NEST=" _rc',
+      'mixed weight week || _all: R.week, nolog',
+      'capture noisily estat icc',
+      'display "ICC_CR=" _rc',
+      'use "catheter.dta", clear',
+      'stset time, failure(infect)',
+      'mestreg age female || patient:, distribution(weibull) nolog',
+      'regress time age',
+      'capture noisily stcurve',
+      'display "STALE_STC=" _rc',
+      'use "bangladesh.dta", clear',
+      'melogit c_use urban age || district:, nolog',
+      'predict pf5, mu fixed',
+      'predict pfo, mu fixedonly',
+      'predict peb, mu ebmeans',
+      'gen d_fix = abs(pf5 - pfo)',
+      'gen d_eb = abs(pf5 - peb)',
+      'summarize d_fix d_eb',
+      'use "melanoma.dta", clear',
+      'mepoisson deaths uv, exposure(expected) || nation:, nolog',
+      'predict xb_off, xb',
+      'predict xb_nooff, xb nooffset',
+      'gen d_off = abs((xb_off - xb_nooff) - ln(expected))',
+      'summarize d_off'
+    ),
+    data = c("pig", "catheter", "bangladesh", "melanoma")
+  )
+  expect_identical(res_12$status, 0L, info = res_12$output)
+  expect_manual_output_match(res_12, "RPL_ML=301")
+  expect_manual_output_match(res_12, "RPL_ST=301")
+  expect_manual_output_match(res_12, "VCE_OPG=198")
+  expect_manual_output_match(res_12, "VCE_CL0=198")
+  expect_manual_output_match(res_12, "VCE_CL2=198")
+  expect_manual_output_match(res_12, "VCE_NEST=459")
+  expect_manual_output_match(res_12, "ICC_CR=321")
+  expect_manual_output_match(res_12, "STALE_STC=301")
+  expect_manual_row_approx(res_12, "^\\s*d_fix\\s+", c(1934, 0, 0, 0, 0), tol = 1e-8, label = "predict fixed == fixedonly")
+  expect_manual_row_approx(res_12, "^\\s*d_off\\s+", c(354, 0, 0, 0, 0), tol = 1e-6, label = "predict xb nooffset")
+
+  # 1.3 & low items: menl 1D cov(exch), cross-level cov, Ar1 group, estat opts/coeflegend, ordinal margins, pwcompare/contrast, svyset, fweight metobit, menl predict, graph save
+  res_13 <- run_manual_example(
+    c(
+      'use "orange.dta", clear',
+      'menl circumf = ({b1}+{U1[tree]})/(1+exp(-(age-{b2})/{b3})), covariance(U1, exchangeable)',
+      'capture noisily menl circumf = ({b1}+{U1[tree]})/(1+exp(-(age-{b2})/{b3})), covariance(NOPE, identity)',
+      'display "MN_NOPE=" _rc',
+      'capture noisily predict p1 p2, yhat',
+      'display "MN_2V=" _rc',
+      'capture noisily predict (px = {nope:})',
+      'display "MN_EX=" _rc',
+      'use "glucose.dta", clear',
+      'menl glucose = {b1} + {U1[subject]} + {U2[subject>guar]}, rescorrelation(ar 1, t(time) group(guar))',
+      'display "GL_AR1_OK=1"',
+      'capture noisily menl glucose = {b1} + {U1[subject]} + {U2[subject>guar]}, covariance(*, unstructured)',
+      'display "MN_XLVL=" _rc',
+      'menl glucose = {b1} + {U1[subject]} + {U2[subject>guar]}, covariance(*, independent)',
+      'display "GL_IND_OK=1"',
+      'use "tvsfpors.dta", clear',
+      'meologit thk prethk i.cc || school:, nolog',
+      'display "ORD_M_CC"',
+      'margins i.cc',
+      'display "ORD_DYDX"',
+      'margins, dydx(cc)',
+      'use "clippings.dta", clear',
+      'egen wpunit = group(nitrogen block)',
+      'mixed chlorophyll i.nitrogen i.thatch i.block || wpunit:, reml nolog dfmethod(kroger)',
+      'pwcompare i.nitrogen, small',
+      'display "PW_DF=" r(table_vs)[7,1]',
+      'contrast r.nitrogen, small cieffects mcompare(scheffe)',
+      'capture noisily estat icc, bogus',
+      'display "EST_ICC_B=" _rc',
+      'capture noisily estat sd, bogus',
+      'display "EST_SD_B=" _rc',
+      'estat sd, coeflegend',
+      'use "pig.dta", clear',
+      'gen int fw2 = 2',
+      'metobit weight week [fw=fw2] || id:, ll(30) nolog',
+      'display "FW_SUM=" (e(N_unc) + e(N_lc) + e(N_rc)) " FW_N=" e(N)',
+      'qnorm weight, name(qn_save, replace)',
+      'graph save qn_save "tmp_qn_save.svg", replace',
+      'svyset id || _n [pw=fw2]',
+      'svyset',
+      'display "SVY_STG=" r(stages) " SVY_W2=" r(wvar2)'
+    ),
+    data = c("orange", "glucose", "tvsfpors", "clippings", "pig")
+  )
+  expect_identical(res_13$status, 0L, info = res_13$output)
+  expect_manual_output_match(res_13, "MN_NOPE=111")
+  expect_manual_output_match(res_13, "MN_2V=103")
+  expect_manual_output_match(res_13, "MN_EX=111")
+  expect_manual_output_match(res_13, "GL_AR1_OK=1")
+  expect_manual_output_match(res_13, "MN_XLVL=198")
+  expect_manual_output_match(res_13, "GL_IND_OK=1")
+  expect_manual_output_match(manual_section(res_13, "ORD_M_CC", "ORD_DYDX"), "4\\._predict#")
+  expect_manual_output_match(manual_section(res_13, "ORD_DYDX"), "4\\._predict#")
+  pw_m <- regexpr("PW_DF=([0-9.eE+-]+)", res_13$output, perl = TRUE)
+  expect_true(pw_m > 0)
+  expect_true(is.finite(as.numeric(sub("PW_DF=", "", regmatches(res_13$output, pw_m)))))
+  expect_manual_output_match(res_13, "EST_ICC_B=198")
+  expect_manual_output_match(res_13, "EST_SD_B=198")
+  expect_manual_output_match(res_13, "_b\\[wpunit:sd\\(_cons\\)\\]")
+  expect_manual_output_match(res_13, "FW_SUM=864 FW_N=864")
+  expect_manual_output_match(res_13, "SVY_STG=2 SVY_W2=fw2")
+})

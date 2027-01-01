@@ -2474,6 +2474,7 @@ pub fn predict_glmm(
     m: &MeFittedModel,
     dataset: &Dataset,
     mode: &GlmmPredictMode,
+    nooffset: bool,
 ) -> Result<Vec<(String, Vec<Option<f64>>)>, String> {
     let cache = m
         .glmm_cache
@@ -2499,9 +2500,14 @@ pub fn predict_glmm(
         if m.has_intercept && cache.non_omitted_fe_idx.contains(&m.x_terms.len()) {
             s += beta[k];
         }
-        if let Some(oc) = cache.offset_col {
-            if let Some(ov) = row[oc].as_number() {
-                s += if cache.offset_is_log { ov.max(1e-30).ln() } else { ov };
+        if !nooffset {
+            if let Some(oc) = cache.offset_col {
+                if let Some(ov) = row[oc].as_number() {
+                    if cache.offset_is_log && ov <= 0.0 {
+                        return None;
+                    }
+                    s += if cache.offset_is_log { ov.ln() } else { ov };
+                }
             }
         }
         Some(s)
@@ -2809,8 +2815,13 @@ pub fn predict_glmm(
                 let Some(xb) = eval_xb(r) else {
                     continue;
                 };
-                let Some(y) = dataset.rows[r][cache.depvar_col].as_number() else {
+                let Some(raw_y) = dataset.rows[r][cache.depvar_col].as_number() else {
                     continue;
+                };
+                let y = if cache.family == MeFamily::Bernoulli {
+                    if raw_y != 0.0 { 1.0 } else { 0.0 }
+                } else {
+                    raw_y
                 };
                 let n_trials = if cache.family == MeFamily::Binomial {
                     eval_n_trials(&dataset.rows[r])
@@ -3968,6 +3979,9 @@ pub fn fit_glmm_model(
             }
         }
         categories.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        if categories.len() < 2 {
+            return Err(rc_err(148, "outcome does not vary"));
+        }
     }
     let n_cuts = if family == MeFamily::Ordinal {
         categories.len().saturating_sub(1)
@@ -4131,11 +4145,6 @@ pub fn fit_glmm_model(
     } else {
         0
     };
-    let mut n_unc = 0usize;
-    let mut n_lc = 0usize;
-    let mut n_rc = 0usize;
-    let mut n_int = 0usize;
-
     let mut obs: Vec<GlmmObs> = Vec::with_capacity(n_obs);
     for (i, &r) in sample_rows.iter().enumerate() {
         let row = &dataset.rows[r];
@@ -4146,30 +4155,23 @@ pub fn fit_glmm_model(
                 let hi = ul_col.and_then(|c| row[c].as_number()).or(ul_const);
                 if let Some(l) = lo {
                     if yv <= l {
-                        n_lc += 1;
                         (l, l, 1, 0.0, 0.0, 0.0, false)
                     } else if let Some(u) = hi {
                         if yv >= u {
-                            n_rc += 1;
                             (u, u, 2, 0.0, 0.0, 0.0, false)
                         } else {
-                            n_unc += 1;
                             (yv, yv, 0, 0.0, 0.0, 0.0, false)
                         }
                     } else {
-                        n_unc += 1;
                         (yv, yv, 0, 0.0, 0.0, 0.0, false)
                     }
                 } else if let Some(u) = hi {
                     if yv >= u {
-                        n_rc += 1;
                         (u, u, 2, 0.0, 0.0, 0.0, false)
                     } else {
-                        n_unc += 1;
                         (yv, yv, 0, 0.0, 0.0, 0.0, false)
                     }
                 } else {
-                    n_unc += 1;
                     (yv, yv, 0, 0.0, 0.0, 0.0, false)
                 }
             }
@@ -4177,40 +4179,48 @@ pub fn fit_glmm_model(
                 let a = row[depvar_col].as_number();
                 let b = depvar2_col.and_then(|c| row[c].as_number());
                 match (a, b) {
-                    (None, Some(bv)) => {
-                        n_lc += 1;
-                        (bv, bv, 1, 0.0, 0.0, 0.0, false)
-                    }
-                    (Some(av), None) => {
-                        n_rc += 1;
-                        (av, av, 2, 0.0, 0.0, 0.0, false)
-                    }
+                    (None, Some(bv)) => (bv, bv, 1, 0.0, 0.0, 0.0, false),
+                    (Some(av), None) => (av, av, 2, 0.0, 0.0, 0.0, false),
                     (Some(av), Some(bv)) => {
                         if (av - bv).abs() < 1e-12 {
-                            n_unc += 1;
                             (av, bv, 0, 0.0, 0.0, 0.0, false)
                         } else {
-                            n_int += 1;
                             (av, bv, 3, 0.0, 0.0, 0.0, false)
                         }
                     }
-                    (None, None) => {
-                        n_unc += 1;
-                        (0.0, 0.0, 0, 0.0, 0.0, 0.0, false)
-                    }
+                    (None, None) => (0.0, 0.0, 0, 0.0, 0.0, 0.0, false),
                 }
             }
             MeFamily::Survival => {
                 let tv1 = row[depvar_col].as_number().unwrap();
                 let tv0 = t0_col.and_then(|c| row[c].as_number()).unwrap_or(0.0).max(0.0);
                 let dv = d_col.and_then(|c| row[c].as_number()).unwrap_or(0.0) != 0.0;
-                n_unc += 1;
                 (tv1, tv1, 0, tv0, tv1, tv1.ln(), dv)
             }
             _ => {
                 let yv = row[depvar_col].as_number().unwrap();
-                n_unc += 1;
-                (yv, yv, 0, 0.0, 0.0, 0.0, false)
+                let y_norm = match family {
+                    MeFamily::Bernoulli => {
+                        if !yv.is_finite() {
+                            return Err(rc_err(459, "invalid response value"));
+                        }
+                        if yv != 0.0 { 1.0 } else { 0.0 }
+                    }
+                    MeFamily::Poisson | MeFamily::NbinomialMean | MeFamily::NbinomialConstant => {
+                        if !yv.is_finite() || yv < 0.0 {
+                            return Err(rc_err(459, "negative responses not allowed"));
+                        }
+                        yv
+                    }
+                    MeFamily::Gamma => {
+                        if !yv.is_finite() || yv <= 0.0 {
+                            return Err(rc_err(459, "nonpositive responses not allowed for gamma family"));
+                        }
+                        yv
+                    }
+                    _ => yv,
+                };
+                (y_norm, y_norm, 0, 0.0, 0.0, 0.0, false)
             }
         };
         let cat_idx = if family == MeFamily::Ordinal {
@@ -4225,9 +4235,21 @@ pub fn fit_glmm_model(
         } else {
             binomial_const.unwrap_or(1.0)
         };
+        if family == MeFamily::Binomial
+            && (!n_trials.is_finite() || n_trials <= 0.0 || !y.is_finite() || y < 0.0 || y > n_trials)
+        {
+            return Err(rc_err(459, "binomial response or trial count out of range"));
+        }
         let offset = if let Some(oc) = offset_col {
             let ov = row[oc].as_number().unwrap_or(0.0);
-            if offset_is_log { ov.max(1e-30).ln() } else { ov }
+            if offset_is_log {
+                if !ov.is_finite() || ov <= 0.0 {
+                    return Err(rc_err(459, "exposure variable has nonpositive values"));
+                }
+                ov.ln()
+            } else {
+                ov
+            }
         } else {
             0.0
         };
@@ -4503,6 +4525,10 @@ pub fn fit_glmm_model(
         }
     }
 
+    let mut n_unc = 0usize;
+    let mut n_lc = 0usize;
+    let mut n_rc = 0usize;
+    let mut n_int = 0usize;
     let n_obs_eff: f64 = if has_weights && !is_crossed {
         obs.iter()
             .enumerate()
@@ -4514,12 +4540,39 @@ pub fn fit_glmm_model(
                         .copied()
                         .unwrap_or(1.0);
                 }
-                w_hi * o.w1
+                let w_tot = w_hi * o.w1;
+                let w_cnt = if is_fweight { w_tot.round() as usize } else { 1 };
+                match o.censor_kind {
+                    1 => n_lc += w_cnt,
+                    2 => n_rc += w_cnt,
+                    3 => n_int += w_cnt,
+                    _ => n_unc += w_cnt,
+                }
+                w_tot
             })
             .sum()
     } else if has_weights {
-        obs.iter().map(|o| o.w1).sum()
+        obs.iter()
+            .map(|o| {
+                let w_cnt = if is_fweight { o.w1.round() as usize } else { 1 };
+                match o.censor_kind {
+                    1 => n_lc += w_cnt,
+                    2 => n_rc += w_cnt,
+                    3 => n_int += w_cnt,
+                    _ => n_unc += w_cnt,
+                }
+                o.w1
+            })
+            .sum()
     } else {
+        for o in &obs {
+            match o.censor_kind {
+                1 => n_lc += 1,
+                2 => n_rc += 1,
+                3 => n_int += 1,
+                _ => n_unc += 1,
+            }
+        }
         n_obs as f64
     };
 
@@ -5028,6 +5081,21 @@ pub fn fit_glmm_model(
             } else if parsed.vce == MeVce::Cluster {
                 if let Some(ref cv) = parsed.clustvar {
                     let cv_col = dataset.column_index(cv)?;
+                    if !is_crossed && !cache.top_nodes.is_empty() {
+                        let mut obs_buf = Vec::new();
+                        for node in &cache.top_nodes {
+                            obs_buf.clear();
+                            collect_obs_indices(node, &mut obs_buf);
+                            if let Some(&first_oi) = obs_buf.first() {
+                                let first_key = cell_key(&dataset.rows[cache.obs[first_oi].row][cv_col]);
+                                for &oi in &obs_buf[1..] {
+                                    if cell_key(&dataset.rows[cache.obs[oi].row][cv_col]) != first_key {
+                                        return Err(rc_err(459, "panels are not nested within clusters"));
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let mut by_cl: BTreeMap<String, Vec<f64>> = BTreeMap::new();
                     for (ni, &r) in unit_rows.iter().enumerate() {
                         let key = cell_key(&dataset.rows[r][cv_col]);

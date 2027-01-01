@@ -2333,6 +2333,7 @@ impl Interpreter {
                         self.last_fmm = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.last_me = None;
                         self.clear_xt_est_state();
                         self.last_meta_reg = None;
                         self.last_meta_me = None;
@@ -2376,6 +2377,7 @@ impl Interpreter {
                         self.last_choice_model = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.last_me = None;
                         self.clear_xt_est_state();
                         self.xt_irf_sets.clear();
                         self.last_meta_reg = None;
@@ -2434,6 +2436,7 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_me = None;
                 self.last_meta_reg = None;
                 self.last_meta_me = None;
                 self.last_meta_mv = None;
@@ -2480,6 +2483,7 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_me = None;
                 self.last_meta_reg = None;
                 self.last_meta_me = None;
                 self.last_meta_mv = None;
@@ -6109,6 +6113,7 @@ impl Interpreter {
         self.r_results
             .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
+        self.last_me = None;
         self.last_lasso = None;
         self.last_test_rq = None;
         self.clear_xt_est_state();
