@@ -53,6 +53,10 @@
 # Stata Press FMM manual example datasets (downloaded on demand)
 /tests/r/manual-fmm/data/*.dta
 
+# Stata Press Multiple-Imputation manual example datasets (downloaded on demand)
+/tests/r/manual-mi/data/*
+!/tests/r/manual-mi/data/README.md
+
 # Stata Press Meta-Analysis manual example datasets (downloaded on demand)
 /tests/r/manual-meta/data/*.dta
 

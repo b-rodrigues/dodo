@@ -1386,6 +1386,11 @@ impl Interpreter {
                     .ok_or_else(|| rc_err(198, format!("snapshot {id} not found")))?;
                 self.dataset = found.3;
                 self.svy_design = found.4;
+                if let Some(ds_ref) = self.dataset.clone() {
+                    self.hydrate_mi_from_characteristics(&ds_ref);
+                } else {
+                    self.mi.reset();
+                }
                 self.data_changed = true;
                 Ok(())
             }

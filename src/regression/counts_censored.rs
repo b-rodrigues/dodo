@@ -2703,6 +2703,38 @@ pub fn fit_truncreg_mle(
     ul_limit: Option<f64>,
     vce: VceMode,
 ) -> Result<FittedRegression, String> {
+    fit_truncreg_mle_with_offset(
+        dataset,
+        depvar_col,
+        depvar_name,
+        term_names,
+        terms,
+        row_indices,
+        noconstant,
+        ll_limit,
+        ul_limit,
+        vce,
+        None,
+        false,
+    )
+}
+
+/// Truncated normal linear regression with optional offset/exposure.
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_truncreg_mle_with_offset(
+    dataset: &Dataset,
+    depvar_col: usize,
+    depvar_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    noconstant: bool,
+    ll_limit: Option<f64>,
+    ul_limit: Option<f64>,
+    vce: VceMode,
+    offset_col: Option<usize>,
+    offset_is_log: bool,
+) -> Result<FittedRegression, String> {
     let p_x = terms.len();
     let p_beta = p_x + usize::from(!noconstant);
     let k_total = p_beta + 1; // beta + /sigma
@@ -2714,6 +2746,7 @@ pub fn fit_truncreg_mle(
 
     let mut est_rows: Vec<usize> = Vec::new();
     let mut y_vec: Vec<f64> = Vec::new();
+    let mut off_vec: Vec<f64> = Vec::new();
     let mut x_mat: Vec<Vec<f64>> = Vec::new();
     let mut clusters: Vec<String> = Vec::new();
     let mut sample_mask = vec![false; dataset.rows.len()];
@@ -2723,6 +2756,21 @@ pub fn fit_truncreg_mle(
         let cells = &dataset.rows[row_idx];
         let Some(yv) = cells.get(depvar_col).and_then(Cell::as_number) else {
             continue;
+        };
+        let ov = if let Some(ocol) = offset_col {
+            let Some(v) = cells.get(ocol).and_then(Cell::as_number) else {
+                continue;
+            };
+            if offset_is_log {
+                if v <= 0.0 {
+                    continue;
+                }
+                v.ln()
+            } else {
+                v
+            }
+        } else {
+            0.0
         };
         let ckey = if let Some(cc) = cluster_col {
             match cells.get(cc) {
@@ -2762,6 +2810,7 @@ pub fn fit_truncreg_mle(
         sample_mask[row_idx] = true;
         est_rows.push(row_idx);
         y_vec.push(yv);
+        off_vec.push(ov);
         x_mat.push(xrow);
         clusters.push(ckey);
     }
@@ -2771,12 +2820,13 @@ pub fn fit_truncreg_mle(
         return Err("truncreg: insufficient observations after truncation".to_string());
     }
 
-    // Initialize from OLS on the truncated sample
+    // Initialize from OLS on the truncated sample (accounting for offset)
     let mut xtx = vec![vec![0.0; p_beta]; p_beta];
     let mut xty = vec![0.0; p_beta];
     for i in 0..n {
+        let yi = y_vec[i] - off_vec[i];
         for a in 0..p_beta {
-            xty[a] += x_mat[i][a] * y_vec[i];
+            xty[a] += x_mat[i][a] * yi;
             for b in a..p_beta {
                 xtx[a][b] += x_mat[i][a] * x_mat[i][b];
             }
@@ -2796,7 +2846,8 @@ pub fn fit_truncreg_mle(
     }
     let mut rss0 = 0.0;
     for i in 0..n {
-        let xb: f64 = x_mat[i].iter().zip(&init[..p_beta]).map(|(x, b)| x * b).sum();
+        let xb: f64 =
+            off_vec[i] + x_mat[i].iter().zip(&init[..p_beta]).map(|(x, b)| x * b).sum::<f64>();
         rss0 += (y_vec[i] - xb).powi(2);
     }
     init[p_beta] = (rss0 / (n as f64)).sqrt().max(1e-3);
@@ -2815,7 +2866,7 @@ pub fn fit_truncreg_mle(
         let mut scores = Vec::with_capacity(n);
 
         for i in 0..n {
-            let mut xb = 0.0;
+            let mut xb = off_vec[i];
             for j in 0..p_beta {
                 xb += x_mat[i][j] * beta[j];
             }
@@ -3044,8 +3095,8 @@ pub fn fit_truncreg_mle(
         rank: k_total,
         vce,
         n_clust,
-        offset_col: None,
-        offset_is_log: false,
+        offset_col,
+        offset_is_log,
         categories: Vec::new(),
         base_outcome: None,
         extra_e,
@@ -3511,6 +3562,36 @@ pub fn fit_intreg(
     noconstant: bool,
     vce: VceMode,
 ) -> Result<FittedRegression, String> {
+    fit_intreg_with_offset(
+        dataset,
+        dep1_col,
+        dep2_col,
+        dep1_name,
+        term_names,
+        terms,
+        row_indices,
+        noconstant,
+        vce,
+        None,
+        false,
+    )
+}
+
+/// Interval regression with optional offset/exposure.
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+pub fn fit_intreg_with_offset(
+    dataset: &Dataset,
+    dep1_col: usize,
+    dep2_col: usize,
+    dep1_name: String,
+    term_names: Vec<String>,
+    terms: Vec<DesignTerm>,
+    row_indices: &[usize],
+    noconstant: bool,
+    vce: VceMode,
+    offset_col: Option<usize>,
+    offset_is_log: bool,
+) -> Result<FittedRegression, String> {
     let cluster_col = match &vce {
         VceMode::Cluster(cvar) => Some(dataset.column_index(cvar)?),
         _ => None,
@@ -3518,6 +3599,7 @@ pub fn fit_intreg(
     let p = terms.len() + if noconstant { 0 } else { 1 };
     let mut x_rows: Vec<Vec<f64>> = Vec::new();
     let mut bounds: Vec<(Option<f64>, Option<f64>)> = Vec::new();
+    let mut off_vec: Vec<f64> = Vec::new();
     let mut est_rows: Vec<usize> = Vec::new();
     let mut sample_mask = vec![false; dataset.row_count()];
     let (mut n_unc, mut n_lc, mut n_rc, mut n_int) = (0usize, 0usize, 0usize, 0usize);
@@ -3534,6 +3616,21 @@ pub fn fit_intreg(
                 return Err("intreg: depvar1 must be <= depvar2".to_string());
             }
         }
+        let ov = if let Some(ocol) = offset_col {
+            let Some(v) = cells.get(ocol).and_then(Cell::as_number) else {
+                continue;
+            };
+            if offset_is_log {
+                if v <= 0.0 {
+                    continue;
+                }
+                v.ln()
+            } else {
+                v
+            }
+        } else {
+            0.0
+        };
         if let Some(ccol) = cluster_col {
             if cells[ccol].is_missing() {
                 continue;
@@ -3564,6 +3661,7 @@ pub fn fit_intreg(
         }
         x_rows.push(xr);
         bounds.push((l, u));
+        off_vec.push(ov);
         est_rows.push(row_idx);
         sample_mask[row_idx] = true;
     }
@@ -3582,7 +3680,7 @@ pub fn fit_intreg(
         let sig = ls.exp();
         let mut ll = 0.0;
         for i in 0..n {
-            let xb: f64 = xm[i].iter().zip(&th[..k]).map(|(a, b)| a * b).sum();
+            let xb: f64 = off_vec[i] + xm[i].iter().zip(&th[..k]).map(|(a, b)| a * b).sum::<f64>();
             match bounds[i] {
                 (Some(lv), Some(uv)) if lv == uv => {
                     let z = (lv - xb) / sig;
@@ -3617,7 +3715,7 @@ pub fn fit_intreg(
         let sig = ls.exp();
         let mut scores = vec![vec![0.0; k + 1]; n];
         for i in 0..n {
-            let xb: f64 = xm[i].iter().zip(&th[..k]).map(|(a, b)| a * b).sum();
+            let xb: f64 = off_vec[i] + xm[i].iter().zip(&th[..k]).map(|(a, b)| a * b).sum::<f64>();
             let (d_xb, d_ls) = match bounds[i] {
                 (Some(lv), Some(uv)) if lv == uv => {
                     let z = (lv - xb) / sig;
@@ -3656,14 +3754,18 @@ pub fn fit_intreg(
         scores
     };
 
-    // Rough starting values using midpoints
+    // Rough starting values using midpoints (net of offset)
     let mids: Vec<f64> = bounds
         .iter()
-        .map(|&(l, u)| match (l, u) {
-            (Some(a), Some(b)) => 0.5 * (a + b),
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            _ => 0.0,
+        .enumerate()
+        .map(|(i, &(l, u))| {
+            let m = match (l, u) {
+                (Some(a), Some(b)) => 0.5 * (a + b),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                _ => 0.0,
+            };
+            m - off_vec[i]
         })
         .collect();
     let mean_m = mids.iter().sum::<f64>() / (n as f64);
@@ -3811,8 +3913,8 @@ pub fn fit_intreg(
         rank: d_full,
         vce,
         n_clust,
-        offset_col: None,
-        offset_is_log: false,
+        offset_col,
+        offset_is_log,
         categories: Vec::new(),
         base_outcome: None,
         extra_e,

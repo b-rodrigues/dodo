@@ -4424,6 +4424,7 @@ impl Interpreter {
                     choice_model: None,
                     dsge: None,
                     erm: None,
+                    mi_est_cache: None,
                     xt_state: XtEstState::default(),
                     meta_reg: None,
                     meta_me: None,

@@ -16,11 +16,7 @@ use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::output::{println, LogFormat, OutputHub, TeeLog};
-use crate::mi::{
-    impute_logit_draws, impute_mlogit_draws, impute_mvn_draws, impute_ologit_draws,
-    impute_pmm_draws, impute_poisson_draws, impute_regress_draws, rubin_combine, sq_to_matrix,
-    vec_to_row_matrix, MiRng, MiState, MiStyle,
-};
+use crate::mi::{sq_to_matrix, vec_to_row_matrix, MiRng, MiState};
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, expand_rhs_design_with_cons, f_sf, fit_areg,
     fit_fractional_mle,
@@ -371,6 +367,7 @@ pub(super) struct StoredEclass {
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
+    pub(super) mi_est_cache: Option<crate::mi::rubin::MiEstCache>,
     pub(super) xt_state: XtEstState,
     pub(super) meta_reg: Option<crate::meta::regress::MetaRegResult>,
     pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
@@ -508,6 +505,7 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    mi_est_cache: Option<crate::mi::rubin::MiEstCache>,
     last_dsge: Option<crate::dsge::DsgeEstimation>,
     active_irf_key: Option<String>,
     irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
@@ -744,6 +742,7 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            mi_est_cache: None,
             last_dsge: None,
             active_irf_key: None,
             irf_store: HashMap::new(),
@@ -2276,6 +2275,11 @@ impl Interpreter {
                     }
                     self.dataset = dataset;
                     self.svy_design = svy_design;
+                    if let Some(ds_ref) = self.dataset.clone() {
+                        self.hydrate_mi_from_characteristics(&ds_ref);
+                    } else {
+                        self.mi.reset();
+                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -2296,6 +2300,7 @@ impl Interpreter {
                 match rest.trim().to_ascii_lowercase().as_str() {
                     "" => {
                         self.dataset = None;
+                        self.mi.reset();
                         self.panel_var = None;
                         self.time_var = None;
                         self.data_changed = false;
@@ -2312,6 +2317,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
@@ -2342,6 +2348,7 @@ impl Interpreter {
                     }
                     "all" | "*" => {
                         self.dataset = None;
+                        self.mi.reset();
                         self.frames.clear();
                         self.current_frame = "default".to_string();
                         self.r_results.clear();
@@ -2352,6 +2359,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
@@ -2735,6 +2743,7 @@ impl Interpreter {
                 self.globals
                     .insert("S_FN".to_string(), path.display().to_string());
                 self.hydrate_svy_from_characteristics(&dataset);
+                self.hydrate_mi_from_characteristics(&dataset);
                 self.dataset = Some(dataset);
                 Ok(Flow::Normal)
             }
@@ -3149,6 +3158,10 @@ impl Interpreter {
             }
             "mi" => {
                 self.exec_mi(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "u_mi_impute_user_setup" => {
+                self.exec_u_mi_impute_user_setup(rest)?;
                 Ok(Flow::Normal)
             }
             "frame" | "frames" => {

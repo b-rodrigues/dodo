@@ -18965,6 +18965,7 @@ impl Interpreter {
                             choice_model: None,
                             dsge: None,
                             erm: None,
+                            mi_est_cache: None,
                             xt_state: XtEstState::default(),
                             meta_reg: None,
                             meta_me: None,
@@ -19548,6 +19549,7 @@ impl Interpreter {
                 }
                 if !copy {
                     self.last_regression = None;
+                    self.mi_est_cache = None;
                     self.last_lasso = None;
                     self.last_erm = None;
                     self.last_meta_reg = None;
@@ -19591,6 +19593,7 @@ impl Interpreter {
                         self.restore_eclass(snap);
                     } else {
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_erm = None;
                         self.last_meta_reg = None;
@@ -19628,6 +19631,7 @@ impl Interpreter {
                     self.last_meta_mv = None;
                 } else {
                     self.last_regression = None;
+                    self.mi_est_cache = None;
                     self.last_lasso = None;
                     self.last_erm = None;
                     self.last_meta_reg = None;
@@ -19906,6 +19910,7 @@ impl Interpreter {
                                 choice_model: None,
                                 dsge: None,
                                 erm: None,
+                                mi_est_cache: None,
                                 xt_state: XtEstState::default(),
                                 meta_reg: None,
                                 meta_me: None,
@@ -20222,6 +20227,11 @@ impl Interpreter {
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
+            mi_est_cache: if self.e_results.get("mi") == Some(&Cell::String("mi".to_string())) {
+                self.mi_est_cache.clone()
+            } else {
+                None
+            },
             xt_state: self.snapshot_xt_est_state(),
             meta_reg: if matches!(
                 self.e_results.get("cmd"),
@@ -20267,6 +20277,7 @@ impl Interpreter {
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
+        self.mi_est_cache = snap.mi_est_cache;
         self.restore_xt_est_state(snap.xt_state);
         self.last_meta_reg = snap.meta_reg;
         self.last_meta_me = snap.meta_me;
@@ -20531,6 +20542,7 @@ impl SterEntry {
             choice_model: None,
             dsge: None,
             erm: erm_model,
+            mi_est_cache: None,
             xt_state: restored_xt_state,
             meta_reg,
             meta_me,
@@ -25321,6 +25333,7 @@ mod xt_ster_tests {
             choice_model: None,
             dsge: None,
             erm: None,
+            mi_est_cache: None,
             xt_state: state,
             meta_reg: None,
             meta_me: None,

@@ -643,8 +643,8 @@ const HELP_ENTRIES: &[HelpEntry] = &[
         name: "mi",
         aliases: &["mi set", "mi impute", "mi estimate"],
         section: "[MI] mi",
-        summary: "Multiple imputation (wide/mlong/flong, regress/pmm/logit/poisson/ologit/mlogit/mvn/monotone/chained, Rubin's Rules)",
-        syntax: "mi set|register|impute|estimate|passive|convert|extract|test|xeq|describe|query ...",
+        summary: "Multiple imputation (wide/mlong/flong/flongsep, regress/pmm/truncreg/intreg/logit/ologit/mlogit/poisson/nbreg/mvn/monotone/chained/usermethod, Rubin's Rules, mi test/predict/ptrace)",
+        syntax: "mi set|register|impute|estimate|passive|convert|extract|test|testtransform|predict|predictnl|ptrace|xeq|describe|query ...",
         manual_slug: "mimi",
     },
     // --- Postestimation & Resampling ---
@@ -912,9 +912,12 @@ pub fn subcommands_for(cmd: &str) -> Option<&'static [&'static str]> {
             "values", "variable",
         ]),
         "mi" => Some(&[
-            "add", "append", "convert", "describe", "estimate", "export", "extract", "import",
-            "impute", "merge", "passive", "query", "register", "reshape", "set", "stset", "test",
-            "unregister", "update", "xeq",
+            "add", "append", "cmset", "convert", "copy", "describe", "erase", "estimate",
+            "expand", "export", "extract", "fvset", "import", "impute", "merge", "misstable",
+            "passive", "predict", "predictnl", "ptrace", "query", "register", "rename",
+            "replace0", "reset", "reshape", "select", "set", "st", "stjoin", "streset",
+            "stset", "stsplit", "svyset", "test", "testtransform", "tsset", "unregister",
+            "unset", "update", "varying", "xeq", "xtset",
         ]),
         "ml" => Some(&[
             "check", "clear", "count", "display", "graph", "init", "maximize", "model", "plot",
