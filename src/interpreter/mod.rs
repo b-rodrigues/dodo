@@ -6582,10 +6582,10 @@ impl Interpreter {
 
     fn exec_set_defaults(&mut self, rest: &str, quiet: bool) {
         let topic = rest.trim().to_ascii_lowercase();
-        if !quiet {
-            match topic.as_str() {
-                "trace" => {
-                    self.tracedepth = 32000;
+        match topic.as_str() {
+            "trace" => {
+                self.tracedepth = 32000;
+                if !quiet {
                     println!("-> set trace off");
                     println!("-> set tracedepth 32000");
                     println!("-> set traceexpand on");
@@ -6594,20 +6594,24 @@ impl Interpreter {
                     println!("-> set tracenumber off");
                     println!("-> set tracehilite");
                 }
-                _ => {
-                    self.more_on = false;
-                    self.pagesize = 24;
-                    self.linesize = 80;
-                    self.default_level = 95.0;
-                    self.default_logtype = LogFormat::Smcl;
-                    self.logmsg = true;
-                    coef_table::reset_display_settings();
+            }
+            _ => {
+                self.more_on = false;
+                self.pagesize = 24;
+                self.linesize = 80;
+                self.default_level = 95.0;
+                self.default_logtype = LogFormat::Smcl;
+                self.logmsg = true;
+                coef_table::reset_display_settings();
+                if !quiet {
                     println!("-> set more off");
                     println!("-> set linesize 80");
                     println!("-> set pagesize 24");
                     println!("-> set level 95");
                 }
             }
+        }
+        if !quiet {
             println!("(preferences reset)");
         }
     }
@@ -7392,8 +7396,8 @@ impl Interpreter {
                 let depth = value.trim().parse::<usize>().map_err(|_| {
                     rc_err(198, format!("invalid tracedepth '{value}'"))
                 })?;
-                if depth > 32000 {
-                    return Err(rc_err(198, format!("tracedepth must be between 0 and 32000")));
+                if depth == 0 || depth > 32000 {
+                    return Err(rc_err(198, "tracedepth must be between 1 and 32000".to_string()));
                 }
                 self.tracedepth = depth;
                 Ok(())

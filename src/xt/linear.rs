@@ -941,6 +941,7 @@ pub struct XtregOutput {
     pub df_u: usize,
     pub rank: usize,
     pub r2: f64,
+    pub r2_a: f64,
     pub r2_w: f64,
     pub r2_b: f64,
     pub r2_o: f64,
@@ -1065,6 +1066,11 @@ pub fn fit_xtreg_be_engine(
         None
     };
 
+    let r2_a = if df_r > 0 && n_g > 1 {
+        1.0 - (1.0 - r2_b) * ((n_g - 1) as f64) / (df_r as f64)
+    } else {
+        f64::NAN
+    };
     Ok(XtregOutput {
         model: "be",
         coefs,
@@ -1083,6 +1089,7 @@ pub fn fit_xtreg_be_engine(
         df_u: 0,
         rank,
         r2: r2_b,
+        r2_a,
         r2_w,
         r2_b,
         r2_o,
@@ -1539,8 +1546,8 @@ pub fn fit_xtreg_fe_engine(
         0.0
     };
 
-    let (vcov, df_r, n_clust, hac_lag) = match vce {
-        XtregFeVce::Conventional => (scale_mat(&xtx_inv, s2), df_r_conv, None, None),
+    let (vcov, df_r, n_clust, hac_lag, r2_a_denom) = match vce {
+        XtregFeVce::Conventional => (scale_mat(&xtx_inv, s2), df_r_conv, None, None, df_r_conv),
         XtregFeVce::Cluster {
             keys: ckeys,
             panels_nested,
@@ -1565,10 +1572,11 @@ pub fn fit_xtreg_fe_engine(
                 0
             };
             let eff_k = rank + panel_absorbed_dof + non_nested_absorb_dof;
-            let scale = ((n.saturating_sub(1) as f64) / (n.saturating_sub(eff_k).max(1) as f64))
+            let r2a_df = n.saturating_sub(eff_k);
+            let scale = ((n.saturating_sub(1) as f64) / (r2a_df.max(1) as f64))
                 * ((g as f64) / ((g - 1) as f64));
             let v = sandwich_matrix(&xtx_inv, &meat, scale);
-            (v, g - 1, Some(g), None)
+            (v, g - 1, Some(g), None, r2a_df)
         }
         XtregFeVce::Dkraay {
             time_vals,
@@ -1591,8 +1599,13 @@ pub fn fit_xtreg_fe_engine(
                 opt_tuning,
                 delta,
             );
-            (v, t_len.saturating_sub(1).max(1), None, Some(chosen_lag))
+            (v, t_len.saturating_sub(1).max(1), None, Some(chosen_lag), df_r_conv)
         }
+    };
+    let r2_a = if r2_a_denom > 0 && n > 1 {
+        1.0 - (1.0 - r2_w) * ((n - 1) as f64) / (r2_a_denom as f64)
+    } else {
+        f64::NAN
     };
     let ses = diag_sqrt(&vcov);
 
@@ -1655,6 +1668,7 @@ pub fn fit_xtreg_fe_engine(
         df_u: df_u_eff,
         rank,
         r2: r2_w,
+        r2_a,
         r2_w,
         r2_b,
         r2_o,
@@ -1898,6 +1912,7 @@ pub fn fit_xtreg_re_engine(
         df_u: 0,
         rank,
         r2: r2_o,
+        r2_a: r2_o,
         r2_w,
         r2_b,
         r2_o,
@@ -2107,6 +2122,7 @@ pub fn fit_xtreg_cre_engine(
         df_u: 0,
         rank,
         r2: r2_o,
+        r2_a: r2_o,
         r2_w,
         r2_b,
         r2_o,
@@ -2447,6 +2463,7 @@ fn fit_xtreg_mle_core(
         df_u: 0,
         rank: p_out,
         r2: r2_o,
+        r2_a: r2_o,
         r2_w,
         r2_b,
         r2_o,

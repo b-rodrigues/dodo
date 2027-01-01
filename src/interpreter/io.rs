@@ -2119,8 +2119,68 @@ impl Interpreter {
             encoding_opt.as_deref(),
         )?;
 
-        // Apply optional `namelist`, `if`, and `in` qualifiers using original SAS names
-        // before applying `case(lower|upper)`.
+        // Apply `case(lower|upper)` before `if`/`in`/`namelist`, disambiguating collisions
+        // and keeping variable-scoped characteristics in sync.
+        if case_mode == "lower" || case_mode == "upper" {
+            let mut used: Vec<String> = Vec::with_capacity(ds.variables.len());
+            let mut rename_map: HashMap<String, String> = HashMap::new();
+            let mut extra_chars = Vec::new();
+            for var in &mut ds.variables {
+                let old_name = var.name.clone();
+                let desired = if case_mode == "lower" {
+                    old_name.to_ascii_lowercase()
+                } else {
+                    old_name.to_ascii_uppercase()
+                };
+                let new_name = if !used.iter().any(|u| u.eq_ignore_ascii_case(&desired)) {
+                    desired
+                } else {
+                    let mut idx = 1usize;
+                    let fallback = loop {
+                        let cand = format!("v{idx}");
+                        if !used.iter().any(|u| u.eq_ignore_ascii_case(&cand)) {
+                            break cand;
+                        }
+                        idx += 1;
+                    };
+                    extra_chars.push(crate::dataset::make_characteristic(
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(
+                            fallback.clone(),
+                        ),
+                        "sas_orig_name",
+                        &old_name,
+                    )?);
+                    fallback
+                };
+                used.push(new_name.clone());
+                if old_name != new_name {
+                    rename_map.insert(old_name, new_name.clone());
+                    var.name = new_name;
+                }
+            }
+            if !rename_map.is_empty() {
+                for ch in &mut ds.characteristics {
+                    if let dta::stata::dta::characteristic::CharacteristicTarget::Variable(ref v) =
+                        ch.target()
+                    {
+                        if let Some(new_name) = rename_map.get(v) {
+                            let cname = ch.name().to_string();
+                            let cval = ch.value().to_string();
+                            *ch = crate::dataset::make_characteristic(
+                                dta::stata::dta::characteristic::CharacteristicTarget::Variable(
+                                    new_name.clone(),
+                                ),
+                                &cname,
+                                &cval,
+                            )?;
+                        }
+                    }
+                }
+            }
+            ds.characteristics.extend(extra_chars);
+        }
+
+        // Apply optional `namelist`, `if`, and `in` qualifiers using post-`case()` names.
         if !before_using.is_empty() {
             let (namelist_str, qualifiers) = split_qualifiers(before_using)?;
             if qualifiers.condition.is_some() || qualifiers.in_range.is_some() {
@@ -2149,15 +2209,13 @@ impl Interpreter {
                 for row in &mut ds.rows {
                     *row = keep_cols.iter().map(|&c| row[c].clone()).collect();
                 }
-            }
-        }
-        if case_mode == "lower" || case_mode == "upper" {
-            for var in &mut ds.variables {
-                var.name = if case_mode == "lower" {
-                    var.name.to_ascii_lowercase()
-                } else {
-                    var.name.to_ascii_uppercase()
-                };
+                let kept_names: Vec<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
+                ds.characteristics.retain(|ch| match ch.target() {
+                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v) => {
+                        kept_names.iter().any(|k| k == v)
+                    }
+                    _ => true,
+                });
             }
         }
 

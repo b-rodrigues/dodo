@@ -1,6 +1,7 @@
 //! Adapter around the `sas7bdat` crate for reading SAS7BDAT datasets and
 //! companion `.sas7bcat` value-label catalogs into Dodo's `Dataset`.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use dta::stata::dta::byte_order::ByteOrder;
@@ -46,6 +47,74 @@ fn sanitize_var_name(raw: &str, used: &mut Vec<String>) -> (String, bool) {
         }
         idx += 1;
     }
+}
+
+fn sanitize_label_name(raw: &str, used: &mut Vec<String>) -> String {
+    let trimmed = raw.trim().trim_start_matches('$').trim_end_matches('.');
+    let mut base = String::new();
+    for (i, ch) in trimmed.chars().enumerate() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            if i == 0 && ch.is_ascii_digit() {
+                base.push('_');
+            }
+            base.push(ch);
+        } else {
+            base.push('_');
+        }
+    }
+    if base.is_empty() {
+        base.push('_');
+    }
+    if base.len() > 32 {
+        base.truncate(32);
+    }
+    if !used.iter().any(|u| u.eq_ignore_ascii_case(&base)) {
+        used.push(base.clone());
+        return base;
+    }
+    let mut suffix = 1usize;
+    loop {
+        let sfx = format!("_{suffix}");
+        let keep = 32usize.saturating_sub(sfx.len());
+        let mut cand = base[..base.len().min(keep)].to_string();
+        cand.push_str(&sfx);
+        if !used.iter().any(|u| u.eq_ignore_ascii_case(&cand)) {
+            used.push(cand.clone());
+            return cand;
+        }
+        suffix += 1;
+    }
+}
+
+fn normalize_sas_format_name(fmt: &str) -> String {
+    let s = fmt.trim().trim_end_matches('.').trim();
+    // Strip trailing decimals/width digits like `FMT8.2` -> `FMT8.` -> `FMT`,
+    // keeping digits embedded in the format name itself when followed by letters.
+    let s = s.split('.').next().unwrap_or(s);
+    s.trim_end_matches(|c: char| c.is_ascii_digit()).to_ascii_uppercase()
+}
+
+fn match_catalog_label(
+    fmt_opt: Option<&str>,
+    catalog_map: &HashMap<String, String>,
+) -> String {
+    let Some(raw) = fmt_opt else {
+        return String::new();
+    };
+    let exact = raw.trim().trim_end_matches('.').trim().to_ascii_uppercase();
+    if exact.is_empty() {
+        return String::new();
+    }
+    if let Some(name) = catalog_map.get(&exact) {
+        return name.clone();
+    }
+    let stripped = normalize_sas_format_name(raw);
+    if !stripped.is_empty() {
+        if let Some(name) = catalog_map.get(&stripped) {
+            return name.clone();
+        }
+    }
+    String::new()
 }
 
 fn truncate_80_chars(s: &str) -> (String, Option<String>) {
@@ -118,13 +187,15 @@ pub fn read_sas7bdat_file(
     let sas_ds = SasDataset::open_with(path, open_opts).map_err(|e| e.to_string())?;
 
     let mut value_labels = Vec::new();
+    let mut catalog_map: HashMap<String, String> = HashMap::new();
+    let mut used_label_names: Vec<String> = Vec::new();
     if let Some(bp) = bcat_path {
         let catalog = parse_catalog_file(bp).map_err(|e| e.to_string())?;
         for ls in catalog.label_sets {
             if ls.value_type != ValueType::Numeric {
                 continue;
             }
-            let mut entries = Vec::new();
+            let mut dedup: BTreeMap<i32, String> = BTreeMap::new();
             for lbl in ls.labels {
                 let code_opt = match lbl.key {
                     ValueKey::Integer(v) => Some(v),
@@ -139,11 +210,18 @@ pub fn read_sas7bdat_file(
                     _ => None,
                 };
                 if let Some(code) = code_opt {
-                    entries.push(ValueLabelEntry::new(code, lbl.label));
+                    dedup.insert(code, lbl.label);
                 }
             }
-            if !entries.is_empty() {
-                value_labels.push(ValueLabelSet::new(ls.name, entries));
+            if !dedup.is_empty() {
+                let stata_name = sanitize_label_name(&ls.name, &mut used_label_names);
+                let raw_key = ls.name.trim().trim_end_matches('.').trim().to_ascii_uppercase();
+                catalog_map.entry(raw_key).or_insert_with(|| stata_name.clone());
+                let entries: Vec<ValueLabelEntry> = dedup
+                    .into_iter()
+                    .map(|(code, text)| ValueLabelEntry::new(code, text))
+                    .collect();
+                value_labels.push(ValueLabelSet::new(stata_name, entries));
             }
         }
     }
@@ -192,14 +270,24 @@ pub fn read_sas7bdat_file(
 
         let (storage_type, format) = match col.logical_type {
             LogicalType::String | LogicalType::Bytes => {
-                let w = (col.physical_width as usize).clamp(1, 2045);
-                (VariableType::FixedString(w as u16), format!("%{w}s"))
+                if (col.physical_width as usize) > 2045 {
+                    (VariableType::LongString, "%9s".to_string())
+                } else {
+                    let w = (col.physical_width as usize).clamp(1, 2045);
+                    (VariableType::FixedString(w as u16), format!("%{w}s"))
+                }
             }
             LogicalType::Date => (VariableType::Double, "%td".to_string()),
             LogicalType::DateTime => (VariableType::Double, "%tc".to_string()),
-            LogicalType::Float | LogicalType::Integer | LogicalType::Time => {
+            LogicalType::Time => (VariableType::Double, "%tcHH:MM:SS".to_string()),
+            LogicalType::Float | LogicalType::Integer => {
                 (VariableType::Double, "%10.0g".to_string())
             }
+        };
+        let value_label = if matches!(col.logical_type, LogicalType::String | LogicalType::Bytes) {
+            String::new()
+        } else {
+            match_catalog_label(col.format.as_deref(), &catalog_map)
         };
         logical_types.push(col.logical_type);
         variables.push(VariableMeta {
@@ -207,7 +295,7 @@ pub fn read_sas7bdat_file(
             storage_type,
             format,
             label: vlabel,
-            value_label: String::new(),
+            value_label,
         });
     }
 
@@ -243,7 +331,7 @@ pub fn read_sas7bdat_file(
                             map_missing_bits(v.to_bits())
                         } else if !v.is_finite() {
                             Cell::Missing
-                        } else if ltype == LogicalType::DateTime {
+                        } else if matches!(ltype, LogicalType::DateTime | LogicalType::Time) {
                             Cell::Number(v * 1000.0)
                         } else {
                             Cell::Number(v)
@@ -279,7 +367,7 @@ pub fn read_sas7bdat_file(
                     }
                     ColumnBuffer::Time(buf) => {
                         if is_valid(buf.valid, r) {
-                            Cell::Number(f64::from(buf.values[r].seconds_since_midnight))
+                            Cell::Number(f64::from(buf.values[r].seconds_since_midnight) * 1000.0)
                         } else {
                             Cell::Missing
                         }
@@ -301,7 +389,10 @@ pub fn read_sas7bdat_file(
                     ColumnBuffer::RawBytes(buf) => {
                         if is_valid(buf.valid, r) {
                             let start = buf.offsets[r] as usize;
-                            let end = buf.offsets[r + 1] as usize;
+                            let mut end = buf.offsets[r + 1] as usize;
+                            while end > start && buf.data[end - 1] == b' ' {
+                                end -= 1;
+                            }
                             Cell::String(
                                 String::from_utf8_lossy(&buf.data[start..end]).into_owned(),
                             )
@@ -361,5 +452,27 @@ mod tests {
         let res = read_sas7bdat_file(&p, None, None);
         std::fs::remove_file(&p).ok();
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn normalizes_and_sanitizes_catalog_label_names() {
+        let mut used = Vec::new();
+        assert_eq!(sanitize_label_name("$sex-fmt.", &mut used), "sex_fmt");
+        assert_eq!(sanitize_label_name("sex_fmt", &mut used), "sex_fmt_1");
+        let long_raw = "abcdefghijklmnopqrstuvwxyz1234567890";
+        let san = sanitize_label_name(long_raw, &mut used);
+        assert!(san.len() <= 32);
+        assert_eq!(sanitize_label_name("9bad", &mut used), "_9bad");
+
+        assert_eq!(normalize_sas_format_name("SEXFMT."), "SEXFMT");
+        assert_eq!(normalize_sas_format_name("YESNO8."), "YESNO");
+        assert_eq!(normalize_sas_format_name("FMT12.2"), "FMT");
+
+        let mut cmap = HashMap::new();
+        cmap.insert("YESNO".to_string(), "yesno_lbl".to_string());
+        cmap.insert("FMT8".to_string(), "fmt8_lbl".to_string());
+        assert_eq!(match_catalog_label(Some("yesno8."), &cmap), "yesno_lbl");
+        assert_eq!(match_catalog_label(Some("FMT8."), &cmap), "fmt8_lbl");
+        assert_eq!(match_catalog_label(Some("OTHER."), &cmap), "");
     }
 }

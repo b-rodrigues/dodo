@@ -4,7 +4,7 @@ use crate::output::println;
 
 pub(crate) fn strip_windows_verbatim_str(s: &str) -> std::borrow::Cow<'_, str> {
     if let Some(rest) = s.strip_prefix(r"\\?\") {
-        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(r"UNC\") {
+        if rest.as_bytes().get(..4).is_some_and(|p| p.eq_ignore_ascii_case(br"UNC\")) {
             return std::borrow::Cow::Owned(format!(r"\\{}", &rest[4..]));
         }
         let bytes = rest.as_bytes();

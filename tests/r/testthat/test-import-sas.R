@@ -64,7 +64,7 @@ test_that("import sas handles missing tags, dates, datetimes, strings, labels, n
       'save "full.dta", replace',
       'capture import sas using "sample.sas7bdat"',
       "assert _rc == 4",
-      'import sas Id Txt if Id >= 2 in 1/3 using "sample.sas7bdat", clear case(lower)',
+      'import sas id txt if id >= 2 in 1/3 using "sample.sas7bdat", clear case(lower)',
       "assert r(N) == 2",
       "assert r(k) == 2",
       'save "sub.dta", replace',

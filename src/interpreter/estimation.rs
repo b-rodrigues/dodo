@@ -1330,55 +1330,43 @@ impl Interpreter {
             None => None,
         };
 
-        let fitted = {
-            let dataset = self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?;
-            let mask = self.selected_mask(dataset, &qualifiers)?;
-            let weight = match &eff_weight_clause {
-                Some((kind, var_name)) => Some(WeightSpec {
-                    kind: *kind,
-                    col: dataset.column_index(var_name)?,
-                }),
-                None => None,
+        let run_res: Result<(), String> = (|| {
+            let fitted = {
+                let dataset = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mask = self.selected_mask(dataset, &qualifiers)?;
+                let weight = match &eff_weight_clause {
+                    Some((kind, var_name)) => Some(WeightSpec {
+                        kind: *kind,
+                        col: dataset.column_index(var_name)?,
+                    }),
+                    None => None,
+                };
+                crate::regression::fit_ols_with_hascons(dataset, depvar, rhs_tokens, &mask, noconstant, hascons, vce, weight)
             };
-            crate::regression::fit_ols_with_hascons(dataset, depvar, rhs_tokens, &mask, noconstant, hascons, vce, weight)
-        };
-        let sum_w: f64 = match (&fitted, &eff_weight_clause) {
-            (Ok(fit_ok), Some((_, wvar))) => self
-                .dataset
-                .as_ref()
-                .and_then(|ds| {
-                    let wc = ds.column_index(wvar).ok()?;
-                    Some(
-                        fit_ok
-                            .sample_mask
-                            .iter()
-                            .enumerate()
-                            .filter(|&(_, &k)| k)
-                            .filter_map(|(r, _)| ds.rows[r][wc].as_number())
-                            .sum(),
-                    )
-                })
-                .unwrap_or(fit_ok.n_obs as f64),
-            (Ok(fit_ok), None) => fit_ok.n_obs as f64,
-            (Err(_), _) => 0.0,
-        };
-        let mut fitted = match fitted {
-            Ok(f) => f,
-            Err(e) => {
-                if let Some(ds) = self.dataset.as_mut() {
-                    for (tmp_name, _) in &ts_temp_map {
-                        let _ = ds.drop_variable(tmp_name);
-                    }
-                    if let Some(ref wtmp) = weight_temp_col {
-                        let _ = ds.drop_variable(wtmp);
-                    }
-                }
-                return Err(e);
-            }
-        };
+            let sum_w: f64 = match (&fitted, &eff_weight_clause) {
+                (Ok(fit_ok), Some((_, wvar))) => self
+                    .dataset
+                    .as_ref()
+                    .and_then(|ds| {
+                        let wc = ds.column_index(wvar).ok()?;
+                        Some(
+                            fit_ok
+                                .sample_mask
+                                .iter()
+                                .enumerate()
+                                .filter(|&(_, &k)| k)
+                                .filter_map(|(r, _)| ds.rows[r][wc].as_number())
+                                .sum(),
+                        )
+                    })
+                    .unwrap_or(fit_ok.n_obs as f64),
+                (Ok(fit_ok), None) => fit_ok.n_obs as f64,
+                (Err(_), _) => 0.0,
+            };
+            let mut fitted = fitted?;
         for (tmp_name, orig_name) in &ts_temp_map {
             if fitted.depvar_name == *tmp_name {
                 fitted.depvar_name = orig_name.clone();
@@ -1956,6 +1944,18 @@ impl Interpreter {
         } else {
             None
         };
+            self.store_fitted_regression(fitted);
+            self.e_matrices.insert("b".to_string(), b_mat);
+            self.e_matrices.insert("V".to_string(), v_mat);
+            if let Some(bm) = beta_mat {
+                self.e_matrices.insert("beta".to_string(), bm);
+            }
+            self.e_results.insert(
+                "cmdline".to_string(),
+                Cell::String(format!("regress {}", rest.trim())),
+            );
+            Ok(())
+        })();
         if let Some(ds) = self.dataset.as_mut() {
             for (tmp_name, _) in &ts_temp_map {
                 let _ = ds.drop_variable(tmp_name);
@@ -1964,18 +1964,8 @@ impl Interpreter {
                 let _ = ds.drop_variable(wtmp);
             }
         }
-        self.store_fitted_regression(fitted);
-        self.e_matrices.insert("b".to_string(), b_mat);
-        self.e_matrices.insert("V".to_string(), v_mat);
-        if let Some(bm) = beta_mat {
-            self.e_matrices.insert("beta".to_string(), bm);
-        }
         restore_cformat(prev_cformat);
-        self.e_results.insert(
-            "cmdline".to_string(),
-            Cell::String(format!("regress {}", rest.trim())),
-        );
-        Ok(())
+        run_res
     }
 
     pub(super) fn exec_areg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {

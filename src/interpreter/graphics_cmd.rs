@@ -528,13 +528,13 @@ impl Interpreter {
     pub(super) fn register_noop_graph_name(&mut self, rest: &str) {
         let (_main, opts_str) = super::irt_cmds::split_comma_outside_parens(rest);
         let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
+        let svg = Self::placeholder_svg();
         if let Some(gn) = name_opt {
             if replace || !self.named_graphs.contains_key(&gn) {
-                let svg = Self::placeholder_svg();
                 self.named_graphs.insert(gn, svg.clone());
-                self.last_graph_svg = Some(svg);
             }
         }
+        self.last_graph_svg = Some(svg);
     }
 
     pub(super) fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
@@ -1281,6 +1281,7 @@ impl Interpreter {
         }
         if all_series.is_empty() && self.options.allow_gui_noop {
             let svg = Self::placeholder_svg();
+            self.maybe_save_svg(&svg, saving)?;
             self.store_rendered_graph(svg, &trailing_opts)?;
             return Ok(());
         }

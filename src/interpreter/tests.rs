@@ -8796,8 +8796,245 @@ generate double y = 2 * x + id * 3 + mod(_n, 4)
 xtset id t
 xtreg y x, fe
 assert e(r2_a) < e(r2)
-scalar expected = 1 - (1 - e(r2)) * (e(N) - 1) / (e(N) - e(df_m) - 1)
+scalar expected = 1 - (1 - e(r2)) * (e(N) - 1) / (e(N) - e(N_g) - e(df_m))
 assert abs(e(r2_a) - expected) < 1e-12
+
+xtreg y x, fe robust
+scalar expected_rob = 1 - (1 - e(r2)) * (e(N) - 1) / (e(N) - e(df_m) - 1)
+assert abs(e(r2_a) - expected_rob) < 1e-12
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn estcoef_single_letter_factor_and_ts_terms() {
+    let dir = std::env::temp_dir().join(format!("dodo_estcoef_single_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 20
+generate t = _n
+generate g = mod(_n, 2)
+generate double x = _n + mod(_n, 3)
+generate double z = _n * 0.5 + mod(_n, 4)
+generate double y = 2 * x + 3 * z + g + mod(_n, 5)
+tsset t
+regress y c.x c.z i.g L.x D.z
+assert abs(_b[c.x] - _b[x]) < 1e-12
+assert !missing(_b[c.x])
+assert !missing(_b[1.g])
+assert !missing(_b[L.x])
+assert !missing(_b[D.z])
+assert _se[c.x] > 0
+regress y c.x#c.z
+assert !missing(_b[c.x#c.z])
+capture scalar bad = _b[.a]
+assert _rc != 0
+capture scalar bad = _b[.a@1.g]
+assert _rc != 0
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn strip_windows_verbatim_utf8_no_panic() {
+    let p = r"\\?\日本語\file.do";
+    assert_eq!(strip_windows_verbatim_str(p), p);
+    assert_eq!(strip_windows_verbatim_str(r"\\?\UNC\server\share\x.do"), r"\\server\share\x.do");
+    assert_eq!(strip_windows_verbatim_str(r"\\?\C:\foo\bar.do"), r"C:\foo\bar.do");
+}
+
+#[test]
+fn regress_error_after_fit_drops_temp_columns() {
+    let dir = std::env::temp_dir().join(format!("dodo_reg_leak_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 10
+generate t = _n
+generate double x = _n
+generate double y = 2 * x
+tsset t
+capture regress F1.y L1.x [aw=x], vce(cluster nonexistent)
+assert _rc != 0
+assert c(k) == 3
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn stata5_parse_after_syntax_and_modifiers() {
+    let dir = std::env::temp_dir().join(format!("dodo_stata5_parse_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 5
+generate x = _n
+generate y = _n * 2
+
+program define modern_uses_parse
+    syntax varlist [aw] [, *]
+    local s "alpha beta gamma"
+    parse "`s'"
+    assert "`1'" == "alpha"
+    assert "`2'" == "beta"
+    assert "`3'" == "gamma"
+end
+modern_uses_parse x [aw=y], foo bar
+
+program define legacy_none_num
+    local varlist "opt ex none num max(1)"
+    parse "`*'"
+    assert "`varlist'" == ""
+end
+legacy_none_num
+
+program define legacy_num_ok
+    local varlist "req ex num max(1)"
+    parse "`*'"
+    assert "`varlist'" == "x"
+end
+legacy_num_ok x
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn svy_over_total_prop_ratio_multi_zero_denom_and_singleunit() {
+    let dir = std::env::temp_dir().join(format!("dodo_svy_review_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 20
+generate psu = ceil(_n / 2)
+generate s = 1 + (psu > 5)
+generate w = 1 + mod(_n, 3)
+generate g = mod(_n, 2)
+generate cat = mod(_n, 3)
+generate double y1 = _n * 1.5
+generate double x1 = 1 + mod(_n, 4)
+generate double y2 = _n * 0.5
+generate double x2 = 2
+generate double z0 = 0
+generate double fpc_v = 100
+
+svyset psu [pweight=w], strata(s) fpc(fpc_v)
+
+svy: mean y1, over(g)
+matrix rt = r(table)
+assert rowsof(rt) == 9
+assert colsof(rt) == 2
+
+svy: total y1, over(g)
+assert e(N_over) == 2
+assert colsof(e(b)) == 2
+assert abs(e(b)[1,1] + e(b)[1,2] - 0) > 10
+
+svy: proportion cat, over(g)
+assert e(N_over) == 2
+assert colsof(e(b)) == 6
+
+svy: ratio y1/x1 y2/x2
+assert colsof(e(b)) == 2
+assert e(b)[1,1] > 0
+assert e(b)[1,2] > 0
+
+svy: ratio y1/x1 (r2: y2/x2)
+assert colsof(e(b)) == 2
+
+svy: ratio y1/z0
+assert missing(e(b)[1,1])
+assert missing(sqrt(e(V)[1,1]))
+
+// Unweighted svy clears e(wtype) and e(wexp)
+svyset psu, strata(s)
+svy: mean y1
+assert "`e(wvar)'" == ""
+assert "`e(wtype)'" == ""
+assert "`e(wexp)'" == ""
+
+// Singleton stratum under default singleunit(missing) produces missing SE;
+// singleunit(certainty) produces 0 contribution; singleunit(centered/scaled) produce finite SE.
+clear
+set obs 6
+generate psu = _n
+generate s = cond(_n <= 4, 1, 2)
+replace psu = 1 in 1/2
+replace psu = 2 in 3/4
+replace psu = 3 in 5/6
+generate double y = _n * 2.0
+
+svyset psu, strata(s)
+svy: mean y
+assert missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(certainty)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(centered)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(scaled)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+
+svyset psu, strata(s) singleunit(certainty) dof(42)
+svy: mean y
+assert e(df_r) == 42
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn low_severity_review_fixes() {
+    let dir = std::env::temp_dir().join(format!("dodo_low_rev_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.options.allow_gui_noop = true;
+    interp.exec_snippet(r#"
+set tracedepth 5
+assert c(tracedepth) == 5
+quietly set_defaults trace
+assert c(tracedepth) == 32000
+capture set tracedepth 0
+assert _rc == 198
+
+local t1 : tsnorm s1.y, varname
+assert "`t1'" == "D.y"
+local t2 : tsnorm s.s.y, varname
+assert "`t2'" == "D2.y"
+local t3 : tsnorm s4.y, varname
+assert "`t3'" == "S4.y"
+
+local s = "é"
+local bl : strlen local s
+local ul : ustrlen local s
+assert `bl' == 2
+assert `ul' == 1
+local w = "日本"
+local dw : udstrlen local w
+assert `dw' == 4
+
+scalar myperm = 1
+local p : permname myperm
+assert "`p'" != "myperm"
+
+mata:
+class Foo {
+    matrix bar()
+}
+matrix Foo::bar() {
+    return((1, 2 \ 3, 4))
+}
+end
+mata: f = Foo(); st_matrix("MBAR", f.bar())
+assert MBAR[2,2] == 4
 "#).unwrap();
     fs::remove_dir_all(&dir).ok();
 }

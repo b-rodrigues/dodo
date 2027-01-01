@@ -274,7 +274,41 @@ impl Interpreter {
                 } else {
                     strip_quotes(rest.trim()).to_string()
                 };
-                Ok(text.chars().count().to_string())
+                let count = match func.to_ascii_lowercase().as_str() {
+                    "length" | "strlen" => text.len(),
+                    "ustrlen" => text.chars().count(),
+                    "udstrlen" => text
+                        .chars()
+                        .map(|ch| {
+                            let cp = ch as u32;
+                            // Combining marks (zero display width)
+                            if (0x0300..=0x036F).contains(&cp)
+                                || (0x1AB0..=0x1AFF).contains(&cp)
+                                || (0x1DC0..=0x1DFF).contains(&cp)
+                                || (0x20D0..=0x20FF).contains(&cp)
+                                || (0xFE20..=0xFE2F).contains(&cp)
+                            {
+                                0
+                            // East Asian Wide / Fullwidth / CJK / common emoji blocks (width 2)
+                            } else if (0x1100..=0x115F).contains(&cp)
+                                || (0x2E80..=0xA4CF).contains(&cp)
+                                || (0xAC00..=0xD7A3).contains(&cp)
+                                || (0xF900..=0xFAFF).contains(&cp)
+                                || (0xFE10..=0xFE6F).contains(&cp)
+                                || (0xFF01..=0xFF60).contains(&cp)
+                                || (0xFFE0..=0xFFE6).contains(&cp)
+                                || (0x1F300..=0x1FAFF).contains(&cp)
+                                || (0x20000..=0x3FFFD).contains(&cp)
+                            {
+                                2
+                            } else {
+                                1
+                            }
+                        })
+                        .sum(),
+                    _ => text.chars().count(),
+                };
+                Ok(count.to_string())
             }
             "subinstr" => {
                 let (main, options) = split_comma(rest.trim());
@@ -665,6 +699,8 @@ impl Interpreter {
                 }
                 let exists = |cand: &str, ds: Option<&Dataset>| -> bool {
                     ds.is_some_and(|d| d.variables.iter().any(|v| v.name == cand))
+                        || self.scalars.contains_key(cand)
+                        || self.matrices.contains_key(cand)
                 };
                 let ds_ref = self.dataset.as_ref();
                 if !exists(&base, ds_ref) {
@@ -836,7 +872,7 @@ impl Interpreter {
                 };
                 let mut l_cnt: i64 = 0;
                 let mut d_cnt: usize = 0;
-                let mut s_cnt: usize = 0;
+                let mut s_lags: Vec<usize> = Vec::new();
                 let bytes = op_raw.as_bytes();
                 let mut i = 0usize;
                 while i < bytes.len() {
@@ -860,7 +896,14 @@ impl Interpreter {
                         'L' => l_cnt += n,
                         'F' => l_cnt -= n,
                         'D' => d_cnt += n.max(0) as usize,
-                        'S' => s_cnt += n.max(0) as usize,
+                        'S' => {
+                            let lag = n.max(0) as usize;
+                            if lag == 1 {
+                                d_cnt += 1;
+                            } else if lag > 1 {
+                                s_lags.push(lag);
+                            }
+                        }
                         _ => return Ok(raw.to_string()),
                     }
                 }
@@ -882,11 +925,9 @@ impl Interpreter {
                         out.push_str(&d_cnt.to_string());
                     }
                 }
-                if s_cnt > 0 {
+                for lag in s_lags {
                     out.push('S');
-                    if s_cnt > 1 {
-                        out.push_str(&s_cnt.to_string());
-                    }
+                    out.push_str(&lag.to_string());
                 }
                 if let Some(vt) = var_tail {
                     if out.is_empty() {
@@ -1688,10 +1729,13 @@ impl Interpreter {
 
     pub(super) fn exec_stata5_parse(&mut self, rest: &str) -> Result<(), String> {
         let normalized = rest.replace("parse (", "parse(");
-        let (_, opts) = split_comma(&normalized);
+        let (main_part, opts) = split_comma(&normalized);
+        let mt = main_part.trim();
+        let main_is_quoted = (mt.starts_with('"') && mt.ends_with('"') && mt.len() >= 2)
+            || (mt.starts_with("`\"") && mt.ends_with("\"'") && mt.len() >= 4);
         let has_parse_opt = split_option_tokens(opts).iter().any(|o| {
             let l = o.to_ascii_lowercase();
-            l.starts_with("parse(") || l.starts_with("p(")
+            l.starts_with("parse(") || (main_is_quoted && l.starts_with("p("))
         });
         if has_parse_opt {
             return self.exec_tokenize(&normalized);
@@ -1713,6 +1757,21 @@ impl Interpreter {
                     || w.starts_with("max(")
             })
         });
+        let syntax_already_ran = varlist_spec
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty() && !is_vl_grammar)
+            || exp_spec.as_deref().is_some_and(|e| e.trim_start().starts_with('='))
+            || if_spec.as_deref().is_some_and(|s| {
+                let l = s.trim_start().to_ascii_lowercase();
+                l.starts_with("if ") || l.starts_with("if(")
+            })
+            || in_spec.as_deref().is_some_and(|s| {
+                s.trim_start().to_ascii_lowercase().starts_with("in ")
+            });
+        if syntax_already_ran {
+            return self.exec_tokenize(&normalized);
+        }
+
         let is_if_grammar = if_spec
             .as_deref()
             .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "req" | "opt"));
@@ -1730,16 +1789,32 @@ impl Interpreter {
             low.split_whitespace()
                 .any(|w| matches!(w, "fweight" | "aweight" | "pweight" | "iweight" | "fw" | "aw" | "pw" | "iw"))
         });
-        let has_options_grammar = options_spec.as_deref().is_some_and(|s| !s.trim().is_empty());
-
-        if !(is_vl_grammar
+        let has_other_grammar = is_vl_grammar
             || is_if_grammar
             || is_in_grammar
             || is_exp_grammar
             || is_using_grammar
-            || is_weight_grammar
-            || has_options_grammar)
-        {
+            || is_weight_grammar;
+        let has_options_grammar = options_spec.as_deref().is_some_and(|s| {
+            let t = s.trim();
+            if t.is_empty() {
+                return false;
+            }
+            if has_other_grammar {
+                return true;
+            }
+            // Only treat a standalone `local options` as Stata 5 option grammar when it
+            // looks like an option spec (contains uppercase abbrev chars, `*`, or a
+            // Stata option-argument type keyword inside parens).
+            let tl = t.to_ascii_lowercase();
+            t.contains('*')
+                || t.chars().any(|c| c.is_ascii_uppercase())
+                || ["(string", "(real", "(integer", "(numlist", "(varname", "(varlist"]
+                    .iter()
+                    .any(|kw| tl.contains(kw))
+        });
+
+        if !(has_other_grammar || has_options_grammar) {
             return self.exec_tokenize(&normalized);
         }
 
@@ -1756,9 +1831,11 @@ impl Interpreter {
                     mods.push(format!("min={v}"));
                 } else if let Some(v) = toks[i].strip_prefix("max(").and_then(|t| t.strip_suffix(')')) {
                     mods.push(format!("max={v}"));
-                } else if toks[i] == "numeric" || toks[i] == "string" {
-                    mods.push(toks[i].to_string());
-                } else if toks[i] == "default=none" {
+                } else if toks[i] == "numeric" || toks[i] == "num" {
+                    mods.push("numeric".to_string());
+                } else if toks[i] == "string" || toks[i] == "str" {
+                    mods.push("string".to_string());
+                } else if toks[i] == "default=none" || toks[i] == "none" {
                     mods.push("default=none".to_string());
                 }
                 i += 1;
