@@ -2964,6 +2964,30 @@ assert _se[2.g] == 0
 }
 
 #[test]
+fn twoway_same_var_for_y_and_x() {
+    let dir = std::env::temp_dir().join(format!("dodo_twoway_same_var_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+clear
+set obs 5
+gen x = _n
+gen y = _n + 1
+twoway (scatter x x), name(x, replace)
+graph combine x
+twoway (line x x)
+twoway (connected x x)
+twoway (rcap y x x)
+"#,
+        )
+        .unwrap();
+    assert!(interp.named_graphs.contains_key("x"));
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",

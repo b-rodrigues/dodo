@@ -563,7 +563,7 @@ impl Interpreter {
                 };
                 if let Some(kind) = ap_kind {
                     let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
-                    if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                    if let Ok(cols) = expand_varlist_columns_allow_dups(ds, &ap_vars) {
                         if cols.len() >= 2 {
                             let x_col = *cols.last().unwrap();
                             let mask = self.selected_mask(ds, &ap_quals)?;
@@ -1151,7 +1151,7 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let cols = expand_varlist_columns(ds, &var_str)?;
+            let cols = expand_varlist_columns_allow_dups(ds, &var_str)?;
             if kind == crate::graphics::PlotKind::RArea || kind == crate::graphics::PlotKind::RCap {
                 if cols.len() < 3 {
                     return Err(format!("twoway {} requires y1var y2var xvar", ptype_low));
@@ -1971,7 +1971,7 @@ impl Interpreter {
                 if let Some(kind) = ap_kind {
                     if let Some(ds) = self.dataset.as_ref() {
                         let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
-                        if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                        if let Ok(cols) = expand_varlist_columns_allow_dups(ds, &ap_vars) {
                             if cols.len() >= 2 {
                                 let x_col = *cols.last().unwrap();
                                 let mask = self.selected_mask(ds, &ap_quals)?;

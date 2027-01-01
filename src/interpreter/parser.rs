@@ -1433,6 +1433,38 @@ pub(super) fn expand_varlist_columns(dataset: &Dataset, text: &str) -> Result<Ve
     Ok(columns)
 }
 
+pub(super) fn expand_varlist_columns_allow_dups(
+    dataset: &Dataset,
+    text: &str,
+) -> Result<Vec<usize>, String> {
+    let mut columns = Vec::new();
+    for name in split_names(text) {
+        if name == "_all" || name == "*" {
+            columns.extend(0..dataset.variables.len());
+        } else if let Some((start_name, end_name)) = name.split_once('-') {
+            if !start_name.is_empty() && !end_name.is_empty() && !end_name.contains('-') {
+                let start_idx = dataset.column_index(start_name)?;
+                let end_idx = dataset.column_index(end_name)?;
+                if start_idx > end_idx {
+                    return Err(format!("variables out of order in varlist range: {name}"));
+                }
+                columns.extend(start_idx..=end_idx);
+            } else {
+                columns.push(dataset.column_index(&name)?);
+            }
+        } else if name.contains('*') || name.contains('?') {
+            for (index, variable) in dataset.variables.iter().enumerate() {
+                if wildcard_match(&name, &variable.name) {
+                    columns.push(index);
+                }
+            }
+        } else {
+            columns.push(dataset.column_index(&name)?);
+        }
+    }
+    Ok(columns)
+}
+
 #[derive(Default)]
 pub(super) struct EgenOptions {
     pub(super) by: Option<String>,
