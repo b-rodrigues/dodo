@@ -3035,6 +3035,166 @@ graph combine nonexistent
 }
 
 #[test]
+fn dasp_and_poverty_compatibility_issue39() {
+    let dir = std::env::temp_dir().join(format!("dodo_issue39_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp
+        .exec_snippet(
+            r#"
+// 1. svy: ratio (with and without over() and subpop()), verified against
+//    direct Taylor-linearized PSU scores.
+clear
+set obs 40
+gen psu = ceil(_n / 4)
+gen s = 1 + (psu > 6)
+gen w = 1 + mod(_n * 3, 5)
+gen double y = mod(_n * 7, 13) + _n / 10
+gen double x = 1 + mod(_n * 5, 7)
+gen g = 1 + (_n > 20)
+svyset psu [pweight = w], strata(s)
+
+svy: ratio y/x
+assert "`e(cmd)'" == "ratio"
+assert "`e(prefix)'" == "svy"
+assert "`e(wvar)'" == "w"
+assert "`e(wtype)'" == "pweight"
+assert "`e(wexp)'" == "= w"
+assert "`e(vce)'" == "linearized"
+assert e(N) == 40
+assert e(N_strata) == 2
+assert e(N_psu) == 10
+assert e(df_r) == 8
+scalar r_est = e(b)[1,1]
+scalar r_se = sqrt(e(V)[1,1])
+assert abs(r_est - _b[_ratio_1]) < 1e-12
+assert abs(r_se - _se[_ratio_1]) < 1e-12
+
+// Verify ratio point estimate against svy: total y and svy: total x.
+qui svy: total y
+scalar ty = e(b)[1,1]
+qui svy: total x
+scalar tx = e(b)[1,1]
+assert abs(r_est - ty / tx) < 1e-10
+
+// Verify ratio with named spec, over(), and subpop().
+svy: ratio (myrat: y/x), over(g)
+assert colsof(e(b)) == 2
+assert "`e(over)'" == "g"
+assert e(N_over) == 2
+assert "`e(namelist)'" == "myrat"
+assert abs(e(V)[1,2] - e(V)[2,1]) < 1e-12
+scalar rg2 = e(b)[1,2]
+
+svy, subpop(if g == 2): ratio (myrat: y/x)
+assert colsof(e(b)) == 1
+assert abs(e(b)[1,1] - rg2) < 1e-10
+assert e(N_sub) == 20
+
+// 2. set tracedepth and c(tracedepth)
+set tracedepth 5
+assert c(tracedepth) == 5
+set traceexpand on
+set tracesep off
+set traceindent on
+set tracenumber on
+set tracehilite "hello"
+
+// 3. Extended macro functions (data label, label maxlength, permname,
+//    constraint, sysdir, adosubdir, all, properties, colnumb, tsnorm, list scope)
+label data "Synthetic poverty survey"
+local dlabel : data label
+assert "`dlabel'" == "Synthetic poverty survey"
+label define grplbl 1 "Rural" 2 "Urban area"
+label values g grplbl
+local ml1 : label grplbl maxlength
+local ml2 : label (g) maxlength
+assert `ml1' == 10
+assert `ml2' == 10
+local ml3 : la grplbl 1
+assert "`ml3'" == "Rural"
+local pn : permname y
+assert "`pn'" == "y1"
+local pn8 : permname verylongvarnamehere, length(8)
+assert "`pn8'" == "verylong"
+constraint define 1 x = 0
+local c1 : constraint 1
+assert "`c1'" != ""
+local cdir : constraint dir
+assert "`cdir'" == "1"
+local adir : adosubdir "ifgt.ado"
+assert "`adir'" == "i"
+local sdir : sysdir PLUS
+assert "`sdir'" != ""
+local prop : properties regress
+assert strpos("`prop'", "svyr") > 0
+global DODO_TEST_G1 "abc"
+local ag : all globals "DODO_TEST_*"
+assert "`ag'" == "DODO_TEST_G1"
+scalar dodo_s1 = 42
+scalar dodo_s2 = "hi"
+local ans : all numeric scalars "dodo_s*"
+local ass : all string scalars "dodo_s*"
+assert "`ans'" == "dodo_s1"
+assert "`ass'" == "dodo_s2"
+matrix M = (1, 2 \ 3, 4)
+matrix colnames M = c1 c2
+matrix rownames M = r1 r2
+local cn : colnumb M c2
+local rn : rownumb M r2
+assert `cn' == 2
+assert `rn' == 2
+local ts1 : tsnorm l.ldl.y, varname
+assert "`ts1'" == "L3D.y"
+local ulen : ustrlen local dlabel
+assert `ulen' == 24
+local la "a b a c"
+local lb "c b a"
+local lu : list uniq local la
+assert "`lu'" == "a b c"
+local lpos : list posof "c" in local lu
+assert `lpos' == 3
+local leq : list lu == lb
+local leq_strict : list lu === lb
+assert `leq' == 1
+assert `leq_strict' == 0
+assert `: isalias y' == 0
+
+// 4. Single-line prefixed `if` (povdeco, bygroup() pattern)
+capture unknown_cmd_xyz
+qui if _rc != 0 local caught_rc = 1
+assert "`caught_rc'" == "1"
+qui if 1 == 1 display "hidden"
+qui if 1 == 0 if 1 == 1 local should_not = 1
+assert "`should_not'" == ""
+
+// 5. Stata 5 `parse` command syntax parsing (poverty.ado pattern)
+capture program drop my_pov_test
+program define my_pov_test, rclass
+    version 5.0
+    local varlist "req ex min(1) max(1)"
+    loc if "opt"
+    loc in "opt"
+    loc weight "fweight aweight"
+    loc options "Line(real -1) All"
+    parse "`*'"
+    return local varlist "`varlist'"
+    return local line "`line'"
+    return local all "`all'"
+    return local weight "`weight'"
+    return local if "`if'"
+end
+my_pov_test y if g == 1, line(5.5) all
+assert "`r(varlist)'" == "y"
+assert abs(`r(line)' - 5.5) < 1e-10
+assert "`r(all)'" == "all"
+"#,
+        )
+        .unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn wave8_stata_and_mata_parity_features() {
     let dir = std::env::temp_dir().join(format!(
         "dodo-wave8-parity-{}-{}",

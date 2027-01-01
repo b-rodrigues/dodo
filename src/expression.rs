@@ -79,6 +79,8 @@ pub struct EvalEnv<'a> {
     pub logtype: &'a str,
     /// Whether default log open/close banners are shown (`c(logmsg)`).
     pub logmsg: bool,
+    /// Current trace depth set by `set tracedepth` (`c(tracedepth)`).
+    pub tracedepth: usize,
 }
 
 impl<'a> EvalEnv<'a> {
@@ -132,6 +134,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -185,6 +188,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -246,6 +250,7 @@ impl<'a> EvalEnv<'a> {
             linesize: 80,
             logtype: "smcl",
             logmsg: true,
+            tracedepth: 32000,
         }
     }
 
@@ -1799,6 +1804,7 @@ fn eval_expr(expr: &Expr, env: &EvalEnv<'_>) -> Result<Cell, String> {
                 "linesize" => Ok(Cell::Number(env.linesize as f64)),
                 "logtype" => Ok(Cell::String(env.logtype.to_string())),
                 "logmsg" => Ok(Cell::String(if env.logmsg { "on" } else { "off" }.to_string())),
+                "tracedepth" => Ok(Cell::Number(env.tracedepth as f64)),
                 "processors" | "processors_max" | "processors_lic" | "processors_mach" => {
                     Ok(Cell::Number(1.0))
                 }

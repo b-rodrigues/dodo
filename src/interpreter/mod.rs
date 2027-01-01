@@ -615,6 +615,7 @@ pub struct Interpreter {
     more_on: bool,
     pagesize: usize,
     linesize: usize,
+    tracedepth: usize,
     httpproxy: bool,
     httpproxyhost: String,
     httpproxyport: u16,
@@ -853,6 +854,7 @@ impl Interpreter {
             more_on: false,
             pagesize: 24,
             linesize: 80,
+            tracedepth: 32000,
             httpproxy: false,
             httpproxyhost: String::new(),
             httpproxyport: 8080,
@@ -3597,9 +3599,43 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "parse" => {
-                let normalized = rest.replace("parse (", "parse(");
-                self.exec_tokenize(&normalized)?;
+                self.exec_stata5_parse(rest)?;
                 Ok(Flow::Normal)
+            }
+            "if" => {
+                let if_line = format!("if {rest}");
+                if let Some((cond, cmd)) = split_single_line_if(&if_line) {
+                    let mut inner = Stmt::Command(cmd);
+                    let mut stack = vec![cond];
+                    while let Stmt::Command(ref c) = inner {
+                        if strip_if_prefix(c).is_some() && split_single_line_if(c).is_some() {
+                            let (c2, cmd2) = split_single_line_if(c).unwrap();
+                            stack.push(c2);
+                            inner = Stmt::Command(cmd2);
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut cur = inner;
+                    while let Some(c_cond) = stack.pop() {
+                        cur = Stmt::If {
+                            condition: c_cond,
+                            then_body: vec![cur],
+                            else_body: Vec::new(),
+                        };
+                    }
+                    if quiet {
+                        let saved_quiet = self.options.quiet;
+                        self.options.quiet = true;
+                        let res = self.exec_block(std::slice::from_ref(&cur));
+                        self.options.quiet = saved_quiet;
+                        res
+                    } else {
+                        self.exec_block(std::slice::from_ref(&cur))
+                    }
+                } else {
+                    Err(rc_err(198, format!("invalid if syntax: {if_line}")))
+                }
             }
             "_get_diopts" => {
                 self.exec_get_diopts(rest)?;
@@ -6181,6 +6217,7 @@ impl Interpreter {
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.linesize = self.linesize;
+        env.tracedepth = self.tracedepth;
         env.logtype = self.default_logtype.as_str();
         env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
@@ -6294,6 +6331,7 @@ impl Interpreter {
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.linesize = self.linesize;
+        env.tracedepth = self.tracedepth;
         env.logtype = self.default_logtype.as_str();
         env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
@@ -6547,6 +6585,7 @@ impl Interpreter {
         if !quiet {
             match topic.as_str() {
                 "trace" => {
+                    self.tracedepth = 32000;
                     println!("-> set trace off");
                     println!("-> set tracedepth 32000");
                     println!("-> set traceexpand on");
@@ -7343,9 +7382,20 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "trace" | "mem" | "memory"
+            "trace" | "traceexpand" | "tracesep" | "traceindent" | "tracenumber"
+            | "tracehilite" | "mem" | "memory"
             | "rmsg" | "segmentsize" | "sortseed" | "scheme"
             | "processors" | "processor" | "graphics" | "gr" => {
+                Ok(())
+            }
+            "tracedepth" => {
+                let depth = value.trim().parse::<usize>().map_err(|_| {
+                    rc_err(198, format!("invalid tracedepth '{value}'"))
+                })?;
+                if depth > 32000 {
+                    return Err(rc_err(198, format!("tracedepth must be between 0 and 32000")));
+                }
+                self.tracedepth = depth;
                 Ok(())
             }
             "varabbrev" => {

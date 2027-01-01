@@ -712,6 +712,49 @@ fn parse_statements_inner(
                 continue;
             }
         }
+        // Single-line prefixed `if`, e.g. `qui if _rc levels ...` or `cap noi if x==1 di "hi"`.
+        if !line.ends_with('{') {
+            if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {
+                if strip_if_prefix(&inner_line).is_some() {
+                    if let Some((cond, cmd)) = split_single_line_if(&inner_line) {
+                        *index += 1;
+                        let else_body = parse_else_chain(lines, index, depth + 1)?;
+                        let mut inner = Stmt::Command(cmd);
+                        let mut stack = vec![cond];
+                        while let Stmt::Command(ref c) = inner {
+                            if strip_if_prefix(c).is_some()
+                                && split_single_line_if(c).is_some()
+                            {
+                                let (c2, cmd2) = split_single_line_if(c).unwrap();
+                                stack.push(c2);
+                                inner = Stmt::Command(cmd2);
+                            } else {
+                                break;
+                            }
+                        }
+                        let mut cur = inner;
+                        while let Some(c_cond) = stack.pop() {
+                            let eb = if stack.is_empty() {
+                                else_body.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            cur = Stmt::If {
+                                condition: c_cond,
+                                then_body: vec![cur],
+                                else_body: eb,
+                            };
+                        }
+                        statements.push(Stmt::PrefixBlock {
+                            capture,
+                            quiet,
+                            body: vec![cur],
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
         if let Some(after_else) = line.strip_prefix("else").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim_start) {
             if strip_if_prefix(after_else).is_some() && line.ends_with('{') {
                 let nested_line = after_else.to_string();

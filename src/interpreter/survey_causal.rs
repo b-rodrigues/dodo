@@ -975,11 +975,27 @@ impl Interpreter {
                     | "mixed"
                     | "xtmixed"
                     | "menl"
+                    | "ratio"
             ) {
                 ("", t)
             } else {
-                match t.split_once(':') {
-                    Some((lhs, rhs)) => (lhs.trim(), rhs.trim()),
+                // Find the prefix separator `:` outside parentheses (so `myrat: y/x` inside
+                // `ratio (myrat: y/x)` is not mistaken for the svy prefix colon).
+                let mut depth = 0usize;
+                let mut colon_pos = None;
+                for (i, ch) in t.char_indices() {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => depth = depth.saturating_sub(1),
+                        ':' if depth == 0 => {
+                            colon_pos = Some(i);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                match colon_pos {
+                    Some(i) => (t[..i].trim(), t[i + 1..].trim()),
                     None => ("", t),
                 }
             }
@@ -1907,9 +1923,525 @@ impl Interpreter {
             }
             self.e_results = e_map;
             Ok(())
+        } else if low == "ratio" {
+            let (main, opts) = split_comma(subrest);
+            let (specs_raw, qualifiers) = split_qualifiers(main)?;
+            let mut over_spec: Option<String> = None;
+            let mut level = self.default_level;
+            let mut noheader = false;
+            let mut nolegend = false;
+            let mut nolabel = false;
+            let prefix_opts = prefix_part.split_once(',').map(|(_, o)| o).unwrap_or("");
+            let tokens = split_option_tokens(opts);
+            for opt in split_option_tokens(prefix_opts).into_iter().chain(tokens) {
+                let name = opt.split('(').next().unwrap_or("").trim().to_ascii_lowercase();
+                if name == "over" {
+                    if over_spec.is_some() {
+                        return Err(rc_err(198, "option over() not allowed more than once"));
+                    }
+                    over_spec = Some(parse_paren_option(&opt, &["over"]).ok_or_else(|| {
+                        rc_err(198, "over() requires a list of variables")
+                    })?);
+                } else if let Some(inner) = parse_paren_option(&opt, &["level"]) {
+                    level = inner.trim().parse::<f64>().map_err(|_| {
+                        rc_err(198, format!("invalid level({inner})"))
+                    })?;
+                    if !(level > 0.0 && level < 100.0) {
+                        return Err(rc_err(198, format!("invalid level({inner})")));
+                    }
+                } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
+                    noheader = true;
+                    nolegend = true;
+                } else if opt.eq_ignore_ascii_case("nolegend") || opt.eq_ignore_ascii_case("noleg") {
+                    nolegend = true;
+                } else if opt.eq_ignore_ascii_case("nolabel") {
+                    nolabel = true;
+                }
+            }
+
+            let trimmed = specs_raw.trim();
+            if trimmed.is_empty() {
+                return Err(rc_err(100, "ratio requires at least one numerator/denominator pair"));
+            }
+            let raw_items: Vec<String> = if trimmed.starts_with('(') {
+                split_parenthesized_exprs(trimmed)?
+            } else {
+                vec![trimmed.to_string()]
+            };
+            let mut specs: Vec<(String, String, String)> = Vec::new();
+            for (idx, item) in raw_items.iter().enumerate() {
+                let (name, expr) = if let Some((nm, rhs)) = item.split_once(':') {
+                    (nm.trim().to_string(), rhs.trim().to_string())
+                } else {
+                    (format!("_ratio_{}", idx + 1), item.trim().to_string())
+                };
+                let (num, den) = if let Some((n, d)) = expr.split_once('/') {
+                    (n.trim().to_string(), d.trim().to_string())
+                } else {
+                    let parts = split_names(&expr);
+                    if parts.len() != 2 {
+                        return Err(rc_err(198, format!("invalid ratio specification: {item}")));
+                    }
+                    (parts[0].clone(), parts[1].clone())
+                };
+                specs.push((name, num, den));
+            }
+            if specs.is_empty() {
+                return Err(rc_err(100, "ratio requires at least one numerator/denominator pair"));
+            }
+
+            let (
+                param_names,
+                ests,
+                ses,
+                cov_flat,
+                n_obs,
+                n_strata,
+                n_psu,
+                pop_size,
+                n_sub,
+                n_subpop,
+                over_vars,
+                n_over,
+                legend_items,
+                display_labels,
+            ) = {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut spec_cols: Vec<(String, usize, usize, String, String)> = Vec::new();
+                for (name, num, den) in &specs {
+                    let nc = ds.column_index(num)?;
+                    let dc = ds.column_index(den)?;
+                    spec_cols.push((
+                        name.clone(),
+                        nc,
+                        dc,
+                        ds.variables[nc].name.clone(),
+                        ds.variables[dc].name.clone(),
+                    ));
+                }
+                let over_cols: Vec<usize> = match &over_spec {
+                    Some(spec) => expand_varlist_columns(ds, spec)?,
+                    None => Vec::new(),
+                };
+                if over_spec.is_some() && over_cols.is_empty() {
+                    return Err(rc_err(100, "varlist required"));
+                }
+                let mut mask = self.selected_mask(ds, &qualifiers)?;
+                let sm = compute_subpop(self, ds, &mut mask)?;
+                let psu_col = match design.psu.as_deref() {
+                    Some(v) if v != "_n" => Some(ds.column_index(v)?),
+                    _ => None,
+                };
+                let strata_col = match design.strata.as_deref() {
+                    Some(v) => Some(ds.column_index(v)?),
+                    None => None,
+                };
+                let pw_col = match eff_pw_ref {
+                    Some(v) => Some(ds.column_index(v)?),
+                    None => None,
+                };
+
+                let mut rows_idx = Vec::new();
+                let mut ws = Vec::new();
+                let mut in_sub_v = Vec::new();
+                for (r, &sel) in mask.iter().enumerate() {
+                    if !sel {
+                        continue;
+                    }
+                    let is_sub = sm.as_ref().map(|m| m[r]).unwrap_or(true);
+                    if !over_cols.is_empty() {
+                        if over_cols.iter().any(|&c| {
+                            ds.rows[r][c].is_missing()
+                                || matches!(&ds.rows[r][c], Cell::String(v) if v.is_empty())
+                        }) {
+                            continue;
+                        }
+                        for &c in &over_cols {
+                            match ds.rows[r][c].as_number() {
+                                Some(v) if v >= 0.0 && v.fract() == 0.0 => {}
+                                Some(_) => {
+                                    return Err(rc_err(
+                                        459,
+                                        format!(
+                                            "{} must contain nonnegative integer values in over()",
+                                            ds.variables[c].name
+                                        ),
+                                    ))
+                                }
+                                None => {
+                                    return Err(rc_err(
+                                        109,
+                                        format!(
+                                            "{}: over() requires numeric variables",
+                                            ds.variables[c].name
+                                        ),
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                    if is_sub
+                        && !spec_cols.iter().all(|&(_, nc, dc, _, _)| {
+                            ds.rows[r][nc].as_number().is_some()
+                                && ds.rows[r][dc].as_number().is_some()
+                        })
+                    {
+                        continue;
+                    }
+                    let w = if let Some(wc) = pw_col {
+                        match ds.rows[r][wc].as_number() {
+                            Some(x) if x >= 0.0 => x,
+                            _ => continue,
+                        }
+                    } else {
+                        1.0
+                    };
+                    if let Some(sc) = strata_col {
+                        if ds.rows[r][sc].is_missing() {
+                            continue;
+                        }
+                    }
+                    if let Some(pc) = psu_col {
+                        if ds.rows[r][pc].is_missing() {
+                            continue;
+                        }
+                    }
+                    rows_idx.push(r);
+                    ws.push(w);
+                    in_sub_v.push(is_sub);
+                }
+                if rows_idx.is_empty() {
+                    return Err(rc_err(2000, "no observations"));
+                }
+                let pop: f64 = ws.iter().sum();
+                let sub_n = in_sub_v.iter().filter(|&&b| b).count();
+                let sub_pop: f64 = rows_idx
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| in_sub_v[i])
+                    .map(|(i, _)| ws[i])
+                    .sum();
+                if sub_n == 0 || sub_pop <= 0.0 {
+                    return Err(rc_err(2000, "no observations in subpopulation"));
+                }
+
+                // Index strata and PSUs for joint Taylor-linearized covariance.
+                let mut stratum_ids: HashMap<String, usize> = HashMap::new();
+                let mut psu_ids: HashMap<(usize, String), usize> = HashMap::new();
+                let mut strata_members: Vec<Vec<usize>> = Vec::new();
+                let mut row_psu = Vec::with_capacity(rows_idx.len());
+                for &r in &rows_idx {
+                    let sk = strata_col
+                        .map(|sc| crate::regression::cell_key_string(&ds.rows[r][sc]))
+                        .unwrap_or_else(|| "1".to_string());
+                    let pk = psu_col
+                        .map(|pc| crate::regression::cell_key_string(&ds.rows[r][pc]))
+                        .unwrap_or_else(|| r.to_string());
+                    let next_s = stratum_ids.len();
+                    let sid = *stratum_ids.entry(sk).or_insert(next_s);
+                    if sid == strata_members.len() {
+                        strata_members.push(Vec::new());
+                    }
+                    let next_p = psu_ids.len();
+                    let pid = *psu_ids.entry((sid, pk)).or_insert(next_p);
+                    if pid == next_p {
+                        strata_members[sid].push(pid);
+                    }
+                    row_psu.push(pid);
+                }
+                let n_st = strata_members.len();
+                let n_p = psu_ids.len();
+
+                let over_vnames: Vec<String> =
+                    over_cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+                let mut groups: Vec<Option<usize>> = Vec::new();
+                let mut assignment: Vec<Option<usize>> = Vec::with_capacity(rows_idx.len());
+                if over_cols.is_empty() {
+                    groups.push(None);
+                    for &is_s in &in_sub_v {
+                        assignment.push(if is_s { Some(0) } else { None });
+                    }
+                } else {
+                    let mut group_map: HashMap<String, usize> = HashMap::new();
+                    let mut group_rows: Vec<usize> = Vec::new();
+                    let mut keys = Vec::with_capacity(rows_idx.len());
+                    for (i, &r) in rows_idx.iter().enumerate() {
+                        let key = svy_over_key(ds, r, &over_cols);
+                        if in_sub_v[i] && !group_map.contains_key(&key) {
+                            group_map.insert(key.clone(), group_rows.len());
+                            group_rows.push(r);
+                        }
+                        keys.push(key);
+                    }
+                    if group_rows.is_empty() {
+                        return Err(rc_err(2000, "no observations"));
+                    }
+                    group_rows.sort_by(|&a, &b| {
+                        for &c in &over_cols {
+                            let ord = crate::dataset::compare_cells(&ds.rows[a][c], &ds.rows[b][c]);
+                            if ord != std::cmp::Ordering::Equal {
+                                return ord;
+                            }
+                        }
+                        std::cmp::Ordering::Equal
+                    });
+                    for (g, &r) in group_rows.iter().enumerate() {
+                        group_map.insert(svy_over_key(ds, r, &over_cols), g);
+                    }
+                    for (i, key) in keys.iter().enumerate() {
+                        assignment.push(if in_sub_v[i] {
+                            group_map.get(key).copied()
+                        } else {
+                            None
+                        });
+                    }
+                    groups = group_rows.into_iter().map(Some).collect();
+                }
+
+                let mut names = Vec::new();
+                let mut ests = Vec::new();
+                let mut ses = Vec::new();
+                let mut display_labels = Vec::new();
+                let mut centered: Vec<Vec<f64>> = Vec::new();
+
+                for (sname, nc, dc, _, _) in &spec_cols {
+                    for (g, gr_opt) in groups.iter().enumerate() {
+                        let mut sum_y = 0.0;
+                        let mut sum_x = 0.0;
+                        for (i, &r) in rows_idx.iter().enumerate() {
+                            if assignment[i] == Some(g) {
+                                let y = ds.rows[r][*nc].as_number().unwrap();
+                                let x = ds.rows[r][*dc].as_number().unwrap();
+                                sum_y += ws[i] * y;
+                                sum_x += ws[i] * x;
+                            }
+                        }
+                        let r_hat = if sum_x.abs() > 0.0 {
+                            sum_y / sum_x
+                        } else {
+                            f64::NAN
+                        };
+                        let mut agg = vec![0.0; n_p];
+                        if sum_x.abs() > 0.0 && r_hat.is_finite() {
+                            for (i, &r) in rows_idx.iter().enumerate() {
+                                if assignment[i] == Some(g) {
+                                    let y = ds.rows[r][*nc].as_number().unwrap();
+                                    let x = ds.rows[r][*dc].as_number().unwrap();
+                                    agg[row_psu[i]] += ws[i] * (y - r_hat * x) / sum_x;
+                                }
+                            }
+                        }
+                        for members in &strata_members {
+                            if members.len() < 2 {
+                                for &pid in members {
+                                    agg[pid] = 0.0;
+                                }
+                                continue;
+                            }
+                            let nh = members.len() as f64;
+                            let avg = members.iter().map(|&pid| agg[pid]).sum::<f64>() / nh;
+                            let scale = (nh / (nh - 1.0)).sqrt();
+                            for &pid in members {
+                                agg[pid] = (agg[pid] - avg) * scale;
+                            }
+                        }
+                        let (pname, dlbl) = if let Some(gr) = gr_opt {
+                            let levels: Vec<String> = over_cols
+                                .iter()
+                                .map(|&oc| crate::regression::cell_key_string(&ds.rows[*gr][oc]))
+                                .collect();
+                            let level_names: Vec<String> = levels
+                                .iter()
+                                .zip(&over_vnames)
+                                .map(|(l, v)| format!("{l}.{v}"))
+                                .collect();
+                            let display: Vec<String> = levels
+                                .iter()
+                                .zip(&over_vnames)
+                                .map(|(l, v)| {
+                                    if nolabel {
+                                        l.clone()
+                                    } else {
+                                        coef_table::lookup_value_label(Some(ds), v, l)
+                                            .unwrap_or_else(|| l.clone())
+                                    }
+                                })
+                                .collect();
+                            let pn = format!("{sname}@{}", level_names.join("#"));
+                            let dl = format!("{sname}@{}", display.join("#"));
+                            (pn, dl)
+                        } else {
+                            (sname.clone(), sname.clone())
+                        };
+                        let se = agg.iter().map(|z| z * z).sum::<f64>().max(0.0).sqrt();
+                        names.push(pname);
+                        display_labels.push(dlbl);
+                        ests.push(r_hat);
+                        ses.push(se);
+                        centered.push(agg);
+                    }
+                }
+                let k = centered.len();
+                let mut cov = vec![0.0; k * k];
+                for a in 0..k {
+                    for b in a..k {
+                        let cval: f64 = centered[a]
+                            .iter()
+                            .zip(&centered[b])
+                            .map(|(x, y)| x * y)
+                            .sum();
+                        cov[a * k + b] = cval;
+                        cov[b * k + a] = cval;
+                    }
+                }
+                let legend: Vec<(String, String, String)> = spec_cols
+                    .iter()
+                    .map(|(s, _, _, nn, dn)| (s.clone(), nn.clone(), dn.clone()))
+                    .collect();
+                (
+                    names,
+                    ests,
+                    ses,
+                    cov,
+                    rows_idx.len(),
+                    n_st,
+                    n_p,
+                    pop,
+                    sub_n,
+                    sub_pop,
+                    over_vnames,
+                    groups.len(),
+                    legend,
+                    display_labels,
+                )
+            };
+
+            let k = param_names.len();
+            let df_r = n_psu.saturating_sub(n_strata).max(1) as f64;
+            let tcrit = crate::regression::t_inv_cdf(0.5 + level / 200.0, df_r);
+            if !quiet {
+                if !noheader {
+                    println!(
+                        "Survey: Ratio estimation   Strata = {n_strata}, PSUs = {n_psu}, Obs = {n_obs}, Pop = {pop_size:.0}"
+                    );
+                    println!("Design df = {df_r}");
+                }
+                if !nolegend {
+                    for (sname, nn, dn) in &legend_items {
+                        println!("{sname:>14}: {nn}/{dn}");
+                    }
+                }
+                let width = display_labels
+                    .iter()
+                    .map(|l| l.chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .max(12);
+                println!("{:>width$}   {:>10}  {:>10}", "", "", "Linearized");
+                println!(
+                    "{:>width$}   {:>10}  {:>10}     [{level:.0}% conf. interval]",
+                    "", "Ratio", "Std. err."
+                );
+                println!("{}+{}", "-".repeat(width + 1), "-".repeat(58));
+                for i in 0..k {
+                    let est = ests[i];
+                    let se = ses[i];
+                    println!(
+                        "{:>width$}   {:>10}  {:>10}  {:>12}  {:>12}",
+                        display_labels[i],
+                        coef_table::fmt_g(est, 9),
+                        coef_table::fmt_g(se, 9),
+                        coef_table::fmt_g(est - tcrit * se, 9),
+                        coef_table::fmt_g(est + tcrit * se, 9),
+                    );
+                }
+            }
+            let mut bmap = HashMap::new();
+            let mut semap = HashMap::new();
+            let mut rt_data = vec![f64::NAN; 6 * k];
+            for i in 0..k {
+                let b = ests[i];
+                let se = ses[i];
+                bmap.insert(param_names[i].clone(), b);
+                semap.insert(param_names[i].clone(), se);
+                let t = if se.is_finite() && se > 0.0 {
+                    b / se
+                } else {
+                    f64::NAN
+                };
+                let p = if t.is_finite() {
+                    crate::regression::t_two_sided_p(t.abs(), df_r)
+                } else {
+                    f64::NAN
+                };
+                let lb = if se.is_finite() { b - tcrit * se } else { f64::NAN };
+                let ub = if se.is_finite() { b + tcrit * se } else { f64::NAN };
+                rt_data[i] = b;
+                rt_data[k + i] = se;
+                rt_data[2 * k + i] = t;
+                rt_data[3 * k + i] = p;
+                rt_data[4 * k + i] = lb;
+                rt_data[5 * k + i] = ub;
+            }
+            self.b_coefs = Some(bmap);
+            self.se_coefs = Some(semap);
+            self.last_regression = None;
+            let mut b_mat = StataMatrix::new(1, k, ests);
+            b_mat.row_names = vec!["y1".to_string()];
+            b_mat.col_names = param_names.clone();
+            let mut v_mat = StataMatrix::new(k, k, cov_flat);
+            v_mat.row_names = param_names.clone();
+            v_mat.col_names = param_names.clone();
+            let mut r_table = StataMatrix::new(6, k, rt_data);
+            r_table.row_names = vec![
+                "b".to_string(),
+                "se".to_string(),
+                "t".to_string(),
+                "pvalue".to_string(),
+                "ll".to_string(),
+                "ul".to_string(),
+            ];
+            r_table.col_names = param_names;
+            self.e_matrices.clear();
+            self.e_matrices.insert("b".to_string(), b_mat);
+            self.e_matrices.insert("V".to_string(), v_mat);
+            self.r_matrices.insert("table".to_string(), r_table);
+            let mut e_map = HashMap::new();
+            e_map.insert("cmd".to_string(), Cell::String("ratio".to_string()));
+            e_map.insert("prefix".to_string(), Cell::String("svy".to_string()));
+            e_map.insert("vce".to_string(), Cell::String("linearized".to_string()));
+            e_map.insert("vcetype".to_string(), Cell::String("Linearized".to_string()));
+            e_map.insert(
+                "namelist".to_string(),
+                Cell::String(
+                    legend_items
+                        .iter()
+                        .map(|(s, _, _)| s.clone())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            );
+            e_map.insert("N".to_string(), Cell::Number(n_obs as f64));
+            e_map.insert("N_strata".to_string(), Cell::Number(n_strata as f64));
+            e_map.insert("N_psu".to_string(), Cell::Number(n_psu as f64));
+            e_map.insert("N_pop".to_string(), Cell::Number(pop_size));
+            e_map.insert("df_r".to_string(), Cell::Number(df_r));
+            if subpop_expr.is_some() {
+                e_map.insert("N_sub".to_string(), Cell::Number(n_sub as f64));
+                e_map.insert("N_subpop".to_string(), Cell::Number(n_subpop));
+            }
+            if over_spec.is_some() {
+                e_map.insert("over".to_string(), Cell::String(over_vars.join(" ")));
+                e_map.insert("N_over".to_string(), Cell::Number(n_over as f64));
+            }
+            self.e_results = e_map;
+            Ok(())
         } else {
             Err(format!(
-                "svy: {subcmd} is not implemented (supported: regress, logit, logistic, probit, poisson, mean, total, proportion)"
+                "svy: {subcmd} is not implemented (supported: regress, logit, logistic, probit, poisson, mean, total, proportion, ratio)"
             ))
         }
         })();
