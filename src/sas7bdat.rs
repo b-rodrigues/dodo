@@ -32,7 +32,7 @@ fn is_valid_stata_name(name: &str) -> bool {
     chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-fn sanitize_var_name(raw: &str, used: &mut Vec<String>) -> (String, bool) {
+fn sanitize_var_name(raw: &str, used: &mut Vec<String>, reserved: &[String]) -> (String, bool) {
     let trimmed = raw.trim();
     if is_valid_stata_name(trimmed) && !used.iter().any(|u| u.eq_ignore_ascii_case(trimmed)) {
         used.push(trimmed.to_string());
@@ -41,7 +41,9 @@ fn sanitize_var_name(raw: &str, used: &mut Vec<String>) -> (String, bool) {
     let mut idx = 1usize;
     loop {
         let cand = format!("v{idx}");
-        if !used.iter().any(|u| u.eq_ignore_ascii_case(&cand)) {
+        if !used.iter().any(|u| u.eq_ignore_ascii_case(&cand))
+            && !reserved.iter().any(|r| r.eq_ignore_ascii_case(&cand))
+        {
             used.push(cand.clone());
             return (cand, true);
         }
@@ -242,6 +244,11 @@ pub fn read_sas7bdat_file(
     let mut variables = Vec::with_capacity(n_cols);
     let mut logical_types = Vec::with_capacity(n_cols);
     let mut used_names = Vec::with_capacity(n_cols);
+    let reserved_names: Vec<String> = sas_cols
+        .iter()
+        .map(|col| col.name.trim().to_string())
+        .filter(|name| is_valid_stata_name(name))
+        .collect();
 
     for (c, col) in sas_cols.iter().enumerate() {
         let raw_name = if col.name.trim().is_empty() {
@@ -249,7 +256,7 @@ pub fn read_sas7bdat_file(
         } else {
             col.name.trim().to_string()
         };
-        let (vname, renamed) = sanitize_var_name(&raw_name, &mut used_names);
+        let (vname, renamed) = sanitize_var_name(&raw_name, &mut used_names, &reserved_names);
         if renamed {
             characteristics.push(make_characteristic(
                 CharacteristicTarget::Variable(vname.clone()),
@@ -474,5 +481,17 @@ mod tests {
         assert_eq!(match_catalog_label(Some("yesno8."), &cmap), "yesno_lbl");
         assert_eq!(match_catalog_label(Some("FMT8."), &cmap), "fmt8_lbl");
         assert_eq!(match_catalog_label(Some("OTHER."), &cmap), "");
+    }
+
+    #[test]
+    fn sanitize_var_name_avoids_later_valid_v_columns() {
+        let reserved = vec!["v1".to_string()];
+        let mut used = Vec::new();
+        let (n1, r1) = sanitize_var_name("bad-name", &mut used, &reserved);
+        let (n2, r2) = sanitize_var_name("v1", &mut used, &reserved);
+        assert_eq!(n1, "v2");
+        assert!(r1);
+        assert_eq!(n2, "v1");
+        assert!(!r2);
     }
 }

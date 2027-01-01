@@ -1905,12 +1905,30 @@ impl Interpreter {
             };
         }
 
-        // Remove the Stata 5 grammar locals so stale spec text cannot leak.
-        for key in ["varlist", "if", "in", "weight", "exp", "using", "options"] {
-            self.locals.remove(key);
+        // Remove only the Stata 5 grammar locals that matched so non-grammar locals survive.
+        if is_vl_grammar {
+            self.locals.remove("varlist");
+        }
+        if is_if_grammar {
+            self.locals.remove("if");
+        }
+        if is_in_grammar {
+            self.locals.remove("in");
+        }
+        if is_weight_grammar {
+            self.locals.remove("weight");
+        }
+        if is_exp_grammar {
+            self.locals.remove("exp");
+        }
+        if is_using_grammar {
+            self.locals.remove("using");
+        }
+        if has_options_grammar {
+            self.locals.remove("options");
         }
 
-        let input_args = strip_quotes(normalized.trim()).to_string();
+        let input_args = strip_quotes(rest.trim()).to_string();
         let saved_zero = self.locals.insert("0".to_string(), input_args);
         let res = self.exec_syntax(&syntax_spec);
         match saved_zero {

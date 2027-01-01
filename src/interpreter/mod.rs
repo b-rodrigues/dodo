@@ -3624,15 +3624,11 @@ impl Interpreter {
                             else_body: Vec::new(),
                         };
                     }
-                    if quiet {
-                        let saved_quiet = self.options.quiet;
-                        self.options.quiet = true;
-                        let res = self.exec_block(std::slice::from_ref(&cur));
-                        self.options.quiet = saved_quiet;
-                        res
-                    } else {
-                        self.exec_block(std::slice::from_ref(&cur))
-                    }
+                    let saved_quiet = self.options.quiet;
+                    self.options.quiet = quiet;
+                    let res = self.exec_block(std::slice::from_ref(&cur));
+                    self.options.quiet = saved_quiet;
+                    res
                 } else {
                     Err(rc_err(198, format!("invalid if syntax: {if_line}")))
                 }
@@ -5943,7 +5939,9 @@ impl Interpreter {
             }
             "browse" | "br" | "edit" | "ed" | "qqplot" | "varmanage" => {
                 if self.options.allow_gui_noop {
-                    self.register_noop_graph_name(rest);
+                    if command == "qqplot" {
+                        self.register_noop_graph_name(rest);
+                    }
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
                     }

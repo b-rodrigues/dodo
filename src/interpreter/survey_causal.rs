@@ -64,11 +64,22 @@ fn svy_linearized_cov(
         }
     }
 
-    // Precompute grand PSU means for `singleunit(centered)`.
+    // Precompute grand PSU means over non-certainty strata for `singleunit(centered)`.
+    let non_cert_psus: Vec<usize> = strata_members
+        .iter()
+        .enumerate()
+        .filter(|(sid, members)| {
+            let nh = members.len();
+            nh > 0 && svy_fpc_mult(strata_fpc.get(*sid).copied().flatten(), nh) > 0.0
+        })
+        .flat_map(|(_, members)| members.iter().copied())
+        .collect();
     let grand_means: Vec<f64> = psu_scores_list
         .iter()
         .map(|opt| match opt {
-            Some(v) if !v.is_empty() => v.iter().sum::<f64>() / (v.len() as f64),
+            Some(v) if !non_cert_psus.is_empty() => {
+                non_cert_psus.iter().map(|&pid| v[pid]).sum::<f64>() / (non_cert_psus.len() as f64)
+            }
             _ => 0.0,
         })
         .collect();
@@ -278,6 +289,16 @@ fn split_ratio_specs(raw: &str) -> Result<Vec<String>, String> {
                 }
             }
         }
+    }
+    // Preserve slashless single ratio syntax `svy: ratio y x` as `y/x`.
+    if !raw.trim_start().starts_with('(')
+        && out.len() == 2
+        && !out[0].contains('/')
+        && !out[0].contains(':')
+        && !out[1].contains('/')
+        && !out[1].contains(':')
+    {
+        return Ok(vec![format!("{}/{}", out[0], out[1])]);
     }
     Ok(out)
 }
@@ -1710,6 +1731,20 @@ impl Interpreter {
             {
                 let tokens = split_option_tokens(opts);
                 let prefix_opts = prefix_part.split_once(',').map(|(_, o)| o).unwrap_or("");
+                for opt in split_option_tokens(prefix_opts) {
+                    if let Some(inner) = parse_paren_option(&opt, &["level"]) {
+                        over_out.level = inner.trim().parse::<f64>().map_err(|_| {
+                            rc_err(198, format!("invalid level({inner})"))
+                        })?;
+                        if !(over_out.level > 0.0 && over_out.level < 100.0) {
+                            return Err(rc_err(198, format!("invalid level({inner})")));
+                        }
+                    } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
+                        over_out.noheader = true;
+                    } else if opt.eq_ignore_ascii_case("nolabel") {
+                        over_nolabel = true;
+                    }
+                }
                 for opt in &tokens {
                     let name = opt.split('(').next().unwrap_or("").trim().to_ascii_lowercase();
                     if name == "over" {
@@ -1726,26 +1761,12 @@ impl Interpreter {
                         if !(over_out.level > 0.0 && over_out.level < 100.0) {
                             return Err(rc_err(198, format!("invalid level({inner})")));
                         }
-                    } else if opt.eq_ignore_ascii_case("noheader") {
+                    } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
                         over_out.noheader = true;
                     } else if opt.eq_ignore_ascii_case("nolabel") {
                         over_nolabel = true;
                     } else {
                         return Err(rc_err(198, format!("option {opt} not allowed")));
-                    }
-                }
-                for opt in split_option_tokens(prefix_opts) {
-                    if let Some(inner) = parse_paren_option(&opt, &["level"]) {
-                        over_out.level = inner.trim().parse::<f64>().map_err(|_| {
-                            rc_err(198, format!("invalid level({inner})"))
-                        })?;
-                        if !(over_out.level > 0.0 && over_out.level < 100.0) {
-                            return Err(rc_err(198, format!("invalid level({inner})")));
-                        }
-                    } else if opt.eq_ignore_ascii_case("noheader") {
-                        over_out.noheader = true;
-                    } else if opt.eq_ignore_ascii_case("nolabel") {
-                        over_nolabel = true;
                     }
                 }
             }
@@ -1766,6 +1787,18 @@ impl Interpreter {
                 };
                 if over_spec.is_some() && (over_cols.is_empty() || cols.is_empty()) {
                     return Err(rc_err(100, "varlist required"));
+                }
+                for &c in &over_cols {
+                    if matches!(
+                        ds.variables[c].storage_type,
+                        dta::stata::dta::variable_type::VariableType::FixedString(_)
+                            | dta::stata::dta::variable_type::VariableType::LongString
+                    ) {
+                        return Err(rc_err(
+                            109,
+                            format!("{}: over() requires numeric variables", ds.variables[c].name),
+                        ));
+                    }
                 }
                 let mut mask = self.selected_mask(ds, &qualifiers)?;
                 let sm = compute_subpop(self, ds, &mut mask)?;
@@ -1793,23 +1826,25 @@ impl Interpreter {
                         continue;
                     }
                     let is_sub = sm.as_ref().map(|m| m[r]).unwrap_or(true);
-                    if over_cols.iter().any(|&c| {
-                        ds.rows[r][c].is_missing()
-                            || matches!(&ds.rows[r][c], Cell::String(v) if v.is_empty())
-                    }) {
-                        continue;
-                    }
-                    for &c in &over_cols {
-                        match ds.rows[r][c].as_number() {
-                            Some(v) if v >= 0.0 && v.fract() == 0.0 => {}
-                            Some(_) => return Err(rc_err(
-                                459,
-                                format!("{} must contain nonnegative integer values in over()", ds.variables[c].name),
-                            )),
-                            None => return Err(rc_err(
-                                109,
-                                format!("{}: over() requires numeric variables", ds.variables[c].name),
-                            )),
+                    if is_sub && !over_cols.is_empty() {
+                        if over_cols.iter().any(|&c| {
+                            ds.rows[r][c].is_missing()
+                                || matches!(&ds.rows[r][c], Cell::String(v) if v.is_empty())
+                        }) {
+                            continue;
+                        }
+                        for &c in &over_cols {
+                            match ds.rows[r][c].as_number() {
+                                Some(v) if v >= 0.0 && v.fract() == 0.0 => {}
+                                Some(_) => return Err(rc_err(
+                                    459,
+                                    format!("{} must contain nonnegative integer values in over()", ds.variables[c].name),
+                                )),
+                                None => return Err(rc_err(
+                                    109,
+                                    format!("{}: over() requires numeric variables", ds.variables[c].name),
+                                )),
+                            }
                         }
                     }
                     if is_sub && !cols.iter().all(|&c| ds.rows[r][c].as_number().is_some()) {
@@ -2237,8 +2272,24 @@ impl Interpreter {
             let mut nolegend = false;
             let mut nolabel = false;
             let prefix_opts = prefix_part.split_once(',').map(|(_, o)| o).unwrap_or("");
-            let tokens = split_option_tokens(opts);
-            for opt in split_option_tokens(prefix_opts).into_iter().chain(tokens) {
+            for opt in split_option_tokens(prefix_opts) {
+                if let Some(inner) = parse_paren_option(&opt, &["level"]) {
+                    level = inner.trim().parse::<f64>().map_err(|_| {
+                        rc_err(198, format!("invalid level({inner})"))
+                    })?;
+                    if !(level > 0.0 && level < 100.0) {
+                        return Err(rc_err(198, format!("invalid level({inner})")));
+                    }
+                } else if opt.eq_ignore_ascii_case("noheader") || opt.eq_ignore_ascii_case("nohead") {
+                    noheader = true;
+                    nolegend = true;
+                } else if opt.eq_ignore_ascii_case("nolegend") || opt.eq_ignore_ascii_case("noleg") {
+                    nolegend = true;
+                } else if opt.eq_ignore_ascii_case("nolabel") {
+                    nolabel = true;
+                }
+            }
+            for opt in split_option_tokens(opts) {
                 let name = opt.split('(').next().unwrap_or("").trim().to_ascii_lowercase();
                 if name == "over" {
                     if over_spec.is_some() {
@@ -2261,6 +2312,8 @@ impl Interpreter {
                     nolegend = true;
                 } else if opt.eq_ignore_ascii_case("nolabel") {
                     nolabel = true;
+                } else {
+                    return Err(rc_err(198, format!("option {opt} not allowed")));
                 }
             }
 
@@ -2330,6 +2383,18 @@ impl Interpreter {
                 if over_spec.is_some() && over_cols.is_empty() {
                     return Err(rc_err(100, "varlist required"));
                 }
+                for &c in &over_cols {
+                    if matches!(
+                        ds.variables[c].storage_type,
+                        dta::stata::dta::variable_type::VariableType::FixedString(_)
+                            | dta::stata::dta::variable_type::VariableType::LongString
+                    ) {
+                        return Err(rc_err(
+                            109,
+                            format!("{}: over() requires numeric variables", ds.variables[c].name),
+                        ));
+                    }
+                }
                 let mut mask = self.selected_mask(ds, &qualifiers)?;
                 let sm = compute_subpop(self, ds, &mut mask)?;
                 let psu_col = match design.psu.as_deref() {
@@ -2357,7 +2422,7 @@ impl Interpreter {
                         continue;
                     }
                     let is_sub = sm.as_ref().map(|m| m[r]).unwrap_or(true);
-                    if !over_cols.is_empty() {
+                    if is_sub && !over_cols.is_empty() {
                         if over_cols.iter().any(|&c| {
                             ds.rows[r][c].is_missing()
                                 || matches!(&ds.rows[r][c], Cell::String(v) if v.is_empty())
@@ -2662,31 +2727,11 @@ impl Interpreter {
             }
             let mut bmap = HashMap::new();
             let mut semap = HashMap::new();
-            let mut rt_data = vec![f64::NAN; 6 * k];
             for i in 0..k {
-                let b = ests[i];
-                let se = ses[i];
-                bmap.insert(param_names[i].clone(), b);
-                semap.insert(param_names[i].clone(), se);
-                let t = if se.is_finite() && se > 0.0 {
-                    b / se
-                } else {
-                    f64::NAN
-                };
-                let p = if t.is_finite() {
-                    crate::regression::t_two_sided_p(t.abs(), df_r)
-                } else {
-                    f64::NAN
-                };
-                let lb = if se.is_finite() { b - tcrit * se } else { f64::NAN };
-                let ub = if se.is_finite() { b + tcrit * se } else { f64::NAN };
-                rt_data[i] = b;
-                rt_data[k + i] = se;
-                rt_data[2 * k + i] = t;
-                rt_data[3 * k + i] = p;
-                rt_data[4 * k + i] = lb;
-                rt_data[5 * k + i] = ub;
+                bmap.insert(param_names[i].clone(), ests[i]);
+                semap.insert(param_names[i].clone(), ses[i]);
             }
+            let r_table = build_svy_r_table(&param_names, &ests, &ses, df_r, level);
             self.b_coefs = Some(bmap);
             self.se_coefs = Some(semap);
             self.last_regression = None;
@@ -2695,17 +2740,7 @@ impl Interpreter {
             b_mat.col_names = param_names.clone();
             let mut v_mat = StataMatrix::new(k, k, cov_flat);
             v_mat.row_names = param_names.clone();
-            v_mat.col_names = param_names.clone();
-            let mut r_table = StataMatrix::new(6, k, rt_data);
-            r_table.row_names = vec![
-                "b".to_string(),
-                "se".to_string(),
-                "t".to_string(),
-                "pvalue".to_string(),
-                "ll".to_string(),
-                "ul".to_string(),
-            ];
-            r_table.col_names = param_names;
+            v_mat.col_names = param_names;
             self.e_matrices.clear();
             self.e_matrices.insert("b".to_string(), b_mat);
             self.e_matrices.insert("V".to_string(), v_mat);

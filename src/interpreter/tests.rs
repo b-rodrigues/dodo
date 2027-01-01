@@ -9038,3 +9038,88 @@ assert MBAR[2,2] == 4
 "#).unwrap();
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn second_pass_review_fixes() {
+    let dir = std::env::temp_dir().join(format!("dodo_second_pass_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.options.allow_gui_noop = true;
+    interp.exec_snippet(r#"
+// 1. svy, subpop(): mean/ratio, over() retains out-of-subpop rows with missing over()
+clear
+set obs 12
+generate psu = ceil(_n / 2)
+generate s = 1 + (psu > 3)
+generate emp = _n <= 8
+generate sector = cond(emp, mod(_n, 2), .)
+generate double y = _n * 2.0
+generate double x = 1 + mod(_n, 3)
+
+svyset psu, strata(s)
+svy, subpop(emp): mean y, over(sector)
+assert e(N) == 12
+assert e(N_psu) == 6
+assert e(N_strata) == 2
+assert e(df_r) == 4
+
+svy, subpop(emp): ratio y/x, over(sector)
+assert e(N) == 12
+assert e(N_psu) == 6
+assert e(df_r) == 4
+
+// 2. svy: ratio slashless pair, 9-row r(table), option validation, level precedence, nohead
+svy: ratio y x
+assert colsof(e(b)) == 1
+matrix rt = r(table)
+assert rowsof(rt) == 9
+assert colsof(rt) == 1
+capture svy: ratio y/x, bogusopt
+assert _rc == 198
+
+svy, level(90): mean y, level(99) nohead
+matrix rt2 = r(table)
+assert abs(rt2[8,1] - invttail(4, 0.005)) < 1e-9
+
+// 3. Stata 5 parse preserves non-grammar locals and handles compound quotes + literal "parse ("
+program define s5_keep_using
+    local using "input.dta"
+    local varlist "opt ex"
+    local options "NOTE(string)"
+    parse `"`*'"'
+    assert "`using'" == "input.dta"
+    assert "`note'" == "parse (literal)"
+end
+s5_keep_using y, note(parse (literal))
+
+// 4. singleunit(centered) excludes certainty FPC strata from grand mean
+clear
+set obs 6
+generate psu = _n
+generate s = cond(_n <= 4, 1, 2)
+replace psu = 1 in 1/2
+replace psu = 2 in 3/4
+replace psu = 3 in 5/6
+generate double fpc_v = cond(s == 1, 1.0, 0.0)
+generate double y = cond(s == 1, 100.0, 10.0)
+svyset psu, strata(s) fpc(fpc_v) singleunit(centered)
+svy: mean y
+assert !missing(sqrt(e(V)[1,1]))
+assert sqrt(e(V)[1,1]) < 1e-12
+"#).unwrap();
+
+    // 5. browse under --allow-gui-noop must not clobber last_graph_svg
+    interp.exec_snippet("clear\nset obs 5\ngenerate x = _n\ngenerate y = x^2\ntwoway scatter y x\n").unwrap();
+    let before = interp.last_graph_svg.clone().unwrap();
+    assert!(!before.is_empty());
+    interp.exec_snippet("browse\n").unwrap();
+    let after = interp.last_graph_svg.clone().unwrap();
+    assert_eq!(before, after);
+
+    // 6. noisily if inside quietly block restores quiet = false while running body
+    interp.options.quiet = true;
+    interp.exec_command("noisily if 1 == 1 display \"visible\"", false).unwrap();
+    assert!(interp.options.quiet);
+
+    fs::remove_dir_all(&dir).ok();
+}
