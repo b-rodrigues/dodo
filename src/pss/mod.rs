@@ -8,3 +8,6 @@ pub mod methods_extra;
 pub mod logistic;
 pub mod parse;
 pub mod result;
+
+#[cfg(test)]
+mod tests;

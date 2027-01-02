@@ -7601,9 +7601,11 @@ impl Interpreter {
         };
         let sub = subcmd.to_ascii_lowercase();
         if matches!(sub.as_str(), "onemean" | "twomeans" | "pairedmeans" | "onevariance") {
-            let res = crate::pss::dispatch::dispatch_ciwidth(&sub, after.trim())?;
+            let res = crate::pss::dispatch::dispatch_ciwidth(&sub, after.trim())
+                .map_err(|e| crate::errors::rc_err(198, e))?;
             if !quiet { crate::pss::result::print_pss_result(&res); }
             self.r_results.clear();
+            self.r_matrices.clear();
             let (scalars, mats) = crate::pss::result::build_r_returns(&res);
             for (k, v) in scalars { self.r_results.insert(k, v); }
             for (k, m) in mats { self.r_matrices.insert(k, m); }
@@ -7632,6 +7634,7 @@ impl Interpreter {
                 Ok(res) => {
                     if !quiet { crate::pss::result::print_pss_result(&res); }
                     self.r_results.clear();
+                    self.r_matrices.clear();
                     let (scalars, mats) = crate::pss::result::build_r_returns(&res);
                     for (k, v) in scalars { self.r_results.insert(k, v); }
                     for (k, m) in mats { self.r_matrices.insert(k, m); }

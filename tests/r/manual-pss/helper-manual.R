@@ -5,9 +5,11 @@ if (!nzchar(Sys.getenv("DODO_NO_PROFILE"))) {
   Sys.setenv(DODO_NO_PROFILE = "1")
 }
 
-manual_pss_run <- function(lines, quiet = FALSE) {
-  wd <- tempfile("dodo-pss-")
-  dir.create(wd, recursive = TRUE)
+manual_pss_run <- function(lines, quiet = FALSE, wd = NULL) {
+  if (is.null(wd)) {
+    wd <- tempfile("dodo-pss-")
+    dir.create(wd, recursive = TRUE)
+  }
   script <- file.path(wd, "test.do")
   writeLines(lines, script)
   res <- rhea::run_dodo(
@@ -22,9 +24,10 @@ manual_pss_run <- function(lines, quiet = FALSE) {
 
 # Run one or more PSS commands (each element is a complete command line).
 run_pss <- function(commands, quiet = FALSE) {
-  res <- manual_pss_run(commands, quiet = quiet)
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
-  res
+  wd <- tempfile("dodo-pss-")
+  dir.create(wd, recursive = TRUE)
+  on.exit(unlink(wd, recursive = TRUE), add = TRUE)
+  manual_pss_run(commands, quiet = quiet, wd = wd)
 }
 
 expect_pss_ok <- function(res) {
@@ -41,9 +44,9 @@ expect_pss_output <- function(res, pattern) {
   )
 }
 
-# Extract a numeric scalar reported on a line like `N = 521` or `N   521`.
+# Extract a numeric scalar reported on a line like `N = 521` or `C*m = 2.0000`.
 expect_pss_scalar <- function(res, key, expected, tol = 1e-4) {
-  pat <- paste0("^\\s*", key, "\\s*=\\s*[-0-9.,eE+]+")
+  pat <- paste0("^\\s*\\Q", key, "\\E\\s*=\\s*[-0-9.,eE+]+")
   hits <- grep(pat, res$lines, value = TRUE, perl = TRUE)
   expect_true(length(hits) > 0L,
     info = paste("No scalar line for", key, "\n--- Dodo output ---\n", res$output))

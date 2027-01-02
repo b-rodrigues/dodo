@@ -6,8 +6,7 @@ use crate::dataset::Cell;
 use crate::matrix::StataMatrix;
 use crate::output::println;
 use crate::pss::parse::{
-    parse_key_value_pairs, parse_numlist, split_opts, split_top_commas, strip_quotes,
-    split_words_balanced,
+    parse_key_value_pairs, parse_numlist, split_opts, split_words_balanced, strip_quotes,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -65,10 +64,8 @@ pub struct PssResult {
     pub nfractional: bool,
     pub crd: bool,
     pub onesided: bool,
-    pub nondefault_cols: Vec<String>,
     pub supports_graph: bool,
     pub is_ciwidth: bool,
-    pub study_extra_strings: Vec<(String, String)>,
 }
 
 impl Default for PssResult {
@@ -85,7 +82,7 @@ impl Default for PssResult {
             int_cols: HashSet::new(),
             method: String::new(),
             typ: "test".into(),
-            direction: "upper".into(),
+            direction: String::new(),
             macros: Vec::new(),
             extra_scalars: Vec::new(),
             graph: false,
@@ -96,10 +93,8 @@ impl Default for PssResult {
             nfractional: false,
             crd: false,
             onesided: false,
-            nondefault_cols: Vec::new(),
             supports_graph: false,
             is_ciwidth: false,
-            study_extra_strings: Vec::new(),
         }
     }
 }
@@ -133,15 +128,11 @@ fn fmt_g4(v: f64) -> String {
     if v == 0.0 {
         return "0".into();
     }
-    // Stata %7.4g: four significant digits, strip trailing zeros.
     let abs = v.abs();
-    let digits = if abs >= 10000.0 || abs < 0.0001 { 3 } else { 3 };
-    let s = format!("{:.*e}", 3, v);
-    // Convert scientific to plain when reasonable.
+    let s = format!("{:.3e}", v);
     let parsed: f64 = s.parse().unwrap_or(v);
-    let _ = digits;
-    if abs >= 1e-4 && abs < 1e6 {
-        let exp = ((abs.log10().floor()) as i32);
+    if (1e-4..1e6).contains(&abs) {
+        let exp = abs.log10().floor() as i32;
         let dec = (3 - exp).max(0) as usize;
         let t = format!("{:.*}", dec, parsed);
         if t.contains('.') {
@@ -150,7 +141,6 @@ fn fmt_g4(v: f64) -> String {
             t
         }
     } else {
-        // Use e notation with two-digit exponent like Stata.
         let exp = abs.log10().floor() as i32;
         let mant = v / 10f64.powi(exp);
         let m = format!("{:.3}", mant)
@@ -189,7 +179,6 @@ fn printf_display(format: &str, v: f64) -> String {
     if v.is_nan() {
         return ".".into();
     }
-    // Parse Stata format %w.df / %w.dg / %w.dgc
     let f = format.trim().trim_start_matches('%');
     if let Some(dot) = f.find('.') {
         let after = &f[dot + 1..];
@@ -206,38 +195,12 @@ fn printf_display(format: &str, v: f64) -> String {
                 let exp = abs.log10().floor() as i32;
                 let dec = ((d as i32) - 1 - exp).max(0) as usize;
                 let s = format!("{:.*}", dec, v);
-                if kind == 'g' {
-                    s.trim_end_matches('0').trim_end_matches('.').to_string()
-                } else {
-                    s
-                }
+                s.trim_end_matches('0').trim_end_matches('.').to_string()
             }
             _ => fmt_g4(v),
         }
     } else {
         fmt_g4(v)
-    }
-}
-
-fn col_display_name(name: &str, labels: &HashMap<String, String>) -> String {
-    labels
-        .get(name)
-        .cloned()
-        .unwrap_or_else(|| default_label(name).to_string())
-}
-
-fn default_label(name: &str) -> &'static str {
-    match name {
-        "N_per_group" | "Npergroup" => "N per group",
-        "N_per_cell" | "Npercell" => "N per cell",
-        "Avg_N" | "Average_N" => "Average N",
-        "N2/N1" | "nratio" => "N2/N1",
-        "K2/K1" | "kratio" => "K2/K1",
-        "M2/M1" | "mratio" => "M2/M1",
-        "N2/N1_actual" => "N2/N1",
-        "tolerance" => "tolerance",
-        "Pr_width" => "Pr_width",
-        _ => "",
     }
 }
 
@@ -248,6 +211,17 @@ fn col_header(name: &str) -> String {
     }
 }
 
+fn resolve_canonical_col(name: &str, candidates: &[String]) -> String {
+    if let Some(exact) = candidates.iter().find(|c| c.as_str() == name) {
+        return exact.clone();
+    }
+    let low = name.to_ascii_lowercase();
+    if let Some(found) = candidates.iter().find(|c| c.to_ascii_lowercase() == low) {
+        return found.clone();
+    }
+    name.to_string()
+}
+
 pub fn parse_custom_table(spec: &str) -> Result<CustomTable, String> {
     let (cols_part, opts_part) = crate::pss::parse::split_main_opts(spec);
     let mut cols: Option<Vec<String>> = None;
@@ -255,12 +229,11 @@ pub fn parse_custom_table(spec: &str) -> Result<CustomTable, String> {
     if !col_str.is_empty() {
         let mut v = Vec::new();
         for tok in split_words_balanced(col_str) {
-            // column[:label]
             let tok2 = tok.split(',').next().unwrap_or(&tok).trim();
             if let Some(colon) = tok2.find(':') {
-                v.push(tok2[..colon].trim().to_ascii_lowercase());
-            } else {
-                v.push(tok2.to_ascii_lowercase());
+                v.push(tok2[..colon].trim().to_string());
+            } else if !tok2.is_empty() {
+                v.push(tok2.to_string());
             }
         }
         cols = Some(v);
@@ -287,7 +260,6 @@ pub fn parse_custom_table(spec: &str) -> Result<CustomTable, String> {
             "formats" => {
                 if let Some(inner) = opt.inner {
                     let words = split_words_balanced(&inner);
-                    // Either col "fmt" pairs or value list of quoted formats.
                     let mut i = 0;
                     while i < words.len() {
                         let w = &words[i];
@@ -311,7 +283,6 @@ pub fn parse_custom_table(spec: &str) -> Result<CustomTable, String> {
             _ => {}
         }
     }
-    // Also pull inline column:label specs.
     if !col_str.is_empty() {
         for tok in split_words_balanced(col_str) {
             if let Some(colon) = tok.find(':') {
@@ -334,63 +305,72 @@ pub fn parse_custom_table(spec: &str) -> Result<CustomTable, String> {
     })
 }
 
-pub fn expand_columns(spec: &[String], all: &[String]) -> Vec<String> {
+pub fn expand_columns(spec: &[String], all: &[String], extra_keys: &[String]) -> Vec<String> {
+    let mut candidates: Vec<String> = all.to_vec();
+    for k in extra_keys {
+        if !candidates.contains(k) {
+            candidates.push(k.clone());
+        }
+    }
     let mut out = Vec::new();
     for s in spec {
-        let s = s.trim().to_ascii_lowercase();
-        if s == "all" {
+        let trimmed = s.trim();
+        let low = trimmed.to_ascii_lowercase();
+        if low == "all" || low == "_all" {
             for c in all {
                 if !out.contains(c) {
                     out.push(c.clone());
                 }
             }
-        } else if s == "_all" {
-            for c in all {
-                if !out.contains(c) {
-                    out.push(c.clone());
-                }
-            }
-        } else if !s.is_empty() && s != "_" {
-            out.push(s);
+        } else if !trimmed.is_empty() && trimmed != "_" {
+            let resolved = resolve_canonical_col(trimmed, &candidates);
+            out.push(resolved);
         }
     }
     out
 }
 
 pub fn apply_table_options(res: &mut PssResult) {
-    if let Some(ref spec) = res.table_opt {
-        let parsed = parse_custom_table(spec).unwrap_or(CustomTable {
-            cols: None,
-            labels: HashMap::new(),
-            formats: HashMap::new(),
-            add: false,
-            noheader: false,
-            separator: 0,
-            divider: false,
-        });
-        if let Some(cols) = parsed.cols {
-            let expanded = expand_columns(&cols, &res.default_columns);
-            if parsed.add {
-                for c in expanded {
-                    if !res.default_columns.contains(&c) {
-                        res.default_columns.push(c);
-                    }
-                }
-            } else {
-                res.default_columns = expanded;
+    let Some(spec) = res.table_opt.clone() else {
+        return;
+    };
+    let Ok(parsed) = parse_custom_table(&spec) else {
+        return;
+    };
+    let mut extra_keys: Vec<String> = Vec::new();
+    for row in &res.rows {
+        for k in row.vals.keys() {
+            if !extra_keys.contains(k) {
+                extra_keys.push(k.clone());
             }
         }
-        res.labels.extend(parsed.labels);
-        res.macros.push(("table_labels".into(), String::new()));
-        let _ = parsed.formats;
-        let _ = parsed.separator;
-        let _ = parsed.divider;
-        let _ = parsed.noheader;
-        // Store formats in labels? We keep formats in a synthetic map via contract:
-        // caller may set `res.macros` but formatting uses table_formats passed through opt.
-        res.table_opt = Some(spec.clone());
-        // stash parsed formats in labels with prefix
-        // (handled in format_table by reparsing spec to keep struct simple)
+        for k in row.strs.keys() {
+            if !extra_keys.contains(k) {
+                extra_keys.push(k.clone());
+            }
+        }
+    }
+    let mut all_candidates = res.default_columns.clone();
+    for k in &extra_keys {
+        if !all_candidates.contains(k) {
+            all_candidates.push(k.clone());
+        }
+    }
+    if let Some(cols) = parsed.cols {
+        let expanded = expand_columns(&cols, &res.default_columns, &extra_keys);
+        if parsed.add {
+            for c in expanded {
+                if !res.default_columns.contains(&c) {
+                    res.default_columns.push(c);
+                }
+            }
+        } else {
+            res.default_columns = expanded;
+        }
+    }
+    for (k, v) in parsed.labels {
+        let canonical = resolve_canonical_col(&k, &all_candidates);
+        res.labels.insert(canonical, v);
     }
 }
 
@@ -401,22 +381,19 @@ fn format_value(
     custom: Option<&CustomTable>,
 ) -> String {
     if let Some(ct) = custom {
-        if let Some(fmt) = ct.formats.get(name) {
+        let low = name.to_ascii_lowercase();
+        if let Some(fmt) = ct.formats.get(name).or_else(|| ct.formats.get(&low)) {
             return printf_display(fmt, v);
         }
     }
-    if name == "alpha" || name == "alpha_a" {
-        return fmt_g4(v);
-    }
-    if name == "power" || name == "Pr_width" || name == "Pr_width_a" {
+    if name == "alpha" || name == "alpha_a" || name == "power" || name == "Pr_width" || name == "Pr_width_a" {
         return fmt_g4(v);
     }
     if name == "N_per_group" || name == "Npergroup" {
         if res.nfractional {
-            return fmt_real4(v).to_string();
+            return fmt_real4(v);
         }
-        // Stata prints integer per-group count, sometimes fractional when design not balanced
-        if (v.fract()).abs() < 1e-9 {
+        if v.fract().abs() < 1e-9 {
             return fmt_int(v);
         }
         return fmt_g4(v);
@@ -441,16 +418,14 @@ pub fn print_pss_result(res: &PssResult) {
         .and_then(|s| parse_custom_table(s).ok());
     let multiple = res.rows.len() > 1;
     let use_table = res.table_requested || multiple;
-    if res.notable && !res.table_requested {
-        // Still print title/parameters? Stata suppresses table output entirely when notable
-        // is implied by graph; to still provide something useful we print only graph note.
+    let suppress_table = (res.notable || res.graph) && !res.table_requested;
+    if suppress_table {
         if res.graph {
-            print_power_graph_note(res);
+            print_power_graph_note();
         }
         return;
     }
 
-    // Titles and subtitle.
     if !res.title.is_empty() {
         println!("{}", res.title);
     }
@@ -463,46 +438,33 @@ pub fn print_pss_result(res: &PssResult) {
 
     if use_table {
         if let Some(row) = res.rows.first() {
-            if !row.strs.is_empty() {
-                for (k, v) in &row.strs {
-                    if k.starts_with("matrix:") {
-                        println!("  {:<10} =   <matrix>", k.trim_start_matches("matrix:"));
-                    } else if k == "header" {
-                        println!("  {}", v);
-                    } else {
-                        let _ = v;
-                    }
+            for (k, v) in &row.strs {
+                if k.starts_with("matrix:") {
+                    println!("  {:<10} =   <matrix>", k.trim_start_matches("matrix:"));
+                } else if k == "header" {
+                    println!("  {}", v);
                 }
             }
         }
         print_table(res, custom.as_ref());
     } else if let Some(row) = res.rows.first() {
-        // Single-result tabular block with two columns for paired/two-sample study params.
         println!("{}", res.study_heading);
-        {
-            for (k, v) in &row.study {
-                let label = match k.as_str() {
-                    "N2/N1" => "N2/N1".to_string(),
-                    "K2/K1" => "K2/K1".to_string(),
-                    "M2/M1" => "M2/M1".to_string(),
-                    "N per group" => "N per group".to_string(),
-                    "N per cell" => "N per cell".to_string(),
-                    "Average N" => "Average N".to_string(),
-                    "actual alpha" => "actual alpha".to_string(),
-                    _ => k.clone(),
-                };
-                let is_int_display = !res.nfractional
-                    && (is_integer_col(k, &res.int_cols) || k == "N" || k == "N per group" || k == "N per cell"
-                        || (k.starts_with('N') && k.len() > 1 && k[1..].chars().all(|ch| ch.is_ascii_digit())));
-                let vstr = if is_int_display {
-                    fmt_int(*v)
-                } else {
-                    fmt_num_for_single(*v)
-                };
-                println!("{:<14} = {:>10}", label, vstr);
-            }
+        for (k, v) in &row.study {
+            let is_int_display = !res.nfractional
+                && (is_integer_col(k, &res.int_cols)
+                    || k == "N"
+                    || k == "N per group"
+                    || k == "N per cell"
+                    || (k.starts_with('N')
+                        && k.len() > 1
+                        && k[1..].chars().all(|ch| ch.is_ascii_digit())));
+            let vstr = if is_int_display {
+                fmt_int(*v)
+            } else {
+                fmt_num_for_single(*v)
+            };
+            println!("{:<14} = {:>10}", k, vstr);
         }
-        // Mean tables printed for methods like oneway/twoway/repeated.
         for (k, v) in &row.strs {
             if let Some(rest) = k.strip_prefix("list:") {
                 println!("{:<10} = {}", rest, v);
@@ -510,11 +472,22 @@ pub fn print_pss_result(res: &PssResult) {
         }
         if !row.actual.is_empty() {
             println!("Actual sample sizes:");
-            let int_display = |k: &str| !res.nfractional
-                && (is_integer_col(k, &res.int_cols) || k == "N" || k == "N per group" || k == "N per cell"
-                    || (k.starts_with('N') && k.len() > 1 && k[1..].chars().all(|ch| ch.is_ascii_digit())));
+            let int_display = |k: &str| {
+                !res.nfractional
+                    && (is_integer_col(k, &res.int_cols)
+                        || k == "N"
+                        || k == "N per group"
+                        || k == "N per cell"
+                        || (k.starts_with('N')
+                            && k.len() > 1
+                            && k[1..].chars().all(|ch| ch.is_ascii_digit())))
+            };
             for (k, v) in &row.actual {
-                let vstr = if int_display(k) { fmt_int(*v) } else { fmt_num_for_single(*v) };
+                let vstr = if int_display(k) {
+                    fmt_int(*v)
+                } else {
+                    fmt_num_for_single(*v)
+                };
                 println!("{:<14} = {:>10}", k, vstr);
             }
         }
@@ -523,26 +496,29 @@ pub fn print_pss_result(res: &PssResult) {
             if let Some(vs) = row.strs.get(&format!("result_str:{k}")) {
                 println!("{:<14} = {:>10}", k, vs);
             } else {
-                let suffix = if k == "diff" { "" } else { "" };
                 let is_int_display = !res.nfractional
-                    && (is_integer_col(k, &res.int_cols) || k == "N" || k == "N per group" || k == "N per cell"
-                        || (k.starts_with('N') && k.len() > 1 && k[1..].chars().all(|ch| ch.is_ascii_digit())));
+                    && (is_integer_col(k, &res.int_cols)
+                        || k == "N"
+                        || k == "N per group"
+                        || k == "N per cell"
+                        || (k.starts_with('N')
+                            && k.len() > 1
+                            && k[1..].chars().all(|ch| ch.is_ascii_digit())));
                 let vstr = if is_int_display {
                     fmt_int(*v)
                 } else {
                     fmt_num_for_single(*v)
                 };
-                println!("{:<14} = {:>10}{}", k, vstr, suffix);
+                println!("{:<14} = {:>10}", k, vstr);
             }
         }
     }
     if res.graph {
-        print_power_graph_note(res);
+        print_power_graph_note();
     }
 }
 
-fn print_power_graph_note(res: &PssResult) {
-    let _ = res;
+fn print_power_graph_note() {
     println!("(power graph rendered; use `graph export file.svg, replace` to save)");
 }
 
@@ -551,6 +527,12 @@ fn print_table(res: &PssResult, custom: Option<&CustomTable>) {
     if cols.is_empty() {
         return;
     }
+    let sep = if custom.map(|ct| ct.divider).unwrap_or(false) {
+        " | "
+    } else {
+        "   "
+    };
+    let noheader = custom.map(|ct| ct.noheader).unwrap_or(false);
     let widths: Vec<usize> = cols
         .iter()
         .map(|c| {
@@ -558,26 +540,30 @@ fn print_table(res: &PssResult, custom: Option<&CustomTable>) {
             let explicit = res
                 .labels
                 .get(c)
+                .or_else(|| res.labels.get(&c.to_ascii_lowercase()))
                 .map(|s| s.chars().count())
                 .unwrap_or(0);
             lab.len().max(explicit).max(7)
         })
         .collect();
-    let header_line: Vec<String> = cols
-        .iter()
-        .zip(&widths)
-        .map(|(c, &w)| {
-            let name = res
-                .labels
-                .get(c)
-                .map(|s| s.clone())
-                .unwrap_or_else(|| col_header(c));
-            format!("{:>w$}", name, w = w)
-        })
-        .collect();
     println!();
-    println!("{}", header_line.join("   "));
-    println!();
+    if !noheader {
+        let header_line: Vec<String> = cols
+            .iter()
+            .zip(&widths)
+            .map(|(c, &w)| {
+                let name = res
+                    .labels
+                    .get(c)
+                    .or_else(|| res.labels.get(&c.to_ascii_lowercase()))
+                    .cloned()
+                    .unwrap_or_else(|| col_header(c));
+                format!("{:>w$}", name, w = w)
+            })
+            .collect();
+        println!("{}", header_line.join(sep));
+        println!();
+    }
     let mut count = 0usize;
     for row in &res.rows {
         let vals: Vec<String> = cols
@@ -594,21 +580,18 @@ fn print_table(res: &PssResult, custom: Option<&CustomTable>) {
                 format!("{:>w$}", s, w = w)
             })
             .collect();
-        println!("{}", vals.join("   "));
+        println!("{}", vals.join(sep));
         count += 1;
         if let Some(ct) = custom {
-            if ct.separator > 0 && count % ct.separator == 0 && count < res.rows.len() {
+            if ct.separator > 0 && count.is_multiple_of(ct.separator) && count < res.rows.len() {
                 println!();
             }
         }
     }
     println!();
-    if res.graph {
-        print_power_graph_note(res);
-    }
 }
 
-/// Build a Stata matrix for r(pss table) using the displayed columns.
+/// Build a Stata matrix for r(pss_table) using the displayed columns.
 pub fn pss_table_matrix(res: &PssResult) -> StataMatrix {
     let cols = &res.default_columns;
     let rows = res.rows.len();
@@ -632,7 +615,9 @@ pub fn pss_table_matrix(res: &PssResult) -> StataMatrix {
     }
 }
 
-pub fn build_r_returns(res: &PssResult) -> (Vec<(String, Cell)>, Vec<(String, StataMatrix)>) {
+pub type PssReturns = (Vec<(String, Cell)>, Vec<(String, StataMatrix)>);
+
+pub fn build_r_returns(res: &PssResult) -> PssReturns {
     let mut scalars: HashMap<String, Cell> = HashMap::new();
     let row = res.rows.last();
     if let Some(row) = row {
@@ -676,7 +661,7 @@ pub fn build_r_returns(res: &PssResult) -> (Vec<(String, Cell)>, Vec<(String, St
     }
     let mut mats = Vec::new();
     if !res.rows.is_empty() {
-        mats.push(("pss table".to_string(), pss_table_matrix(res)));
+        mats.push(("pss_table".to_string(), pss_table_matrix(res)));
     }
     let list: Vec<(String, Cell)> = scalars.into_iter().collect();
     (list, mats)

@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use crate::matrix::StataMatrix;
 use crate::pss::common::*;
 use crate::pss::math::*;
-use crate::pss::methods_basic::Mode;
-use crate::pss::parse::{
-    expand_combos, find_opt, parse_numlist, prefix_match, split_main_opts, split_opts,
-    split_words_balanced, Opt,
-};
+use crate::pss::methods_basic::{mode_for, Mode};
+use crate::pss::parse::{expand_combos, find_opt, parse_numlist, split_words_balanced, Opt};
 use crate::pss::result::*;
-use crate::regression::{ln_gamma, ncf_cdf, nct_cdf};
+use crate::regression::{ncf_cdf, nct_cdf};
 
-pub fn mode_for(c: &Common) -> Mode {
-    crate::pss::methods_basic::mode_for(c)
+fn effective_dir_upper(c: &Common, signed_effect: f64) -> bool {
+    if c.direction_given {
+        c.direction != "lower"
+    } else {
+        signed_effect >= 0.0
+    }
 }
 
 fn opt_f64_list(opts: &[Opt], names: &[&str]) -> Result<Option<Vec<f64>>, String> {
@@ -128,6 +129,28 @@ fn finish(res: &mut PssResult, c: &Common, cols: &[&str]) {
     res.supports_graph = true;
 }
 
+fn resolve_survival_n(
+    sc: &HashMap<String, f64>,
+    nratio: f64,
+    nfractional: bool,
+) -> Result<(f64, f64, f64, f64), String> {
+    if let Some(n) = sc.get("N").copied() {
+        let n1 = n / (1.0 + nratio);
+        let n2 = n * nratio / (1.0 + nratio);
+        Ok((n, n1, n2, nratio))
+    } else if let Some(n1) = sc.get("N1").copied() {
+        let n2 = sc.get("N2").copied().unwrap_or_else(|| {
+            if nfractional { nratio * n1 } else { (nratio * n1).floor().max(1.0) }
+        });
+        Ok((n1 + n2, n1, n2, n2 / n1.max(1e-12)))
+    } else if let Some(n2) = sc.get("N2").copied() {
+        let n1 = if nfractional { n2 / nratio } else { (n2 / nratio).floor().max(1.0) };
+        Ok((n1 + n2, n1, n2, n2 / n1.max(1e-12)))
+    } else {
+        Err("n() or n1() or n2() required".into())
+    }
+}
+
 fn ncf_power(df1: f64, df2: f64, ncp: f64, alpha: f64) -> f64 {
     if df2 <= 0.0 || df1 <= 0.0 {
         return 0.0;
@@ -136,35 +159,42 @@ fn ncf_power(df1: f64, df2: f64, ncp: f64, alpha: f64) -> f64 {
     (1.0 - ncf_cdf(df1, df2, ncp.max(0.0), crit)).clamp(0.0, 1.0)
 }
 
-fn solve_n_ff<F: Fn(f64) -> f64>(f: F, target: f64, min: f64, frac: bool) -> Result<f64, String> {
+fn solve_n_ff<F: Fn(f64) -> f64>(
+    f: F,
+    target: f64,
+    min: f64,
+    frac: bool,
+    s: SolverOpts,
+) -> Result<f64, String> {
+    if f(min) >= target {
+        return Ok(if frac { min } else { min.ceil() });
+    }
     let mut hi = (min + 10.0).max(10.0);
     while f(hi) < target && hi < 1e8 {
         hi *= 2.0;
     }
-    let is_inc = f(hi) >= target;
-    let root = if is_inc {
-        // Assume increasing in n
-        solve_root(|n| f(n) - target, min, hi)?
-    } else {
-        solve_root(|n| f(n) - target, min, hi)?
-    };
+    let root = solve_root_with(|n| f(n) - target, min, hi, s)?;
     Ok(if frac { root } else { root.ceil() })
 }
 
-fn solve_variance_effect<F: Fn(f64) -> f64>(f: F, target: f64) -> Result<f64, String> {
+fn solve_variance_effect<F: Fn(f64) -> f64>(
+    f: F,
+    target: f64,
+    s: SolverOpts,
+) -> Result<f64, String> {
     let mut hi = 0.1;
     while f(hi) < target && hi < 1e8 {
         hi *= 2.0;
     }
-    solve_root(|x| f(x) - target, 0.0, hi)
+    solve_root_with(|x| f(x) - target, 0.0, hi, s)
 }
 
-fn one_sided_power_z(z: f64, alpha: f64, one: bool, dir_u: bool) -> f64 {
+fn one_sided_power_z(z_signed: f64, alpha: f64, one: bool, dir_u: bool) -> f64 {
     let zc = if one { inv_normal(1.0 - alpha) } else { inv_normal(1.0 - alpha / 2.0) };
     if one {
-        if dir_u { norm_cdf(z - zc) } else { norm_cdf(-z - zc) }
+        if dir_u { norm_cdf(z_signed - zc) } else { norm_cdf(-z_signed - zc) }
     } else {
-        norm_cdf(z - zc) + norm_cdf(-z - zc)
+        (norm_cdf(z_signed - zc) + norm_cdf(-z_signed - zc)).clamp(0.0, 1.0)
     }
 }
 
@@ -175,15 +205,13 @@ fn one_sided_power_z(z: f64, alpha: f64, one: bool, dir_u: bool) -> f64 {
 pub fn eval_oneslope(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
     let mode = mode_for(c);
     let pos = split_words_balanced(args);
-    let b0 = if !pos.is_empty() { Some(parse_nice(&pos[0])?[0]) } else { None };
-    let ba = if pos.len() >= 2 { Some(parse_nice(&pos[1])?[0]) } else { None };
     let diff_list = opt_f64_list(opts, &["diff"])?;
     let sdx_list = opt_f64_list(opts, &["sdx"])?;
     let sdy_list = opt_f64_list(opts, &["sdy"])?;
     let sderr_list = opt_f64_list(opts, &["sderror"])?;
     let corr_list = opt_f64_list(opts, &["corr"])?;
     let mut dims = Vec::new();
-    if pos.len() >= 1 {
+    if !pos.is_empty() {
         let vals = parse_nice(&pos[0])?;
         if vals.len() > 1 { dims.push(("b0".into(), vals)); }
     }
@@ -208,7 +236,7 @@ pub fn eval_oneslope(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
     }
     base_dims_common(c, mode, &mut dims, false);
     let mut base = base_sc(c, mode, false);
-    if pos.len() >= 1 { base.insert("b0".into(), parse_nice(&pos[0])?[0]); }
+    if !pos.is_empty() { base.insert("b0".into(), parse_nice(&pos[0])?[0]); }
     if pos.len() >= 2 { base.insert("ba".into(), parse_nice(&pos[1])?[0]); }
     if let Some(ref v) = diff_list { base.insert("diff".into(), v[0]); }
     if let Some(ref v) = sdx_list { base.insert("sdx".into(), v[0]); }
@@ -237,6 +265,7 @@ pub fn eval_oneslope(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
         Mode::Power => "Estimated power:".into(),
         Mode::EffectSize => "Estimated effect size and target slope:".into(),
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -253,14 +282,15 @@ pub fn eval_oneslope(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
             (sdy * sdy - bav * bav * sdx * sdx).max(1e-12).sqrt()
         };
         let delta = (bav - b0v) * sdx / sderr;
-        let dir_u = if c.onesided { bav > b0v } else { c.direction != "lower" };
+        let dir_u = effective_dir_upper(c, bav - b0v);
+        dir_tracker.record(dir_u);
         let power_n = |n: f64| -> f64 {
             let df = n - 2.0;
             if df <= 0.0 { return 0.0; }
-            let ncp = delta.abs() * n.sqrt();
+            let ncp = delta * n.sqrt();
             if c.onesided {
                 let crit = t_inv(1.0 - alpha, df);
-                if dir_u { 1.0 - nct_cdf(df, ncp, crit) } else { nct_cdf(df, ncp, -crit) }
+                if dir_u { (1.0 - nct_cdf(df, ncp, crit)).clamp(0.0, 1.0) } else { nct_cdf(df, ncp, -crit).clamp(0.0, 1.0) }
             } else {
                 let crit = t_inv(1.0 - alpha / 2.0, df);
                 (1.0 - nct_cdf(df, ncp, crit) + nct_cdf(df, ncp, -crit)).clamp(0.0, 1.0)
@@ -276,7 +306,7 @@ pub fn eval_oneslope(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
         row.put("sderror", sderr);
         match mode {
             Mode::SampleSize => {
-                let n = solve_n_ff(power_n, power_t, 3.0001, c.nfractional)?;
+                let n = solve_n_ff(power_n, power_t, 3.0001, c.nfractional, c.solver_opts())?;
                 row.put("N", n);
                 row.study = vec![
                     ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
@@ -301,11 +331,23 @@ pub fn eval_oneslope(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
                 let n = sc.get("N").copied().ok_or("n() required")?;
                 let sign = if c.direction == "lower" { -1.0 } else { 1.0 };
                 let d_abs = solve_variance_effect(
-                    |d| if c.onesided { 1.0 - nct_cdf(n - 2.0, d * n.sqrt(), t_inv(1.0 - alpha, n - 2.0)) } else {
-                        let crit = t_inv(1.0 - alpha / 2.0, n - 2.0);
-                        (1.0 - nct_cdf(n - 2.0, d * n.sqrt(), crit) + nct_cdf(n - 2.0, d * n.sqrt(), -crit)).clamp(0.0, 1.0)
+                    |d| {
+                        let df = n - 2.0;
+                        let ncp = sign * d * n.sqrt();
+                        if c.onesided {
+                            let crit = t_inv(1.0 - alpha, df);
+                            if sign > 0.0 {
+                                (1.0 - nct_cdf(df, ncp, crit)).clamp(0.0, 1.0)
+                            } else {
+                                nct_cdf(df, ncp, -crit).clamp(0.0, 1.0)
+                            }
+                        } else {
+                            let crit = t_inv(1.0 - alpha / 2.0, df);
+                            (1.0 - nct_cdf(df, ncp, crit) + nct_cdf(df, ncp, -crit)).clamp(0.0, 1.0)
+                        }
                     },
                     power_t,
+                    c.solver_opts(),
                 )?;
                 let delta_out = sign * d_abs;
                 let ba_out = b0v + delta_out * sderr / sdx;
@@ -322,6 +364,13 @@ pub fn eval_oneslope(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
         }
         res.rows.push(row);
     }
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: b = b0 versus Ha: b != b0",
+        "H0: b = b0 versus Ha: b > b0",
+        "H0: b = b0 versus Ha: b < b0",
+    );
     finish(&mut res, c, &["alpha", "power", "N", "delta", "b0", "ba", "sdx", "sderror"]);
     Ok(res)
 }
@@ -399,7 +448,7 @@ pub fn eval_pcorr(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Str
                 let f = |n: f64| power_fn(n, rho, p, q, alpha, c.onesided, dir_u) - power_t;
                 let mut hi = (p + q + 4.0).max(5.0);
                 while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let n = solve_root(f, p + q + 3.0001, hi)?;
+                let n = solve_root_with(f, p + q + 3.0001, hi, c.solver_opts())?;
                 let n = if c.nfractional { n } else { n.ceil() };
                 row.put("N", n);
                 row.study = vec![
@@ -423,8 +472,14 @@ pub fn eval_pcorr(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Str
             }
             Mode::EffectSize => {
                 let n = sc.get("N").copied().ok_or("n() required")?;
-                let rho_out = solve_variance_effect(|d| power_fn(n, d, p, q, alpha, c.onesided, true), power_t)?;
-                let delta_out = rho_out / (1.0 - rho_out);
+                let df2 = n - p - q - 1.0;
+                // Solve directly in delta = rho2 / (1 - rho2) in (0, inf) to avoid rho2 >= 1.
+                let delta_out = solve_variance_effect(
+                    |d| ncf_power(p, df2, n * d, alpha),
+                    power_t,
+                    c.solver_opts(),
+                )?;
+                let rho_out = delta_out / (1.0 + delta_out);
                 row.put("N", n);
                 row.put("rho", rho_out);
                 row.put("rho2_p", rho_out);
@@ -459,6 +514,7 @@ pub fn eval_rsquared(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
     let pos = split_words_balanced(args);
     let r2_in = if !pos.is_empty() { Some(parse_nice(&pos[0])?[0]) } else { None };
     let r2_alt = if pos.len() >= 2 { Some(parse_nice(&pos[1])?[0]) } else { None };
+    let _ = r2_in;
     let diff_list = opt_f64_list(opts, &["diff"])?;
     let ntested = opt_f64_list(opts, &["ntested"])?.unwrap_or_else(|| vec![1.0]);
     let ncontrol = opt_f64_list(opts, &["ncontrol"])?.unwrap_or_else(|| vec![0.0]);
@@ -535,7 +591,7 @@ pub fn eval_rsquared(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
         row.put("ncontrol", q);
         match mode {
             Mode::SampleSize => {
-                let n = solve_n_ff(power_n, power_t, p_full + 3.0, c.nfractional)?;
+                let n = solve_n_ff(power_n, power_t, p_full + 3.0, c.nfractional, c.solver_opts())?;
                 row.put("N", n);
                 row.study = if subset {
                     vec![
@@ -582,7 +638,7 @@ pub fn eval_rsquared(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, 
                     hi *= 2.0;
                     if hi > 1e8 { break; }
                 }
-                let ncp = solve_root(|x| ncf_power(df1, df2, x, alpha) - power_t, 0.0, hi)?;
+                let ncp = solve_root_with(|x| ncf_power(df1, df2, x, alpha) - power_t, 0.0, hi, c.solver_opts())?;
                 let delta_out = ncp / n.max(1e-12);
                 let r2_full_out = if subset {
                     ((delta_out + r2_reduced) / (1.0 + delta_out)).min(1.0)
@@ -690,17 +746,32 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
     };
     let contrast_parsed = contrast_opt.as_ref().map(|cs| parse_contrast_spec(cs));
     let npergroup_list = opt_f64_list(opts, &["npergroup"])?;
-    let n1_list = opt_f64_list(opts, &["n1"])?;
-    let n2_list = opt_f64_list(opts, &["n2"])?;
-    let n3_list = opt_f64_list(opts, &["n3"])?;
-    let n4_list = opt_f64_list(opts, &["n4"])?;
-    let n5_list = opt_f64_list(opts, &["n5"])?;
+    let mut dynamic_ns: Vec<(usize, Vec<f64>)> = Vec::new();
+    for o in opts {
+        if o.name.starts_with('n') && o.name.len() > 1 && o.name[1..].chars().all(|ch| ch.is_ascii_digit()) {
+            let idx: usize = o.name[1..].parse().map_err(|_| format!("invalid group size option {}", o.name))?;
+            if idx == 0 {
+                return Err(format!("invalid group size option {}", o.name));
+            }
+            let vals = parse_numlist(o.inner.as_deref().unwrap_or(""))?;
+            if let Some(existing) = dynamic_ns.iter_mut().find(|(i, _)| *i == idx) {
+                existing.1 = vals;
+            } else {
+                dynamic_ns.push((idx, vals));
+            }
+        }
+    }
 
     // Determine baseline means and dims
     let mut base = base_sc(c, mode, false);
     let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
     let mut jbase = mean_lists.len();
     if let Some(ref ng) = ngroups_opt {
+        for &v in ng {
+            if v < 2.0 {
+                return Err("ngroups() must be at least 2".into());
+            }
+        }
         jbase = ng[0] as usize;
     }
     let has_means = !mean_lists.is_empty();
@@ -716,6 +787,18 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
             }
         }
     }
+    if jbase == 0 && !dynamic_ns.is_empty() {
+        let max_idx = dynamic_ns.iter().map(|(i, _)| *i).max().unwrap_or(0);
+        for k in 1..=max_idx {
+            if !dynamic_ns.iter().any(|(i, _)| *i == k) {
+                return Err(format!("missing group size option n{k}()"));
+            }
+        }
+        jbase = max_idx;
+    }
+    if jbase < 2 {
+        return Err("oneway requires at least 2 groups (specify group means or ngroups() >= 2)".into());
+    }
     let varerror = varerror_list[0];
     if varerror_list.len() > 1 { dims.push(("varerror".into(), varerror_list.clone())); }
     base.insert("varerror".into(), varerror);
@@ -728,13 +811,14 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
         base.insert("delta_in".into(), v[0]);
         if v.len() > 1 { dims.push(("delta_in".into(), v.clone())); }
     }
-    // n1..n5 options
-    for (idx, optn) in [n1_list, n2_list, n3_list, n4_list, n5_list].into_iter().enumerate() {
-        if let Some(v) = optn {
-            let key = format!("n{}", idx + 1);
-            base.insert(key.clone(), v[0]);
-            if v.len() > 1 { dims.push((key, v)); }
+    // Dynamic n1..nJ options
+    for (idx, v) in dynamic_ns {
+        if jbase > 0 && idx > jbase {
+            return Err(format!("option n{idx}() exceeds number of groups ({jbase})"));
         }
+        let key = format!("n{idx}");
+        base.insert(key.clone(), v[0]);
+        if v.len() > 1 { dims.push((key, v)); }
     }
     if let Some(ref v) = npergroup_list {
         base.insert("npergroup".into(), v[0]);
@@ -788,6 +872,9 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
             }
         }
         let j = if has_means { jbase } else { sc.get("ngroups").copied().unwrap_or(jbase as f64) as usize };
+        if j < 2 {
+            return Err("ngroups() must be at least 2".into());
+        }
         // group weights
         let grw: Vec<f64> = if grweights_parsed.is_some() {
             (0..j).map(|k| sc.get(&format!("grw{}", k + 1)).copied().unwrap_or(1.0)).collect()
@@ -844,7 +931,7 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                 }
             } else {
                 let df1 = (j - 1) as f64;
-                let ncp = if !means.is_empty() && sc.get("varmeans").is_none() && sc.get("delta_in").is_none() {
+                let ncp = if !means.is_empty() && !sc.contains_key("varmeans") && !sc.contains_key("delta_in") {
                     let mbar: f64 = sz.iter().enumerate()
                         .map(|(i, s)| s * means.get(i).copied().unwrap_or(0.0)).sum::<f64>() / nn.max(1e-30);
                     sz.iter().enumerate()
@@ -876,11 +963,11 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
         match mode {
             Mode::SampleSize => {
                 let balanced = grw.iter().all(|w| (*w - grw[0]).abs() < 1e-12);
-                let n_total = if let Some(npg) = sc.get("npergroup").copied() {
+                let n_total = if let Some(_npg) = sc.get("npergroup").copied() {
                     let f = |npg2: f64| power_n(npg2 * j as f64) - power_t;
                     let mut hi = 2.0;
                     while f(hi) < 0.0 && hi < 1e6 { hi *= 2.0; }
-                    let npg_sol = solve_root(f, 1.0001, hi)?;
+                    let npg_sol = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
                     let npg_sol = if c.nfractional { npg_sol } else { npg_sol.ceil() };
                     row.put("N_per_group", npg_sol);
                     npg_sol * j as f64
@@ -889,7 +976,7 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                     let f = |nc: f64| power_n(nc * wsum) - power_t;
                     let mut hi = wsum.max(1.0);
                     while f(hi) < 0.0 && hi < 1e7 { hi *= 2.0; }
-                    let nc_root = solve_root(f, 1.0, hi)?;
+                    let nc_root = solve_root_with(f, 1.0, hi, c.solver_opts())?;
                     let nc = if c.nfractional { nc_root } else { nc_root.ceil() };
                     let total: f64 = grw.iter().map(|w| w * nc).sum();
                     row.put("N_avg", nc * wsum / j as f64);
@@ -900,7 +987,7 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                     let f = |n: f64| power_n(n) - power_t;
                     let mut hi = (j as f64 * 2.0).max(4.0);
                     while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                    let nroot = solve_root(f, j as f64 + 1.0, hi)?;
+                    let nroot = solve_root_with(f, j as f64 + 1.0, hi, c.solver_opts())?;
                     if c.nfractional {
                         row.put("N_per_group", nroot / j as f64);
                         nroot
@@ -962,7 +1049,7 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                 };
                 let pw = if all_n_given {
                     for (i, s) in given_sizes.iter().enumerate() { row.put(&format!("N{}", i + 1), *s); }
-                    if has_means && sc.get("varmeans").is_none() && sc.get("delta_in").is_none() && contrast_v.is_none() {
+                    if has_means && !sc.contains_key("varmeans") && !sc.contains_key("delta_in") && contrast_v.is_none() {
                         let mbar: f64 = given_sizes.iter().enumerate()
                             .map(|(i, s)| s * means.get(i).copied().unwrap_or(0.0)).sum::<f64>() / n_total.max(1e-30);
                         let vm_actual = given_sizes.iter().enumerate()
@@ -1013,7 +1100,20 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                 row.r_scalars = vec![("power".into(), pw), ("N".into(), n_total), ("delta".into(), delta)];
             }
             Mode::EffectSize => {
-                let n_total = sc.get("N").copied().ok_or("n() required")?;
+                let n_total = if let Some(n) = sc.get("N").copied() {
+                    n
+                } else {
+                    let mut sum = 0.0;
+                    let mut all_ok = true;
+                    for idx in 0..j {
+                        if let Some(v) = sc.get(&format!("n{}", idx + 1)).copied() {
+                            sum += v;
+                        } else {
+                            all_ok = false;
+                        }
+                    }
+                    if all_ok && j > 0 { sum } else { return Err("n() required".into()); }
+                };
                 // solve noncentrality / effect size
                 let target = |vm: f64| -> f64 {
                     let df1 = if contrast_v.is_some() { 1.0 } else { (j - 1) as f64 };
@@ -1026,7 +1126,7 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                         ncf_power(df1, df2, n_total * vm / ve, alpha)
                     }
                 };
-                let vm = solve_variance_effect(target, power_t)?;
+                let vm = solve_variance_effect(target, power_t, c.solver_opts())?;
                 let d_out = (vm / ve).sqrt();
                 row.put("N", n_total);
                 row.put("delta", d_out);
@@ -1091,19 +1191,42 @@ pub fn eval_twoway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
             rows = parse_rows(raw)?;
         }
     }
-    let factor = opt_str(opts, &["factor"]).unwrap_or_else(|| "row".into());
-    let varerror_list = opt_f64_list(opts, &["varerror"])?.unwrap_or_else(|| vec![1.0]);
-    let vareffect_list = opt_f64_list(opts, &["vareffect"])?;
-    let varrow_list = opt_f64_list(opts, &["varrow"])?;
-    let varcolumn_list = opt_f64_list(opts, &["varcolumn"])?;
-    let varrowcol_list = opt_f64_list(opts, &["varrowcol"])?;
-    let nrows_opt = opt_f64_list(opts, &["nrows"])?;
-    let ncols_opt = opt_f64_list(opts, &["ncols"])?;
-    let npercell_list = opt_f64_list(opts, &["npercell"])?;
-    let cellweights_opt = opt_str(opts, &["cellweights"]);
-    let _ = factor;
+    let factor_opt = opt_str_spec(opts, &[("factor", 3)]);
+    let varerror_list = opt_f64_list_spec(opts, &[("varerror", 4)])?.unwrap_or_else(|| vec![1.0]);
+    let vareffect_list = opt_f64_list_spec(opts, &[("vareffect", 4)])?;
+    let varrow_list = opt_f64_list_spec(opts, &[("varrow", 4)])?;
+    let varcolumn_list = opt_f64_list_spec(opts, &[("varcolumn", 6)])?;
+    let varrowcol_list = opt_f64_list_spec(opts, &[("varrowcol", 7)])?;
+    let nrows_opt = opt_f64_list_spec(opts, &[("nrows", 4)])?;
+    let ncols_opt = opt_f64_list_spec(opts, &[("ncols", 4)])?;
+    let npercell_list = opt_f64_list_spec(opts, &[("npercell", 4)])?;
+    if opt_str_spec(opts, &[("cellweights", 4)]).is_some() {
+        return Err("option cellweights() is not yet supported".into());
+    }
+    let factor = factor_opt.unwrap_or_else(|| {
+        if varrowcol_list.is_some() {
+            "rowcol".into()
+        } else if varcolumn_list.is_some() {
+            "column".into()
+        } else {
+            "row".into()
+        }
+    });
+    if let Some(ref v) = nrows_opt {
+        if v.iter().any(|&x| x < 2.0) {
+            return Err("twoway requires nrows() >= 2 and ncols() >= 2".into());
+        }
+    }
+    if let Some(ref v) = ncols_opt {
+        if v.iter().any(|&x| x < 2.0) {
+            return Err("twoway requires nrows() >= 2 and ncols() >= 2".into());
+        }
+    }
     let nr = if !rows.is_empty() { rows.len() } else { nrows_opt.as_ref().map(|v| v[0] as usize).unwrap_or(1) };
     let nc = if !rows.is_empty() { rows[0].len() } else { ncols_opt.as_ref().map(|v| v[0] as usize).unwrap_or(1) };
+    if nr < 2 || nc < 2 {
+        return Err("twoway requires at least 2 rows and 2 columns".into());
+    }
     let mut dims = Vec::new();
     base_dims_common(c, mode, &mut dims, false);
     let mut base = base_sc(c, mode, false);
@@ -1118,7 +1241,7 @@ pub fn eval_twoway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
 
     let factor_eff = |means: &[Vec<f64>], kind: &str| -> f64 {
         let r = means.len();
-        let c = means.get(0).map(|v| v.len()).unwrap_or(0);
+        let c = means.first().map(|v| v.len()).unwrap_or(0);
         if r == 0 || c == 0 { return 0.0; }
         let grand: f64 = means.iter().flat_map(|row| row.iter()).sum::<f64>() / (r * c) as f64;
         let row_means: Vec<f64> = means.iter().map(|row| row.iter().sum::<f64>() / c as f64).collect();
@@ -1164,10 +1287,14 @@ pub fn eval_twoway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
         let alpha = sc["alpha"];
         let power_t = sc["power"];
         let ve = sc.get("varerror").copied().unwrap_or(1.0);
-        let var_eff = if let Some(v) = sc.get("vareffect").copied().or_else(|| sc.get("varrow").copied()).or_else(|| sc.get("varcolumn").copied()).or_else(|| sc.get("varrowcol").copied()) {
+        let var_eff = if let Some(v) = sc.get("vareffect").copied() {
             v
         } else {
-            factor_eff(&rows, &factor)
+            match factor.as_str() {
+                "column" | "col" => sc.get("varcolumn").copied().unwrap_or_else(|| factor_eff(&rows, &factor)),
+                "rowcol" => sc.get("varrowcol").copied().unwrap_or_else(|| factor_eff(&rows, &factor)),
+                _ => sc.get("varrow").copied().unwrap_or_else(|| factor_eff(&rows, &factor)),
+            }
         };
         let delta = (var_eff / ve).sqrt();
         let df1 = match factor.as_str() {
@@ -1197,7 +1324,7 @@ pub fn eval_twoway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                 let f = |npc: f64| power_cells(npc) - power_t;
                 let mut hi = 2.0;
                 while f(hi) < 0.0 && hi < 1e7 { hi *= 2.0; }
-                let npc_root = solve_root(f, 1.0001, hi)?;
+                let npc_root = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
                 let npc = if c.nfractional { npc_root } else { npc_root.ceil() };
                 let total = npc * cells;
                 row.put("N", total);
@@ -1235,7 +1362,7 @@ pub fn eval_twoway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
                 let mut hi = 1.0;
                 let target = |v: f64| ncf_power(df1, df2, total * v / ve, alpha);
                 while target(hi) < power_t && hi < 1e8 { hi *= 2.0; }
-                let v_out = solve_root(|v| target(v) - power_t, 0.0, hi)?;
+                let v_out = solve_root_with(|v| target(v) - power_t, 0.0, hi, c.solver_opts())?;
                 let d_out = (v_out / ve).sqrt();
                 row.put("N", total);
                 row.put("delta", d_out);
@@ -1261,6 +1388,69 @@ pub fn eval_twoway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
 // power repeated
 // ---------------------------------------------------------------------------
 
+/// Compute Greenhouse-Geisser epsilon, tr(C Sigma C'), and grand-mean variance term
+/// for a k x k covariance matrix Sigma using an orthonormal Helmert contrast matrix C.
+fn gg_epsilon(cm: &[Vec<f64>]) -> (f64, f64, f64) {
+    let k = cm.len();
+    if k <= 1 {
+        let v = cm.first().and_then(|r| r.first().copied()).unwrap_or(1.0);
+        return (1.0, v, v);
+    }
+    let mut sum_all = 0.0;
+    for r in cm {
+        for &val in r {
+            sum_all += val;
+        }
+    }
+    let var_be = sum_all / ((k * k) as f64);
+    let m = k - 1;
+    // Build orthonormal (k-1) x k Helmert contrast matrix C.
+    let mut cmat = vec![vec![0.0; k]; m];
+    for i in 0..m {
+        let d = ((i + 1) * (i + 2)) as f64;
+        let denom = d.sqrt();
+        for cell in cmat[i].iter_mut().take(i + 1) {
+            *cell = 1.0 / denom;
+        }
+        cmat[i][i + 1] = -((i + 1) as f64) / denom;
+    }
+    // Compute S = C * Sigma * C'.
+    let mut c_sig = vec![vec![0.0; k]; m];
+    for i in 0..m {
+        for j in 0..k {
+            let mut acc = 0.0;
+            for l in 0..k {
+                acc += cmat[i][l] * cm[l][j];
+            }
+            c_sig[i][j] = acc;
+        }
+    }
+    let mut s = vec![vec![0.0; m]; m];
+    for i in 0..m {
+        for j in 0..m {
+            let mut acc = 0.0;
+            for l in 0..k {
+                acc += c_sig[i][l] * cmat[j][l];
+            }
+            s[i][j] = acc;
+        }
+    }
+    let tr_s: f64 = (0..m).map(|i| s[i][i]).sum();
+    let mut tr_s2 = 0.0;
+    for (i, si) in s.iter().enumerate() {
+        for (j, &sij) in si.iter().enumerate() {
+            tr_s2 += sij * s[j][i];
+        }
+    }
+    let eps = if m == 1 || tr_s2 <= 1e-30 {
+        1.0
+    } else {
+        ((tr_s * tr_s) / (m as f64 * tr_s2)).clamp(1.0 / m as f64, 1.0)
+    };
+    let var_we = tr_s / (k * m) as f64;
+    (eps, var_be, var_we)
+}
+
 pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<String, StataMatrix>) -> Result<PssResult, String> {
     let mode = mode_for(c);
     let raw = args.trim();
@@ -1272,94 +1462,71 @@ pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<St
             means = parse_rows(raw)?;
         }
     }
-    let factor = opt_str(opts, &["factor"]).unwrap_or_else(|| if means.len() > 1 { "between".into() } else { "within".into() });
-    let varerror = opt_f64_list(opts, &["varerror"])?;
-    let corr = opt_f64_list(opts, &["corr"])?;
-    let cov_opt = opt_str(opts, &["covmatrix", "covmat"]);
-    let ngroups_opt = opt_f64_list(opts, &["ngroups"])?;
-    let nrepeated_opt = opt_f64_list(opts, &["nrepeated"])?;
-    let varbetween = opt_f64_list(opts, &["varbetween"])?;
-    let varwithin = opt_f64_list(opts, &["varwithin"])?;
-    let varbwithin = opt_f64_list(opts, &["varbwithin"])?;
-    let grweights_opt = opt_str(opts, &["grweights"]);
+    let factor = opt_str_spec(opts, &[("factor", 3)]).unwrap_or_else(|| if means.len() > 1 { "between".into() } else { "within".into() });
+    let varerror_list = opt_f64_list_spec(opts, &[("varerror", 4)])?.unwrap_or_else(|| vec![1.0]);
+    let corr_list = opt_f64_list_spec(opts, &[("corr", 4)])?.unwrap_or_else(|| vec![0.0]);
+    let cov_opt = opt_str_spec(opts, &[("covmatrix", 4), ("covmat", 6)]);
+    let ngroups_opt = opt_f64_list_spec(opts, &[("ngroups", 3)])?;
+    let nrepeated_opt = opt_f64_list_spec(opts, &[("nrepeated", 4)])?;
+    let varbetween_list = opt_f64_list_spec(opts, &[("varbetween", 4)])?;
+    let varwithin_list = opt_f64_list_spec(opts, &[("varwithin", 4)])?;
+    let varbwithin_list = opt_f64_list_spec(opts, &[("varbwithin", 5)])?;
+    let grweights_opt = opt_str_spec(opts, &[("grweights", 3)]);
 
-    let g = if !means.is_empty() { means.len() } else { ngroups_opt.as_ref().map(|v| v[0] as usize).unwrap_or(1) };
-    let mut k = if !means.is_empty() { means[0].len() } else { nrepeated_opt.as_ref().map(|v| v[0] as usize).unwrap_or(2) };
     let mut cov_mat: Option<Vec<Vec<f64>>> = None;
     if let Some(ref name) = cov_opt {
-        if let Some(m) = matrices.get(&name.to_ascii_lowercase()) {
-            cov_mat = Some(matrix_from_stata(m));
-            if k == 2 && !means.is_empty() && nrepeated_opt.is_none() { k = means[0].len(); }
-            if let Some(ref cm) = cov_mat { k = cm.len(); }
+        let m = matrices
+            .get(&name.to_ascii_lowercase())
+            .ok_or_else(|| format!("matrix {name} not found"))?;
+        let cm = matrix_from_stata(m);
+        if cm.is_empty() || cm.len() != cm[0].len() {
+            return Err(format!("covmatrix({name}) must be a square matrix"));
         }
+        cov_mat = Some(cm);
     }
-    let sigma2 = varerror.as_ref().map(|v| v[0]).unwrap_or_else(|| cov_mat.as_ref().and_then(|cm| cm.first().and_then(|r| r.first().copied())).unwrap_or(1.0));
-    let rho = corr.as_ref().map(|v| v[0]).unwrap_or_else(|| {
-        cov_mat.as_ref().and_then(|cm| if k > 1 && cm[0][0] != 0.0 { Some(cm[0][1] / cm[0][0]) } else { None }).unwrap_or(0.0)
-    });
-    let mut grw = vec![1.0; g];
-    if let Some(ref gw) = grweights_opt {
-        let parts: Vec<String> = split_words_balanced(gw);
-        // Take first set if multiple parallel sets
-        let first = parts.first().cloned().unwrap_or_else(|| gw.clone());
-        let cleaned = first.trim_matches(|ch| ch == '(' || ch == ')');
-        let vals = parse_nice(cleaned).unwrap_or_else(|_| vec![1.0; g]);
-        if vals.len() >= g { grw = vals[..g].to_vec(); }
-    }
-    let wsum: f64 = grw.iter().sum();
-    let wnorm: Vec<f64> = grw.iter().map(|w| w / wsum).collect();
 
-    let col_means: Vec<f64> = if !means.is_empty() {
-        (0..k).map(|j| means.iter().map(|r| r[j]).sum::<f64>() / g as f64).collect()
-    } else { vec![0.0; k] };
-    let row_means: Vec<f64> = if !means.is_empty() {
-        means.iter().map(|r| r.iter().sum::<f64>() / k as f64).collect()
-    } else { vec![0.0; g] };
-    let grand: f64 = if !means.is_empty() {
-        means.iter().flat_map(|r| r.iter()).sum::<f64>() / (g * k) as f64
-    } else { 0.0 };
-    let var_within: f64 = if col_means.len() > 0 {
-        col_means.iter().map(|m| (m - col_means.iter().sum::<f64>() / k as f64).powi(2)).sum::<f64>() / k as f64
-    } else { 0.0 };
-    let var_between: f64 = row_means.iter().enumerate().map(|(i, m)| wnorm.get(i).copied().unwrap_or(0.0) * (m - row_means.iter().enumerate().map(|(j, mm)| wnorm.get(j).copied().unwrap_or(0.0) * mm).sum::<f64>()).powi(2)).sum();
-    let var_bwithin: f64 = if !means.is_empty() {
-        let mut ss = 0.0;
-        for i in 0..g {
-            for j in 0..k {
-                let fitted = row_means[i] + col_means[j] - grand;
-                ss += (means[i][j] - fitted).powi(2);
-            }
-        }
-        ss / (g * k) as f64
-    } else { 0.0 };
-    let var_we = sigma2 * (1.0 - rho) / k as f64;
-    let var_be = sigma2 * (1.0 + (k - 1) as f64 * rho) / k as f64;
-    let var_eff = if let Some(v) = varbetween.as_ref().or(varwithin.as_ref()).or(varbwithin.as_ref()).map(|x| x[0]) {
-        v
+    let g_base = if !means.is_empty() { means.len() } else { ngroups_opt.as_ref().map(|v| v[0] as usize).unwrap_or(1) };
+    let k_base = if let Some(ref cm) = cov_mat {
+        cm.len()
+    } else if !means.is_empty() {
+        means[0].len()
     } else {
-        match factor.as_str() {
-            "within" => var_within,
-            "bwithin" => var_bwithin,
-            _ => var_between,
-        }
+        nrepeated_opt.as_ref().map(|v| v[0] as usize).unwrap_or(2)
     };
-    let comp_var = match factor.as_str() {
-        "within" | "bwithin" => var_we,
-        _ => var_be,
-    };
-    let delta = (var_eff / comp_var).sqrt();
-    let (df1, df2_factor): (f64, f64) = match factor.as_str() {
-        "within" => ((k - 1) as f64, (k - 1) as f64),
-        "bwithin" => (((g - 1) * (k - 1)) as f64, (k - 1) as f64),
-        _ => ((g - 1) as f64, 1.0),
-    };
-    let df2_subtract = if factor == "between" { g as f64 } else { g as f64 };
-    let power_n = |n: f64| -> f64 {
-        let df2 = if factor == "between" { n - g as f64 } else { (n - g as f64) * (k - 1) as f64 };
-        if df2 <= 0.0 || df1 <= 0.0 { return 0.0; }
-        let ncp = n * var_eff / comp_var;
-        ncf_power(df1, df2, ncp, 0.05)
-    };
+
+    let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
+    base_dims_common(c, mode, &mut dims, false);
+    let mut base = base_sc(c, mode, false);
+    if varerror_list.len() > 1 { dims.push(("varerror".into(), varerror_list.clone())); }
+    base.insert("varerror".into(), varerror_list[0]);
+    if corr_list.len() > 1 { dims.push(("corr".into(), corr_list.clone())); }
+    base.insert("corr".into(), corr_list[0]);
+    if let Some(ref v) = ngroups_opt {
+        if v.len() > 1 { dims.push(("ngroups".into(), v.clone())); }
+        base.insert("ngroups".into(), v[0]);
+    } else {
+        base.insert("ngroups".into(), g_base as f64);
+    }
+    if let Some(ref v) = nrepeated_opt {
+        if v.len() > 1 { dims.push(("nrepeated".into(), v.clone())); }
+        base.insert("nrepeated".into(), v[0]);
+    } else {
+        base.insert("nrepeated".into(), k_base as f64);
+    }
+    if let Some(ref v) = varbetween_list {
+        if v.len() > 1 { dims.push(("varbetween".into(), v.clone())); }
+        base.insert("varbetween".into(), v[0]);
+    }
+    if let Some(ref v) = varwithin_list {
+        if v.len() > 1 { dims.push(("varwithin".into(), v.clone())); }
+        base.insert("varwithin".into(), v[0]);
+    }
+    if let Some(ref v) = varbwithin_list {
+        if v.len() > 1 { dims.push(("varbwithin".into(), v.clone())); }
+        base.insert("varbwithin".into(), v[0]);
+    }
+    let scenarios = expand_combos(&dims, c.parallel, &base);
+
     let mut res = base_result(
         "",
         match factor.as_str() {
@@ -1374,7 +1541,11 @@ pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<St
         Mode::SampleSize => "Estimated sample size for repeated-measures ANOVA".into(),
         Mode::Power => "Estimated power for repeated-measures ANOVA".into(),
         Mode::EffectSize => {
-            let eff = match factor.as_str() { "within" => "within-subjects variance", "bwithin" => "between-within variance", _ => "between-subjects variance" };
+            let eff = match factor.as_str() {
+                "within" => "within-subjects variance",
+                "bwithin" => "between-within variance",
+                _ => "between-subjects variance",
+            };
             format!("Estimated {eff} for repeated-measures ANOVA")
         }
     };
@@ -1383,89 +1554,190 @@ pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<St
         Mode::Power => "Estimated power:".into(),
         Mode::EffectSize => "Estimated effect size and variance:".into(),
     };
-    let mut row = PssRow::default();
-    let alpha = c.alpha[0];
-    let power_t = c.power[0];
-    push_common_row(&mut row, alpha, power_t);
-    row.put("delta", delta);
-    row.put("N_g", g as f64);
-    row.put("N_rep", k as f64);
-    row.put("Var_w", var_eff);
-    row.put("Var_we", comp_var);
-    row.put("Var_b", var_eff);
-    row.put("Var_be", comp_var);
-    row.put("Var_bw", var_eff);
-    row.put("Var_bwe", comp_var);
-    row.put("Var_e", sigma2);
-    row.put("rho", rho);
-    match mode {
-        Mode::SampleSize => {
-            let mut hi = 10.0;
-            while power_n(hi) < power_t && hi < 1e7 { hi *= 2.0; }
-            let min = g as f64 + 0.001;
-            let n_root = solve_root(|n| power_n(n) - power_t, min, hi)?;
-            let n = if c.nfractional { n_root } else if g > 1 { (n_root / g as f64).ceil() * g as f64 } else { n_root.ceil() };
-            row.put("N", n);
-            row.study = vec![
-                ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
-                ("N_g".into(), g as f64), ("N_rep".into(), k as f64),
-                ("Var".into(), var_eff), ("Var_c".into(), comp_var),
-            ];
-            if let Some(s) = varwithin.as_ref().or(varbetween.as_ref()).or(varbwithin.as_ref()) {
-                let _ = s;
-            } else if means.is_empty() {
-            } else {
-                row.study.push(("Var_e".into(), sigma2));
-                row.study.push(("rho".into(), rho));
-            }
-            if g == 1 {
-                row.result = vec![("N".into(), n), ("N per group".into(), n)];
-            } else if !grw.iter().all(|w| (*w - grw[0]).abs() < 1e-12) {
-                let mut rr = vec![("N".into(), n), ("Average N".into(), n / g as f64)];
-                for i in 0..g {
-                    rr.push((format!("N{}", i + 1), (n * wnorm[i]).ceil()));
+
+    for sc in scenarios {
+        let alpha = sc["alpha"];
+        let power_t = sc["power"];
+        let g = if !means.is_empty() { means.len() } else { sc["ngroups"].round().max(1.0) as usize };
+        let k = if let Some(ref cm) = cov_mat {
+            cm.len()
+        } else if !means.is_empty() {
+            means[0].len()
+        } else {
+            sc["nrepeated"].round().max(2.0) as usize
+        };
+        let (eps, sigma2, rho, var_be_cov, var_we_cov) = if let Some(ref cm) = cov_mat {
+            let (e, vbe, vwe) = gg_epsilon(cm);
+            let s2 = cm[0][0];
+            let r = if k > 1 && s2 != 0.0 { cm[0][1] / s2 } else { 0.0 };
+            (e, s2, r, Some(vbe), Some(vwe))
+        } else {
+            let s2 = sc["varerror"];
+            let r = sc["corr"];
+            (1.0, s2, r, None, None)
+        };
+        let mut grw = vec![1.0; g];
+        if let Some(ref gw) = grweights_opt {
+            let parts: Vec<String> = split_words_balanced(gw);
+            let first = parts.first().cloned().unwrap_or_else(|| gw.clone());
+            let cleaned = first.trim_matches(|ch| ch == '(' || ch == ')');
+            let vals = parse_nice(cleaned).unwrap_or_else(|_| vec![1.0; g]);
+            if vals.len() >= g { grw = vals[..g].to_vec(); }
+        }
+        let wsum: f64 = grw.iter().sum();
+        let wnorm: Vec<f64> = grw.iter().map(|w| w / wsum).collect();
+
+        let col_means: Vec<f64> = if !means.is_empty() {
+            (0..k).map(|j| means.iter().map(|r| r[j]).sum::<f64>() / g as f64).collect()
+        } else { vec![0.0; k] };
+        let row_means: Vec<f64> = if !means.is_empty() {
+            means.iter().map(|r| r.iter().sum::<f64>() / k as f64).collect()
+        } else { vec![0.0; g] };
+        let grand: f64 = if !means.is_empty() {
+            means.iter().flat_map(|r| r.iter()).sum::<f64>() / (g * k) as f64
+        } else { 0.0 };
+        let var_within: f64 = if !col_means.is_empty() {
+            let cm_bar = col_means.iter().sum::<f64>() / k as f64;
+            col_means.iter().map(|m| (m - cm_bar).powi(2)).sum::<f64>() / k as f64
+        } else { 0.0 };
+        let rm_bar: f64 = row_means.iter().enumerate().map(|(j, mm)| wnorm.get(j).copied().unwrap_or(0.0) * mm).sum();
+        let var_between: f64 = row_means.iter().enumerate().map(|(i, m)| wnorm.get(i).copied().unwrap_or(0.0) * (m - rm_bar).powi(2)).sum();
+        let var_bwithin: f64 = if !means.is_empty() {
+            let mut ss = 0.0;
+            for i in 0..g {
+                for j in 0..k {
+                    let fitted = row_means[i] + col_means[j] - grand;
+                    ss += (means[i][j] - fitted).powi(2);
                 }
-                row.result = rr;
-            } else {
-                row.result = vec![("N".into(), n), ("N per group".into(), (n / g as f64))];
             }
-            row.r_scalars = vec![("N".into(), n), ("delta".into(), delta), ("N_rep".into(), k as f64)];
-        }
-        Mode::Power => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let pw = power_n(n);
-            row.put("N", n);
-            row.put("power", pw);
-            row.study = vec![
-                ("alpha".into(), alpha), ("N".into(), n), ("N per group".into(), n / g as f64),
-                ("delta".into(), delta), ("N_g".into(), g as f64), ("N_rep".into(), k as f64),
-            ];
-            row.result = vec![("power".into(), pw)];
-            row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("delta".into(), delta)];
-        }
-        Mode::EffectSize => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
+            ss / (g * k) as f64
+        } else { 0.0 };
+        let var_we = var_we_cov.unwrap_or_else(|| sigma2 * (1.0 - rho) / k as f64);
+        let var_be = var_be_cov.unwrap_or_else(|| sigma2 * (1.0 + (k - 1) as f64 * rho) / k as f64);
+        let var_eff = match factor.as_str() {
+            "within" => sc.get("varwithin").copied().unwrap_or(var_within),
+            "bwithin" => sc.get("varbwithin").copied().unwrap_or(var_bwithin),
+            _ => sc.get("varbetween").copied().unwrap_or(var_between),
+        };
+        let comp_var = match factor.as_str() {
+            "within" | "bwithin" => var_we,
+            _ => var_be,
+        };
+        let delta = (var_eff / comp_var.max(1e-30)).sqrt();
+        let eps_eff = match factor.as_str() {
+            "within" | "bwithin" => eps,
+            _ => 1.0,
+        };
+        let df1: f64 = match factor.as_str() {
+            "within" => (k - 1) as f64,
+            "bwithin" => ((g - 1) * (k - 1)) as f64,
+            _ => (g - 1) as f64,
+        };
+        let power_n = |n: f64| -> f64 {
             let df2 = if factor == "between" { n - g as f64 } else { (n - g as f64) * (k - 1) as f64 };
-            let mut hi = 0.1;
-            while ncf_power(df1, df2, n * hi / comp_var, alpha) < power_t && hi < 1e8 { hi *= 2.0; }
-            let v_out = solve_root(|v| ncf_power(df1, df2, n * v / comp_var, alpha) - power_t, 0.0, hi)?;
-            let d_out = (v_out / comp_var).sqrt();
-            row.put("N", n);
-            row.put("delta", d_out);
-            row.put("Var_b", v_out);
-            row.put("Var_w", v_out);
-            row.put("Var_bw", v_out);
-            row.study = vec![
-                ("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n),
-                ("N per group".into(), n / g as f64), ("N_g".into(), g as f64), ("N_rep".into(), k as f64),
-                ("Var_c".into(), comp_var),
-            ];
-            row.result = vec![("delta".into(), d_out), ("Var".into(), v_out)];
-            row.r_scalars = vec![("delta".into(), d_out), ("Var".into(), v_out), ("N".into(), n)];
+            let df1_e = eps_eff * df1;
+            let df2_e = eps_eff * df2;
+            if df2_e <= 0.0 || df1_e <= 0.0 { return 0.0; }
+            let ncp = eps_eff * n * var_eff / comp_var.max(1e-30);
+            ncf_power(df1_e, df2_e, ncp, alpha)
+        };
+        let mut row = PssRow::default();
+        push_common_row(&mut row, alpha, power_t);
+        row.put("delta", delta);
+        row.put("N_g", g as f64);
+        row.put("N_rep", k as f64);
+        row.put("Var_w", var_eff);
+        row.put("Var_we", comp_var);
+        row.put("Var_b", var_eff);
+        row.put("Var_be", comp_var);
+        row.put("Var_bw", var_eff);
+        row.put("Var_bwe", comp_var);
+        row.put("Var_e", sigma2);
+        row.put("rho", rho);
+        if cov_mat.is_some() {
+            row.put("epsilon", eps_eff);
         }
+        match mode {
+            Mode::SampleSize => {
+                let mut hi = 10.0;
+                while power_n(hi) < power_t && hi < 1e7 { hi *= 2.0; }
+                let min = g as f64 + 0.001;
+                let n_root = solve_root_with(|n| power_n(n) - power_t, min, hi, c.solver_opts())?;
+                let n = if c.nfractional { n_root } else if g > 1 { (n_root / g as f64).ceil() * g as f64 } else { n_root.ceil() };
+                row.put("N", n);
+                row.study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
+                    ("N_g".into(), g as f64), ("N_rep".into(), k as f64),
+                    ("Var".into(), var_eff), ("Var_c".into(), comp_var),
+                ];
+                if cov_mat.is_some() && factor != "between" {
+                    row.study.push(("epsilon".into(), eps_eff));
+                } else if !means.is_empty() && varwithin_list.is_none() && varbetween_list.is_none() && varbwithin_list.is_none() {
+                    row.study.push(("Var_e".into(), sigma2));
+                    row.study.push(("rho".into(), rho));
+                }
+                if g == 1 {
+                    row.result = vec![("N".into(), n), ("N per group".into(), n)];
+                } else if !grw.iter().all(|w| (*w - grw[0]).abs() < 1e-12) {
+                    let mut rr = vec![("N".into(), n), ("Average N".into(), n / g as f64)];
+                    for (i, &wn) in wnorm.iter().enumerate() {
+                        rr.push((format!("N{}", i + 1), (n * wn).ceil()));
+                    }
+                    row.result = rr;
+                } else {
+                    row.result = vec![("N".into(), n), ("N per group".into(), n / g as f64)];
+                }
+                row.r_scalars = vec![("N".into(), n), ("delta".into(), delta), ("N_rep".into(), k as f64)];
+                if cov_mat.is_some() { row.r_scalars.push(("epsilon".into(), eps_eff)); }
+            }
+            Mode::Power => {
+                let n = sc.get("N").copied().ok_or("n() required")?;
+                let pw = power_n(n);
+                row.put("N", n);
+                row.put("power", pw);
+                row.study = vec![
+                    ("alpha".into(), alpha), ("N".into(), n), ("N per group".into(), n / g as f64),
+                    ("delta".into(), delta), ("N_g".into(), g as f64), ("N_rep".into(), k as f64),
+                ];
+                if cov_mat.is_some() && factor != "between" {
+                    row.study.push(("epsilon".into(), eps_eff));
+                }
+                row.result = vec![("power".into(), pw)];
+                row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("delta".into(), delta)];
+                if cov_mat.is_some() { row.r_scalars.push(("epsilon".into(), eps_eff)); }
+            }
+            Mode::EffectSize => {
+                let n = sc.get("N").copied().ok_or("n() required")?;
+                let df2 = if factor == "between" { n - g as f64 } else { (n - g as f64) * (k - 1) as f64 };
+                let df1_e = eps_eff * df1;
+                let df2_e = eps_eff * df2;
+                let mut hi = 0.1;
+                while ncf_power(df1_e, df2_e, eps_eff * n * hi / comp_var.max(1e-30), alpha) < power_t && hi < 1e8 { hi *= 2.0; }
+                let v_out = solve_root_with(|v| ncf_power(df1_e, df2_e, eps_eff * n * v / comp_var.max(1e-30), alpha) - power_t, 0.0, hi, c.solver_opts())?;
+                let d_out = (v_out / comp_var.max(1e-30)).sqrt();
+                row.put("N", n);
+                row.put("delta", d_out);
+                row.put("Var_b", v_out);
+                row.put("Var_w", v_out);
+                row.put("Var_bw", v_out);
+                row.study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n),
+                    ("N per group".into(), n / g as f64), ("N_g".into(), g as f64), ("N_rep".into(), k as f64),
+                    ("Var_c".into(), comp_var),
+                ];
+                if cov_mat.is_some() && factor != "between" {
+                    row.study.push(("epsilon".into(), eps_eff));
+                }
+                row.result = vec![("delta".into(), d_out), ("Var".into(), v_out)];
+                row.r_scalars = vec![("delta".into(), d_out), ("Var".into(), v_out), ("N".into(), n)];
+                if cov_mat.is_some() { row.r_scalars.push(("epsilon".into(), eps_eff)); }
+            }
+        }
+        res.rows.push(row);
     }
-    res.rows.push(row);
-    finish(&mut res, c, &["alpha", "power", "N", "N1", "N2", "delta", "N_rep", "Var_b", "Var_w", "Var_bw"]);
+    let mut cols = vec!["alpha", "power", "N", "N1", "N2", "delta", "N_rep", "Var_b", "Var_w", "Var_bw"];
+    if cov_mat.is_some() { cols.push("epsilon"); }
+    finish(&mut res, c, &cols);
     Ok(res)
 }
 
@@ -1476,12 +1748,12 @@ pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<St
 pub fn eval_trend(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<String, StataMatrix>) -> Result<PssResult, String> {
     let mode = mode_for(c);
     let pos = split_words_balanced(args);
-    let mut probs: Vec<f64> = Vec::new();
+    let mut prob_lists: Vec<Vec<f64>> = Vec::new();
     let exposure_raw = opt_str(opts, &["exposure"]);
     let exposure = match exposure_raw.as_deref() {
         Some(name) => {
             if let Some(m) = matrices.get(name) {
-                Some(matrix_from_stata(m).into_iter().flat_map(|r| r).collect::<Vec<f64>>())
+                Some(matrix_from_stata(m).into_iter().flatten().collect::<Vec<f64>>())
             } else {
                 Some(parse_nice(name)?)
             }
@@ -1492,15 +1764,19 @@ pub fn eval_trend(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Strin
     if !pos.is_empty() {
         if pos.len() > 1 {
             for tok in &pos {
-                probs.push(parse_nice(tok)?[0]);
+                prob_lists.push(parse_nice(tok)?);
             }
         } else if let Some(m) = matrices.get(&pos[0].to_ascii_lowercase()) {
-            probs = matrix_from_stata(m).into_iter().flat_map(|r| r).collect();
+            for v in matrix_from_stata(m).into_iter().flatten() {
+                prob_lists.push(vec![v]);
+            }
         } else {
-            probs = parse_nice(&pos[0])?;
+            for v in parse_nice(&pos[0])? {
+                prob_lists.push(vec![v]);
+            }
         }
     }
-    let j = probs.len().max(2);
+    let j = prob_lists.len().max(2);
     let weights: Vec<f64> = if let Some(ref gw) = grweights_opt {
         parse_nice(gw).unwrap_or_else(|_| vec![1.0; j])
     } else {
@@ -1515,25 +1791,20 @@ pub fn eval_trend(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Strin
     };
     let score_mean: f64 = wnorm.iter().enumerate().map(|(i, w)| w * scores.get(i).copied().unwrap_or(0.0)).sum();
     let dx: Vec<f64> = (0..j).map(|i| scores.get(i).copied().unwrap_or(0.0) - score_mean).collect();
-    let pbar: f64 = wnorm.iter().enumerate().map(|(i, w)| w * probs.get(i).copied().unwrap_or(0.0)).sum();
     let s_x2: f64 = wnorm.iter().enumerate().map(|(i, w)| w * dx[i].powi(2)).sum();
-    let var_alt_coef: f64 = wnorm.iter().enumerate().map(|(i, w)| {
-        let p = probs.get(i).copied().unwrap_or(0.0);
-        w * p * (1.0 - p) * dx[i].powi(2)
-    }).sum();
-    let a_coef: f64 = wnorm.iter().enumerate().map(|(i, w)| w * probs.get(i).copied().unwrap_or(0.0) * dx[i]).sum();
-    let var0_coef = pbar * (1.0 - pbar) * s_x2;
-    let z_coef = if var_alt_coef > 0.0 { a_coef / var_alt_coef.sqrt() } else { 0.0 };
-    let z_alpha = inv_normal(1.0 - c.alpha[0] / if c.onesided { 1.0 } else { 2.0 });
-    let power_n = |n: f64| -> f64 {
-        let z = a_coef * n.sqrt() / var_alt_coef.sqrt();
-        let crit = z_alpha * (var0_coef / var_alt_coef).sqrt();
-        if c.onesided {
-            if a_coef >= 0.0 { norm_cdf(z - crit) } else { norm_cdf(-z - crit) }
-        } else {
-            norm_cdf(z - crit) + norm_cdf(-z - crit)
+
+    let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
+    base_dims_common(c, mode, &mut dims, false);
+    let mut base = base_sc(c, mode, false);
+    for (i, pl) in prob_lists.iter().enumerate() {
+        let key = format!("p{}", i + 1);
+        base.insert(key.clone(), pl[0]);
+        if pl.len() > 1 {
+            dims.push((key, pl.clone()));
         }
-    };
+    }
+    let scenarios = expand_combos(&dims, c.parallel, &base);
+
     let mut res = base_result("", "Cochran-Armitage test for trend", "H0: trend = 0 versus Ha: trend != 0", "trend");
     res.title = match mode {
         Mode::SampleSize => "Estimated sample size for a trend test".into(),
@@ -1545,49 +1816,75 @@ pub fn eval_trend(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Strin
         Mode::Power => "Estimated power:".into(),
         Mode::EffectSize => "Estimated target parameters:".into(),
     };
-    let mut row = PssRow::default();
-    push_common_row(&mut row, c.alpha[0], c.power[0]);
-    row.put("delta", z_coef);
-    match mode {
-        Mode::SampleSize => {
-            let n_root = solve_n_ff(power_n, c.power[0], 2.0, true)?;
-            let wunits: f64 = if grweights_opt.is_some() { weights.iter().sum() } else { j as f64 };
-            let n = if c.nfractional { n_root } else { (n_root / wunits).ceil() * wunits };
-            row.put("N", n);
-            row.study = vec![
-                ("alpha".into(), c.alpha[0]), ("power".into(), c.power[0]), ("delta".into(), z_coef),
-                ("N_g".into(), j as f64),
-            ];
-            for (i, p) in probs.iter().enumerate() { row.study.push((format!("p{}", i + 1), *p)); }
-            row.result = vec![("N".into(), n)];
-            row.r_scalars = vec![("N".into(), n), ("delta".into(), z_coef)];
+    for sc in scenarios {
+        let alpha = sc["alpha"];
+        let power_t = sc["power"];
+        let probs: Vec<f64> = (0..j).map(|i| sc.get(&format!("p{}", i + 1)).copied().unwrap_or(0.0)).collect();
+        let pbar: f64 = wnorm.iter().enumerate().map(|(i, w)| w * probs[i]).sum();
+        let var_alt_coef: f64 = wnorm.iter().enumerate().map(|(i, w)| w * probs[i] * (1.0 - probs[i]) * dx[i].powi(2)).sum();
+        let a_coef: f64 = wnorm.iter().enumerate().map(|(i, w)| w * probs[i] * dx[i]).sum();
+        let var0_coef = pbar * (1.0 - pbar) * s_x2;
+        let z_coef = if var_alt_coef > 0.0 { a_coef / var_alt_coef.sqrt() } else { 0.0 };
+        let dir_u = effective_dir_upper(c, a_coef);
+        let z_alpha = inv_normal(1.0 - alpha / if c.onesided { 1.0 } else { 2.0 });
+        let power_n = |n: f64| -> f64 {
+            let z = a_coef * n.sqrt() / var_alt_coef.max(1e-30).sqrt();
+            let crit = z_alpha * (var0_coef / var_alt_coef.max(1e-30)).sqrt();
+            if c.onesided {
+                if dir_u { norm_cdf(z - crit) } else { norm_cdf(-z - crit) }
+            } else {
+                (norm_cdf(z - crit) + norm_cdf(-z - crit)).clamp(0.0, 1.0)
+            }
+        };
+        let mut row = PssRow::default();
+        push_common_row(&mut row, alpha, power_t);
+        row.put("delta", z_coef);
+        for (i, &p) in probs.iter().enumerate() {
+            row.put(&format!("p{}", i + 1), p);
         }
-        Mode::Power => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let pw = power_n(n);
-            row.put("N", n);
-            row.put("power", pw);
-            row.study = vec![
-                ("alpha".into(), c.alpha[0]), ("N".into(), n), ("delta".into(), z_coef),
-                ("N_g".into(), j as f64),
-            ];
-            row.result = vec![("power".into(), pw)];
-            row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("delta".into(), z_coef)];
+        match mode {
+            Mode::SampleSize => {
+                let n_root = solve_n_ff(power_n, power_t, 2.0, true, c.solver_opts())?;
+                let wunits: f64 = if grweights_opt.is_some() { weights.iter().sum() } else { j as f64 };
+                let n = if c.nfractional { n_root } else { (n_root / wunits).ceil() * wunits };
+                row.put("N", n);
+                row.study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), z_coef),
+                    ("N_g".into(), j as f64),
+                ];
+                for (i, &p) in probs.iter().enumerate() { row.study.push((format!("p{}", i + 1), p)); }
+                row.result = vec![("N".into(), n)];
+                row.r_scalars = vec![("N".into(), n), ("delta".into(), z_coef)];
+            }
+            Mode::Power => {
+                let n = sc.get("N").copied().ok_or("n() required")?;
+                let pw = power_n(n);
+                row.put("N", n);
+                row.put("power", pw);
+                row.study = vec![
+                    ("alpha".into(), alpha), ("N".into(), n), ("delta".into(), z_coef),
+                    ("N_g".into(), j as f64),
+                ];
+                row.result = vec![("power".into(), pw)];
+                row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("delta".into(), z_coef)];
+            }
+            Mode::EffectSize => {
+                let n = sc.get("N").copied().ok_or("n() required")?;
+                let z_need = (z_alpha + inv_normal(power_t)) / n.sqrt();
+                let scale = if z_coef != 0.0 { z_need / z_coef } else { 1.0 };
+                row.put("N", n);
+                row.put("delta", z_need);
+                row.study = vec![("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n), ("N_g".into(), j as f64)];
+                row.result = vec![("delta".into(), z_need), ("scale".into(), scale)];
+                row.r_scalars = vec![("delta".into(), z_need), ("N".into(), n)];
+            }
         }
-        Mode::EffectSize => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let z_need = (inv_normal(1.0 - c.alpha[0] / if c.onesided { 1.0 } else { 2.0 }) + inv_normal(c.power[0])) / n.sqrt();
-            // Scale probability differences to produce needed z coefficient (linear approximation)
-            let scale = if z_coef != 0.0 { z_need / z_coef } else { 1.0 };
-            row.put("N", n);
-            row.put("delta", z_need);
-            row.study = vec![("alpha".into(), c.alpha[0]), ("power".into(), c.power[0]), ("N".into(), n), ("N_g".into(), j as f64)];
-            row.result = vec![("delta".into(), z_need), ("scale".into(), scale)];
-            row.r_scalars = vec![("delta".into(), z_need), ("N".into(), n)];
-        }
+        res.rows.push(row);
     }
-    res.rows.push(row);
-    finish(&mut res, c, &["alpha", "power", "N", "delta", "p1", "p2", "p3"]);
+    let mut cols: Vec<String> = vec!["alpha".into(), "power".into(), "N".into(), "delta".into()];
+    for i in 1..=j { cols.push(format!("p{i}")); }
+    let col_refs: Vec<&str> = cols.iter().map(|s| s.as_str()).collect();
+    finish(&mut res, c, &col_refs);
     Ok(res)
 }
 
@@ -1636,24 +1933,24 @@ fn mcc_moments(p0: f64, orv: f64, rho: f64, m: usize) -> (f64, f64, f64, f64) {
     let q1 = 1.0 - p1;
     let s = (p1 * q1 * p0 * q0).max(0.0).sqrt();
     let p11 = p1 * p0 + rho * s;
-    let p10 = p1 * q0 - rho * s;
+    let _p10 = p1 * q0 - rho * s;
     let p01 = q1 * p0 - rho * s;
     let p0p = (p11 / p1.max(1e-15)).clamp(0.0, 1.0);
     let p0m = (p01 / q1.max(1e-15)).clamp(0.0, 1.0);
     let q0p = 1.0 - p0p;
     let q0m = 1.0 - p0m;
     let mut tm = vec![0.0; m + 1];
-    for mm in 1..=m {
-        tm[mm] = p1 * mcc_comb(m, mm - 1) * p0p.powi((mm - 1) as i32) * q0p.powi((m - mm + 1) as i32)
+    for (mm, tm_val) in tm.iter_mut().enumerate().skip(1) {
+        *tm_val = p1 * mcc_comb(m, mm - 1) * p0p.powi((mm - 1) as i32) * q0p.powi((m - mm + 1) as i32)
             + q1 * mcc_comb(m, mm) * p0m.powi(mm as i32) * q0m.powi((m - mm) as i32);
     }
     let mom = |th: f64| -> (f64, f64) {
         let mut e = 0.0;
         let mut v = 0.0;
-        for mm in 1..=m {
+        for (mm, &tm_val) in tm.iter().enumerate().skip(1) {
             let den = mm as f64 * th + (m - mm + 1) as f64;
-            e += mm as f64 * tm[mm] * th / den;
-            v += mm as f64 * tm[mm] * th * (m - mm + 1) as f64 / (den * den);
+            e += mm as f64 * tm_val * th / den;
+            v += mm as f64 * tm_val * th * (m - mm + 1) as f64 / (den * den);
         }
         (e, v)
     };
@@ -1662,6 +1959,7 @@ fn mcc_moments(p0: f64, orv: f64, rho: f64, m: usize) -> (f64, f64, f64, f64) {
     (e0, v0, e1, v1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mcc_power_n(n: f64, p0: f64, orv: f64, rho: f64, m: usize, alpha: f64, onesided: bool, lower: bool) -> f64 {
     let (e0, v0, e1, v1) = mcc_moments(p0, orv, rho, m);
     let d = n * (e1 - e0);
@@ -1676,15 +1974,17 @@ fn mcc_power_n(n: f64, p0: f64, orv: f64, rho: f64, m: usize, alpha: f64, onesid
     }
 }
 
-fn mcc_solve_n(p0: f64, orv: f64, rho: f64, m: usize, alpha: f64, power: f64, onesided: bool, lower: bool) -> Result<f64, String> {
+#[allow(clippy::too_many_arguments)]
+fn mcc_solve_n(p0: f64, orv: f64, rho: f64, m: usize, alpha: f64, power: f64, onesided: bool, lower: bool, s: SolverOpts) -> Result<f64, String> {
     let f = |n: f64| mcc_power_n(n, p0, orv, rho, m, alpha, onesided, lower) - power;
     let mut hi = 10.0;
     while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
     if f(hi) < 0.0 { return Err("could not find a sample size".into()); }
-    solve_root(f, 1e-6, hi)
+    solve_root_with(f, 1e-6, hi, s)
 }
 
-fn mcc_solve_or(p0: f64, rho: f64, m: usize, n: f64, alpha: f64, power: f64, onesided: bool, lower: bool) -> Result<f64, String> {
+#[allow(clippy::too_many_arguments)]
+fn mcc_solve_or(p0: f64, rho: f64, m: usize, n: f64, alpha: f64, power: f64, onesided: bool, lower: bool, s: SolverOpts) -> Result<f64, String> {
     let f = |log_or: f64| mcc_power_n(n, p0, log_or.exp(), rho, m, alpha, onesided, lower) - power;
     let (lo, hi) = if lower { (-8.0, 0.0) } else { (0.0, 8.0) };
     let mut a = lo;
@@ -1696,7 +1996,7 @@ fn mcc_solve_or(p0: f64, rho: f64, m: usize, n: f64, alpha: f64, power: f64, one
         a = if lower { -3.0 } else { 0.001 };
         b = if lower { -0.001 } else { 3.0 };
     }
-    solve_root(f, a, b).map(|x| x.exp())
+    solve_root_with(f, a, b, s).map(|x| x.exp())
 }
 
 pub fn eval_mcc(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
@@ -1754,7 +2054,7 @@ pub fn eval_mcc(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
         row.put("corr", rho);
         match mode {
             Mode::SampleSize => {
-                let n_frac = mcc_solve_n(p, orv, rho, m, alpha, power_t, c.onesided, lower_dir)?;
+                let n_frac = mcc_solve_n(p, orv, rho, m, alpha, power_t, c.onesided, lower_dir, c.solver_opts())?;
                 let n = if c.nfractional { n_frac } else { n_frac.ceil() };
                 row.put("N", n);
                 row.put("oratio", orv);
@@ -1765,7 +2065,7 @@ pub fn eval_mcc(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
                 ];
                 row.result = vec![("N".into(), n)];
                 if compare && m != 1 {
-                    let n1 = mcc_solve_n(p, orv, rho, 1, alpha, power_t, c.onesided, lower_dir)?;
+                    let n1 = mcc_solve_n(p, orv, rho, 1, alpha, power_t, c.onesided, lower_dir, c.solver_opts())?;
                     let f_m = if c.nfractional { n_frac / n1 } else { n.ceil() / n1.ceil() };
                     row.put("F_M", f_m);
                     row.result.push(("F_M".into(), f_m));
@@ -1791,7 +2091,7 @@ pub fn eval_mcc(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
             }
             Mode::EffectSize => {
                 let n = sc.get("N").copied().or_else(|| c.n.as_ref().map(|v| v[0])).ok_or("n() required")?;
-                orv = mcc_solve_or(p, rho, m, n, alpha, power_t, c.onesided, lower_dir)?;
+                orv = mcc_solve_or(p, rho, m, n, alpha, power_t, c.onesided, lower_dir, c.solver_opts())?;
                 row.put("N", n);
                 row.put("oratio", orv);
                 row.put("delta", orv);
@@ -1819,74 +2119,213 @@ pub fn eval_mcc(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
 // power cmh
 // ---------------------------------------------------------------------------
 
+/// Woolson-Bean-Rojas / Nam CMH stratified score-test moments per unit total N:
+/// returns (mu, v0, va) across K strata with control probs `p1`, common odds ratio `orv`,
+/// normalized stratum weights `w`, and experimental-arm fractions `t`.
+fn cmh_moments(p1: &[f64], orv: f64, w: &[f64], t: &[f64]) -> (f64, f64, f64) {
+    let mut mu = 0.0;
+    let mut v0 = 0.0;
+    let mut va = 0.0;
+    for k in 0..p1.len() {
+        let p1k = p1[k];
+        let p2k = (orv * p1k) / (1.0 - p1k + orv * p1k).max(1e-30);
+        let wk = w[k];
+        let tk = t[k];
+        let pbar = (1.0 - tk) * p1k + tk * p2k;
+        let coeff = wk * tk * (1.0 - tk);
+        mu += coeff * (p2k - p1k);
+        v0 += coeff * pbar * (1.0 - pbar);
+        va += coeff * ((1.0 - tk) * p2k * (1.0 - p2k) + tk * p1k * (1.0 - p1k));
+    }
+    (mu, v0, va)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmh_power(n: f64, p1: &[f64], orv: f64, w: &[f64], t: &[f64], alpha: f64, one: bool, dir_u: bool, continuity: bool) -> f64 {
+    if n <= 0.0 { return 0.0; }
+    let (mu, v0, va) = cmh_moments(p1, orv, w, t);
+    let sd0 = v0.max(1e-30).sqrt();
+    let sda = va.max(1e-30).sqrt();
+    let cc = if continuity { 0.5 / n.sqrt() } else { 0.0 };
+    let zc = inv_normal(1.0 - alpha / if one { 1.0 } else { 2.0 });
+    let u = ((mu * n.sqrt() - cc) - zc * sd0) / sda;
+    let l = ((-mu * n.sqrt() - cc) - zc * sd0) / sda;
+    if one {
+        if dir_u { norm_cdf(u) } else { norm_cdf(l) }
+    } else {
+        (norm_cdf(u) + norm_cdf(l)).clamp(0.0, 1.0)
+    }
+}
+
 pub fn eval_cmh(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
     let mode = mode_for(c);
     let pos = split_words_balanced(args);
-    let mut probs: Vec<f64> = Vec::new();
+    let mut prob_lists: Vec<Vec<f64>> = Vec::new();
     for tok in &pos {
-        probs.push(parse_nice(tok)?[0]);
+        prob_lists.push(parse_nice(tok)?);
     }
-    let oratio = opt_f64_list(opts, &["or", "oratio"])?.unwrap_or_else(|| vec![1.0]);
-    let orv = oratio[0];
-    let p1 = *probs.get(0).unwrap_or(&0.0);
-    let p2 = *probs.get(1).unwrap_or(&p1);
-    let p3 = *probs.get(2).unwrap_or(&p1);
-    let n_pow = 1.0;
-    // Variance of CMH log-OR approximation
-    let pbar = (p1 + p2 + p3) / 3.0;
-    let var_log_or: f64 = 0.25 * (1.0 / (p1 * (1.0 - p1)).max(1e-9) + 1.0 / (p2 * (1.0 - p2)).max(1e-9) + 1.0 / (p3 * (1.0 - p3)).max(1e-9));
-    let log_or = orv.ln().abs();
-    let z_per_sqrt_n = log_or / var_log_or.max(1e-9).sqrt();
-    let power_n = |n: f64| -> f64 {
-        let z = z_per_sqrt_n * n.sqrt() / (6.0_f64).sqrt();
-        one_sided_power_z(z, c.alpha[0], c.onesided, true)
+    if prob_lists.len() < 2 {
+        return Err("power cmh requires at least 2 stratum probabilities".into());
+    }
+    let k_strata = prob_lists.len();
+    let oratio_list = opt_f64_list(opts, &["oratio", "or"])?.unwrap_or_else(|| vec![1.0]);
+    let strweights_opt = opt_f64_list_spec(opts, &[("strweights", 4)])?;
+    let grweights_opt = opt_f64_list_spec(opts, &[("grweights", 3)])?;
+    let nperstratum_list = opt_f64_list_spec(opts, &[("nperstratum", 4)])?;
+    let continuity = has_opt_spec(opts, &[("continuity", 4)]);
+
+    let raw_w: Vec<f64> = if let Some(ref sw) = strweights_opt {
+        if sw.len() != k_strata {
+            return Err(format!("strweights() must specify {k_strata} weights"));
+        }
+        sw.clone()
+    } else {
+        vec![1.0; k_strata]
     };
+    let w_sum: f64 = raw_w.iter().sum();
+    if w_sum <= 0.0 {
+        return Err("strweights() must sum to a positive number".into());
+    }
+    let w_norm: Vec<f64> = raw_w.iter().map(|x| x / w_sum).collect();
+
+    let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
+    base_dims_common(c, mode, &mut dims, true);
+    let mut base = base_sc(c, mode, true);
+    for (i, pl) in prob_lists.iter().enumerate() {
+        let key = format!("p{}", i + 1);
+        base.insert(key.clone(), pl[0]);
+        if pl.len() > 1 { dims.push((key, pl.clone())); }
+    }
+    if oratio_list.len() > 1 { dims.push(("oratio".into(), oratio_list.clone())); }
+    base.insert("oratio".into(), oratio_list[0]);
+    if let Some(ref nps) = nperstratum_list {
+        if nps.len() > 1 { dims.push(("nperstratum".into(), nps.clone())); }
+        base.insert("nperstratum".into(), nps[0]);
+    }
+    let scenarios = expand_combos(&dims, c.parallel, &base);
+
+    let mut dir_tracker = DirectionTracker::default();
     let mut res = base_result("", "Cochran-Mantel-Haenszel test", "H0: OR = 1 versus Ha: OR != 1", "cmh");
     res.title = match mode {
         Mode::SampleSize => "Estimated sample size for a Cochran-Mantel-Haenszel test".into(),
         Mode::Power => "Estimated power for a Cochran-Mantel-Haenszel test".into(),
-        Mode::EffectSize => "Estimated effect size for a Cochran-Mantel-Haenszel test".into(),
+        Mode::EffectSize => "Estimated odds ratio for a Cochran-Mantel-Haenszel test".into(),
     };
     res.result_heading = match mode {
         Mode::SampleSize => "Estimated sample size:".into(),
         Mode::Power => "Estimated power:".into(),
-        Mode::EffectSize => "Estimated effect size:".into(),
+        Mode::EffectSize => "Estimated effect size and odds ratio:".into(),
     };
-    let mut row = PssRow::default();
-    push_common_row(&mut row, c.alpha[0], c.power[0]);
-    row.put("oratio", orv);
-    row.put("delta", orv);
-    let _ = n_pow;
-    match mode {
-        Mode::SampleSize => {
-            let n = solve_n_ff(power_n, c.power[0], 2.0, c.nfractional)?;
-            row.put("N", n);
-            row.study = vec![("alpha".into(), c.alpha[0]), ("power".into(), c.power[0]), ("or".into(), orv)];
-            row.result = vec![("N".into(), n)];
-            row.r_scalars = vec![("N".into(), n), ("oratio".into(), orv)];
+
+    for sc in scenarios {
+        let alpha = sc["alpha"];
+        let power_t = sc["power"];
+        let orv = sc["oratio"];
+        let nratio = sc.get("nratio").copied().unwrap_or(1.0);
+        let p1: Vec<f64> = (0..k_strata).map(|i| sc[&format!("p{}", i + 1)]).collect();
+        let t_frac: Vec<f64> = if let Some(ref gw) = grweights_opt {
+            if gw.len() == 2 {
+                vec![gw[1] / (gw[0] + gw[1]); k_strata]
+            } else if gw.len() == 2 * k_strata {
+                (0..k_strata).map(|k| gw[2 * k + 1] / (gw[2 * k] + gw[2 * k + 1])).collect()
+            } else {
+                vec![nratio / (1.0 + nratio); k_strata]
+            }
+        } else {
+            vec![nratio / (1.0 + nratio); k_strata]
+        };
+        let dir_u = effective_dir_upper(c, orv - 1.0);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
         }
-        Mode::Power => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let pw = power_n(n);
-            row.put("N", n);
-            row.put("power", pw);
-            row.study = vec![("alpha".into(), c.alpha[0]), ("N".into(), n), ("or".into(), orv)];
-            row.result = vec![("power".into(), pw)];
-            row.r_scalars = vec![("power".into(), pw), ("N".into(), n)];
+        let mut row = PssRow::default();
+        push_common_row(&mut row, alpha, power_t);
+        row.put("oratio", orv);
+        row.put("delta", orv);
+        row.put("N_g", k_strata as f64);
+        for (i, &p) in p1.iter().enumerate() {
+            row.put(&format!("p{}", i + 1), p);
         }
-        Mode::EffectSize => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let z_need = inv_normal(1.0 - c.alpha[0] / if c.onesided { 1.0 } else { 2.0 }) + inv_normal(c.power[0]);
-            let or_out = (z_need * (6.0_f64).sqrt() / (n.sqrt() * 1.0 / var_log_or.max(1e-9).sqrt())).exp();
-            row.put("N", n);
-            row.put("oratio", or_out);
-            row.put("delta", or_out);
-            row.study = vec![("alpha".into(), c.alpha[0]), ("power".into(), c.power[0]), ("N".into(), n)];
-            row.result = vec![("or".into(), or_out)];
+        match mode {
+            Mode::SampleSize => {
+                if (orv - 1.0).abs() < 1e-12 {
+                    return Err("oratio() must differ from 1".into());
+                }
+                let f = |n: f64| cmh_power(n, &p1, orv, &w_norm, &t_frac, alpha, c.onesided, dir_u, continuity) - power_t;
+                let n = solve_n_ff(|n| f(n) + power_t, power_t, 2.0, c.nfractional, c.solver_opts())?;
+                row.put("N", n);
+                let mut study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t),
+                    ("oratio".into(), orv), ("N_g".into(), k_strata as f64),
+                ];
+                for (i, &p) in p1.iter().enumerate() { study.push((format!("p{}", i + 1), p)); }
+                row.study = study;
+                row.result = vec![("N".into(), n)];
+                row.r_scalars = vec![("N".into(), n), ("oratio".into(), orv), ("delta".into(), orv)];
+            }
+            Mode::Power => {
+                let n = if let Some(nps) = sc.get("nperstratum").copied() {
+                    nps * k_strata as f64
+                } else {
+                    sc.get("N").copied().ok_or("n() required")?
+                };
+                let pw = cmh_power(n, &p1, orv, &w_norm, &t_frac, alpha, c.onesided, dir_u, continuity);
+                row.put("N", n);
+                row.put("power", pw);
+                let mut study = vec![
+                    ("alpha".into(), alpha), ("N".into(), n),
+                    ("oratio".into(), orv), ("N_g".into(), k_strata as f64),
+                ];
+                for (i, &p) in p1.iter().enumerate() { study.push((format!("p{}", i + 1), p)); }
+                row.study = study;
+                row.result = vec![("power".into(), pw)];
+                row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("oratio".into(), orv)];
+            }
+            Mode::EffectSize => {
+                let n = if let Some(nps) = sc.get("nperstratum").copied() {
+                    nps * k_strata as f64
+                } else {
+                    sc.get("N").copied().ok_or("n() required")?
+                };
+                let lower = c.direction == "lower";
+                let sign = if lower { -1.0 } else { 1.0 };
+                let f = |mag: f64| {
+                    let or_try = (sign * mag).exp();
+                    cmh_power(n, &p1, or_try, &w_norm, &t_frac, alpha, c.onesided, sign > 0.0, continuity) - power_t
+                };
+                let mut hi = 0.05;
+                while f(hi) < 0.0 && hi < 20.0 { hi *= 1.6; }
+                let log_or = solve_root_with(f, 0.0, hi, c.solver_opts())?;
+                let or_out = (sign * log_or).exp();
+                row.put("N", n);
+                row.put("oratio", or_out);
+                row.put("delta", or_out);
+                let mut study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n),
+                    ("N_g".into(), k_strata as f64),
+                ];
+                for (i, &p) in p1.iter().enumerate() { study.push((format!("p{}", i + 1), p)); }
+                row.study = study;
+                row.result = vec![("delta".into(), or_out), ("oratio".into(), or_out)];
+                row.r_scalars = vec![("delta".into(), or_out), ("oratio".into(), or_out), ("N".into(), n)];
+            }
         }
+        res.rows.push(row);
     }
-    res.rows.push(row);
-    finish(&mut res, c, &["alpha", "power", "N", "delta", "p1", "p2", "p3", "oratio"]);
+    let mut cols: Vec<String> = vec!["alpha".into(), "power".into(), "N".into(), "delta".into()];
+    for i in 1..=k_strata { cols.push(format!("p{i}")); }
+    cols.push("oratio".into());
+    let col_refs: Vec<&str> = cols.iter().map(|s| s.as_str()).collect();
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: OR = 1 versus Ha: OR != 1",
+        "H0: OR = 1 versus Ha: OR > 1",
+        "H0: OR = 1 versus Ha: OR < 1",
+    );
+    finish(&mut res, c, &col_refs);
     Ok(res)
 }
 
@@ -1949,6 +2388,7 @@ pub fn eval_cox(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
         Mode::Power => "Estimated power:".into(),
         Mode::EffectSize => "Estimated effect size and target coefficient:".into(),
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc.get("alpha").copied().unwrap_or(0.05);
         let power_t = sc.get("power").copied().unwrap_or(0.8);
@@ -1957,11 +2397,13 @@ pub fn eval_cox(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
         let r2v = sc.get("r2").copied().unwrap_or(0.0);
         let ep = sc.get("Pr_E").copied().or_else(|| sc.get("eventprob").copied()).unwrap_or(1.0);
         let effect_var = (sdv * sdv * (1.0 - r2v)).max(1e-15);
+        let dir_u = if c.direction_given { c.direction != "lower" } else { beta >= 0.0 };
+        dir_tracker.record(dir_u);
         let z_per_sqrt_events = beta.abs() * effect_var.sqrt();
         let power_n = |n: f64| -> f64 {
             let events = n * ep;
-            let z = z_per_sqrt_events * events.sqrt();
-            one_sided_power_z(z, alpha, c.onesided, beta >= 0.0)
+            let z = beta * (effect_var * events).sqrt();
+            one_sided_power_z(z, alpha, c.onesided, dir_u)
         };
         let delta_disp = if effect == "hratio" { beta.exp() } else { beta };
         let mut row = PssRow::default();
@@ -1976,8 +2418,17 @@ pub fn eval_cox(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
         row.put("eventprob", ep);
         match mode {
             Mode::SampleSize => {
+                if beta.abs() < 1e-12 {
+                    return Err("null effect (beta = 0 / hratio = 1) is not allowed for sample size computation".into());
+                }
+                if !(ep > 0.0 && ep <= 1.0) {
+                    return Err("eventprob() must be in (0, 1]".into());
+                }
+                if c.onesided && c.direction_given && ((dir_u && beta < 0.0) || (!dir_u && beta > 0.0)) {
+                    return Err("effect direction is inconsistent with direction() option".into());
+                }
                 let zsum = inv_normal(1.0 - alpha / if c.onesided { 1.0 } else { 2.0 }) + inv_normal(power_t);
-                let events_raw = (zsum / z_per_sqrt_events.max(1e-15)).powi(2);
+                let events_raw = (zsum / z_per_sqrt_events).powi(2);
                 let events_disp = if c.nfractional { events_raw } else { events_raw.ceil() };
                 let n_raw = events_raw / ep;
                 let n = if c.nfractional { n_raw } else { n_raw.ceil() };
@@ -2007,7 +2458,6 @@ pub fn eval_cox(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
                 ];
                 if r2v != 0.0 { row.study.push(("R2".into(), r2v)); }
                 row.result = vec![("power".into(), pw)];
-                row.study.insert(2, ("N".into(), n));
                 row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("delta".into(), delta_disp), ("E".into(), n * ep)];
             }
             Mode::EffectSize => {
@@ -2032,6 +2482,13 @@ pub fn eval_cox(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
         }
         res.rows.push(row);
     }
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: beta1 = 0 versus Ha: beta1 != 0",
+        "H0: beta1 = 0 versus Ha: beta1 > 0",
+        "H0: beta1 = 0 versus Ha: beta1 < 0",
+    );
     finish(&mut res, c, &["alpha", "power", "N", "E", "delta", "hratio", "sd", "R2", "Pr_E"]);
     Ok(res)
 }
@@ -2043,83 +2500,66 @@ pub fn eval_cox(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, Strin
 pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
     let mode = mode_for(c);
     let pos = split_words_balanced(args);
-    let mut vals: Vec<f64> = Vec::new();
-    for tok in &pos { vals.push(parse_nice(tok)?[0]); }
+    let v1_list = if !pos.is_empty() { parse_nice(&pos[0])? } else { vec![0.5] };
+    let v2_list = if pos.len() >= 2 { Some(parse_nice(&pos[1])?) } else { None };
     let hratio_opt = opt_f64_list(opts, &["hratio", "hr"])?;
     let hdiff_opt = opt_f64_list(opts, &["hdifference"])?;
     let time_opt = opt_f64_list(opts, &["time", "t"])?;
-    let time = time_opt.as_ref().map(|v| v[0]).unwrap_or(1.0);
-    let studytime = opt_f64_list(opts, &["studytime"])?;
-    let aperiod = opt_f64_list(opts, &["aperiod"])?;
-    let fperiod = opt_f64_list(opts, &["fperiod"])?;
+    let studytime_opt = opt_f64_list(opts, &["studytime"])?;
+    let aperiod_opt = opt_f64_list(opts, &["aperiod"])?;
+    let fperiod_opt = opt_f64_list(opts, &["fperiod"])?;
     let loghazard = has_opt(opts, &["loghazard"]);
     let unconditional = has_opt(opts, &["unconditional"]);
     let effect_opt = opt_str(opts, &["effect"]);
     let surv_input = time_opt.is_some();
-    let to_haz = |v: f64| -> f64 { if surv_input { -v.ln() / time.max(1e-15) } else { v } };
-    let v1 = *vals.get(0).unwrap_or(&if surv_input { 0.5 } else { 0.5 });
-    let h1 = to_haz(v1);
-    let h2 = if let Some(v2) = vals.get(1).copied() {
-        to_haz(v2)
-    } else if let Some(hr) = hratio_opt.as_ref().map(|v| v[0]) {
-        h1 * hr
-    } else if let Some(hd) = hdiff_opt.as_ref().map(|v| v[0]) {
-        h1 + hd
-    } else {
-        h1 * 0.5
-    };
-    let effect_hr = h2 / h1;
     let test_log = loghazard;
     let effect = effect_opt.unwrap_or_else(|| if loghazard { "loghazard".into() } else { "hdifference".into() });
-    let delta_disp = match effect.as_str() {
-        "hratio" => effect_hr,
-        "loghazard" | "lnhratio" => effect_hr.ln(),
-        _ => h2 - h1,
-    };
-    let delta_test = if test_log { effect_hr.ln() } else { h2 - h1 };
-    let r = aperiod.as_ref().map(|v| v[0]).unwrap_or(0.0);
-    let f = if let Some(v) = fperiod.as_ref() {
-        v[0]
-    } else if let Some(v) = studytime.as_ref() {
-        (v[0] - r).max(0.0)
+
+    let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
+    base_dims_common(c, mode, &mut dims, true);
+    let mut base = base_sc(c, mode, true);
+    base.insert("v1".into(), v1_list[0]);
+    if v1_list.len() > 1 { dims.push(("v1".into(), v1_list.clone())); }
+    if let Some(ref v) = v2_list {
+        base.insert("v2".into(), v[0]);
+        if v.len() > 1 { dims.push(("v2".into(), v.clone())); }
+    }
+    if let Some(ref v) = hratio_opt {
+        base.insert("hratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("hratio".into(), v.clone())); }
+    }
+    if let Some(ref v) = hdiff_opt {
+        base.insert("hdifference".into(), v[0]);
+        if v.len() > 1 { dims.push(("hdifference".into(), v.clone())); }
+    }
+    if let Some(ref v) = time_opt {
+        base.insert("time".into(), v[0]);
+        if v.len() > 1 { dims.push(("time".into(), v.clone())); }
     } else {
-        0.0
-    };
-    let has_censor = aperiod.is_some() || fperiod.is_some() || studytime.is_some();
-    let nratio = if c.nratio_given { c.nratio[0] } else { 1.0 };
-    let p1_alloc = 1.0 / (1.0 + nratio);
-    let p2_alloc = nratio / (1.0 + nratio);
-    let p_e = |lam: f64| -> f64 {
-        if !has_censor || lam <= 0.0 { return 1.0; }
-        if r <= 1e-12 {
-            1.0 - (-lam * f).exp()
-        } else {
-            let t = f + r;
-            let ex = (-lam * (t - r)).exp() - (-lam * t).exp();
-            1.0 - ex / (lam * r)
-        }
-    };
-    let lam_o = p1_alloc * h1 + p2_alloc * h2;
-    let zeta = |lam: f64, overall: bool| -> f64 {
-        let pe = p_e(lam);
-        if test_log { 1.0 / pe.max(1e-15) } else {
-            let l = if overall { lam_o } else { lam };
-            l * l / pe.max(1e-15)
-        }
-    };
-    let xsi_o = zeta(lam_o, true) / p1_alloc + zeta(lam_o, true) / p2_alloc;
-    let xsi_a = zeta(h1, false) / p1_alloc + zeta(h2, false) / p2_alloc;
-    let za = inv_normal(1.0 - c.alpha[0] / if c.onesided { 1.0 } else { 2.0 });
-    let zb = inv_normal(c.power[0]);
-    let power_from_n = |n: f64| -> f64 {
-        let z = if unconditional {
-            delta_test.abs() * n.sqrt() / xsi_a.sqrt() - za
-        } else {
-            (delta_test.abs() * n.sqrt() - za * xsi_o.sqrt()) / xsi_a.sqrt()
-        };
-        norm_cdf(z).clamp(0.0, 1.0)
-    };
-    let subtitle = format!("Exponential test, {}, {}", if test_log { "log hazard-ratio" } else { "hazard difference" }, if unconditional { "unconditional" } else { "conditional" });
+        base.insert("time".into(), 1.0);
+    }
+    if let Some(ref v) = studytime_opt {
+        base.insert("studytime".into(), v[0]);
+        if v.len() > 1 { dims.push(("studytime".into(), v.clone())); }
+    }
+    if let Some(ref v) = aperiod_opt {
+        base.insert("aperiod".into(), v[0]);
+        if v.len() > 1 { dims.push(("aperiod".into(), v.clone())); }
+    } else {
+        base.insert("aperiod".into(), 0.0);
+    }
+    if let Some(ref v) = fperiod_opt {
+        base.insert("fperiod".into(), v[0]);
+        if v.len() > 1 { dims.push(("fperiod".into(), v.clone())); }
+    }
+    let has_censor = aperiod_opt.is_some() || fperiod_opt.is_some() || studytime_opt.is_some();
+    let scenarios = expand_combos(&dims, c.parallel, &base);
+
+    let subtitle = format!(
+        "Exponential test, {}, {}",
+        if test_log { "log hazard-ratio" } else { "hazard difference" },
+        if unconditional { "unconditional" } else { "conditional" }
+    );
     let mut res = base_result(
         "",
         &subtitle,
@@ -2148,57 +2588,133 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
         Mode::Power => "Estimated power:".into(),
         Mode::EffectSize => "Estimated effect size and target hazards:".into(),
     };
-    let n_to_display = |n_raw: f64, frac: bool| -> (f64, f64, f64) {
-        let n1_raw = n_raw * p1_alloc;
-        let n2_raw = n_raw * p2_alloc;
-        if frac {
-            (n_raw, n1_raw, n2_raw)
+
+    for sc in scenarios {
+        let alpha = sc["alpha"];
+        let power_t = sc["power"];
+        let time = sc["time"];
+        let to_haz = |v: f64| -> f64 { if surv_input { -v.ln() / time.max(1e-15) } else { v } };
+        let h1 = to_haz(sc["v1"]);
+        let h2 = if let Some(v2) = sc.get("v2").copied() {
+            to_haz(v2)
+        } else if let Some(hr) = sc.get("hratio").copied() {
+            h1 * hr
+        } else if let Some(hd) = sc.get("hdifference").copied() {
+            h1 + hd
         } else {
-            let n1 = n1_raw.ceil();
-            let n2 = n2_raw.ceil();
-            (n1 + n2, n1, n2)
-        }
-    };
-    let mut row = PssRow::default();
-    let alpha = c.alpha[0];
-    let power_t = c.power[0];
-    push_common_row(&mut row, alpha, power_t);
-    let mut compute_and_fill = |h1v: f64, h2v: f64| -> Result<(), String> {
-        let effect_hr_v = h2v / h1v;
-        let delta_v = if test_log { effect_hr_v.ln() } else { h2v - h1v };
-        let delta_disp_v = match effect.as_str() {
-            "hratio" => effect_hr_v,
-            "loghazard" | "lnhratio" => effect_hr_v.ln(),
-            _ => h2v - h1v,
+            h1 * 0.5
         };
-        row.put("h1", h1v);
-        row.put("h2", h2v);
-        row.put("hratio", effect_hr_v);
-        row.put("lnhratio", effect_hr_v.ln());
-        row.put("delta", delta_disp_v);
+        let effect_hr = h2 / h1;
+        let delta_test = if test_log { effect_hr.ln() } else { h2 - h1 };
+        let delta_disp = match effect.as_str() {
+            "hratio" => effect_hr,
+            "loghazard" | "lnhratio" => effect_hr.ln(),
+            _ => h2 - h1,
+        };
+        let r = sc["aperiod"];
+        let f = if let Some(fp) = sc.get("fperiod").copied() {
+            fp
+        } else if let Some(st) = sc.get("studytime").copied() {
+            (st - r).max(0.0)
+        } else {
+            0.0
+        };
+        let nratio_in = if c.nratio_given { sc["nratio"] } else { 1.0 };
+        let surv_n = if mode != Mode::SampleSize {
+            Some(resolve_survival_n(&sc, nratio_in, c.nfractional)?)
+        } else {
+            None
+        };
+        let nratio = surv_n.map(|(_, _, _, nr)| nr).unwrap_or(nratio_in);
+        let p1_alloc = 1.0 / (1.0 + nratio);
+        let p2_alloc = nratio / (1.0 + nratio);
+        let p_e = |lam: f64| -> f64 {
+            if !has_censor || lam <= 0.0 { return 1.0; }
+            if r <= 1e-12 {
+                1.0 - (-lam * f).exp()
+            } else {
+                let t = f + r;
+                let ex = (-lam * (t - r)).exp() - (-lam * t).exp();
+                1.0 - ex / (lam * r)
+            }
+        };
+        let lam_o = p1_alloc * h1 + p2_alloc * h2;
+        let zeta = |lam: f64, overall: bool| -> f64 {
+            let pe = p_e(lam);
+            if test_log { 1.0 / pe.max(1e-15) } else {
+                let l = if overall { lam_o } else { lam };
+                l * l / pe.max(1e-15)
+            }
+        };
+        let xsi_o = zeta(lam_o, true) / p1_alloc + zeta(lam_o, true) / p2_alloc;
+        let xsi_a = zeta(h1, false) / p1_alloc + zeta(h2, false) / p2_alloc;
+        let za = inv_normal(1.0 - alpha / if c.onesided { 1.0 } else { 2.0 });
+        let zb = inv_normal(power_t);
+        let dir_u = effective_dir_upper(c, delta_test);
+        let power_from_n = |n: f64| -> f64 {
+            let s0 = xsi_o.sqrt();
+            let sa = xsi_a.sqrt();
+            let u = if unconditional {
+                delta_test * n.sqrt() / sa - za
+            } else {
+                (delta_test * n.sqrt() - za * s0) / sa
+            };
+            let l = if unconditional {
+                -delta_test * n.sqrt() / sa - za
+            } else {
+                (-delta_test * n.sqrt() - za * s0) / sa
+            };
+            if c.onesided {
+                if dir_u { norm_cdf(u) } else { norm_cdf(l) }
+            } else {
+                (norm_cdf(u) + norm_cdf(l)).clamp(0.0, 1.0)
+            }
+        };
+        let n_to_display = |n_raw: f64, frac: bool| -> (f64, f64, f64) {
+            let n1_raw = n_raw * p1_alloc;
+            let n2_raw = n_raw * p2_alloc;
+            if frac {
+                (n_raw, n1_raw, n2_raw)
+            } else {
+                let n1 = n1_raw.ceil();
+                let n2 = n2_raw.ceil();
+                (n1 + n2, n1, n2)
+            }
+        };
+        let mut row = PssRow::default();
+        push_common_row(&mut row, alpha, power_t);
+        row.put("h1", h1);
+        row.put("h2", h2);
+        row.put("hratio", effect_hr);
+        row.put("lnhratio", effect_hr.ln());
+        row.put("delta", delta_disp);
         row.put("time", time);
         if surv_input || has_censor {
-            row.put("s1", (-h1v * time).exp());
-            row.put("s2", (-h2v * time).exp());
+            row.put("s1", (-h1 * time).exp());
+            row.put("s2", (-h2 * time).exp());
         }
         if has_censor {
-            row.put("Pr_E", (p_e(h1v) + p_e(h2v)) / 2.0);
+            row.put("Pr_E", (p_e(h1) + p_e(h2)) / 2.0);
         }
         match mode {
             Mode::SampleSize => {
+                if delta_test.abs() < 1e-12 {
+                    return Err("null effect (h1 = h2 / hratio = 1) is not allowed for sample size computation".into());
+                }
+                if c.onesided && c.direction_given && ((dir_u && delta_test < 0.0) || (!dir_u && delta_test > 0.0)) {
+                    return Err("effect direction is inconsistent with direction() option".into());
+                }
                 let numer = if unconditional { (za + zb).powi(2) * xsi_a } else { (za * xsi_o.sqrt() + zb * xsi_a.sqrt()).powi(2) };
-                let n_raw = if delta_v.abs() < 1e-15 { f64::INFINITY } else { numer / (delta_v * delta_v) };
+                let n_raw = numer / (delta_test * delta_test);
                 let (n_disp, n1, n2) = n_to_display(n_raw, c.nfractional);
                 row.put("N", n_disp);
                 row.put("N1", n1);
                 row.put("N2", n2);
-                row.study = vec![
-                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta_disp_v),
-                ];
+                row.study = vec![("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta_disp)];
                 if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
-                row.study.push(("h1".into(), h1v));
-                row.study.push(("h2".into(), h2v));
-                row.study.push(("hratio".into(), effect_hr_v));
+                row.study.push(("h1".into(), h1));
+                row.study.push(("h2".into(), h2));
+                row.study.push(("hratio".into(), effect_hr));
                 if surv_input { row.study.push(("t".into(), time)); }
                 row.result = if c.nratio_given {
                     vec![("N".into(), n_disp), ("N1".into(), n1), ("N2".into(), n2)]
@@ -2207,78 +2723,86 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
                 };
                 row.r_scalars = vec![
                     ("N".into(), n_disp), ("N1".into(), n1), ("N2".into(), n2),
-                    ("hratio".into(), effect_hr_v), ("delta".into(), delta_disp_v),
-                    ("h1".into(), h1v), ("h2".into(), h2v),
+                    ("hratio".into(), effect_hr), ("delta".into(), delta_disp),
+                    ("h1".into(), h1), ("h2".into(), h2),
                 ];
             }
             Mode::Power => {
-                let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
+                let (n, n1_eff, n2_eff, _) = surv_n.ok_or("n() or n1() or n2() required")?;
                 let pw = power_from_n(n);
-                let (_, n1, n2) = n_to_display(n, c.nfractional);
+                let (n1, n2) = if sc.contains_key("N1") || sc.contains_key("N2") {
+                    (n1_eff, n2_eff)
+                } else {
+                    let (_, a, b) = n_to_display(n, c.nfractional);
+                    (a, b)
+                };
                 row.put("N", n);
                 row.put("N1", n1);
                 row.put("N2", n2);
                 row.put("power", pw);
-                row.study = vec![
-                    ("alpha".into(), alpha), ("N".into(), n), ("delta".into(), delta_disp_v),
-                ];
+                row.study = vec![("alpha".into(), alpha), ("N".into(), n), ("delta".into(), delta_disp)];
                 if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
-                row.study.push(("h1".into(), h1v));
-                row.study.push(("h2".into(), h2v));
-                row.study.push(("hratio".into(), effect_hr_v));
+                row.study.push(("h1".into(), h1));
+                row.study.push(("h2".into(), h2));
+                row.study.push(("hratio".into(), effect_hr));
                 if surv_input { row.study.push(("t".into(), time)); }
                 row.result = vec![("power".into(), pw)];
                 row.r_scalars = vec![
-                    ("power".into(), pw), ("N".into(), n), ("hratio".into(), effect_hr_v),
-                    ("delta".into(), delta_disp_v), ("h1".into(), h1v), ("h2".into(), h2v),
+                    ("power".into(), pw), ("N".into(), n), ("N1".into(), n1), ("N2".into(), n2),
+                    ("hratio".into(), effect_hr), ("delta".into(), delta_disp), ("h1".into(), h1), ("h2".into(), h2),
                 ];
             }
             Mode::EffectSize => {
-                let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-                let target = power_t;
+                let (n, n1_eff, n2_eff, _) = surv_n.ok_or("n() or n1() or n2() required")?;
+                let (n1, n2) = if sc.contains_key("N1") || sc.contains_key("N2") {
+                    (n1_eff, n2_eff)
+                } else {
+                    let (_, a, b) = n_to_display(n, c.nfractional);
+                    (a, b)
+                };
                 let fz = |d: f64| -> f64 {
                     let z = if unconditional {
                         d * n.sqrt() / xsi_a.sqrt() - za
                     } else {
                         (d * n.sqrt() - za * xsi_o.sqrt()) / xsi_a.sqrt()
                     };
-                    norm_cdf(z) - target
+                    norm_cdf(z) - power_t
                 };
                 let mut hi = 0.01;
                 while fz(hi) < 0.0 && hi < 1e6 { hi *= 2.0; }
-                let d_abs = solve_root(fz, 0.0, hi)?;
-                let lower = if test_log { c.direction == "lower" || !c.direction_given } else { h2v < h1v || !c.direction_given };
+                let d_abs = solve_root_with(fz, 0.0, hi, c.solver_opts())?;
+                let lower = if c.direction_given { c.direction == "lower" } else { true };
                 let h2_out = if test_log {
                     let hr_out = if lower { (-d_abs).exp() } else { d_abs.exp() };
-                    h1v * hr_out
-                } else if lower { (h1v - d_abs).max(1e-12) } else { h1v + d_abs };
-                let hr_out = h2_out / h1v;
+                    h1 * hr_out
+                } else if lower {
+                    (h1 - d_abs).max(1e-12)
+                } else {
+                    h1 + d_abs
+                };
+                let hr_out = h2_out / h1;
                 let delta_out = match effect.as_str() {
                     "hratio" => hr_out,
                     "loghazard" | "lnhratio" => hr_out.ln(),
-                    _ => h2_out - h1v,
+                    _ => h2_out - h1,
                 };
                 row.put("N", n);
+                row.put("N1", n1);
+                row.put("N2", n2);
                 row.put("delta", delta_out);
                 row.put("hratio", hr_out);
-                row.put("h1", h1v);
+                row.put("h1", h1);
                 row.put("h2", h2_out);
-                row.study = vec![
-                    ("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n),
-                    ("h1".into(), h1v),
-                ];
+                row.study = vec![("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n), ("h1".into(), h1)];
                 row.result = vec![("delta".into(), delta_out), ("h2".into(), h2_out), ("hratio".into(), hr_out)];
-                row.r_scalars = vec![("delta".into(), delta_out), ("hratio".into(), hr_out), ("h1".into(), h1v), ("h2".into(), h2_out), ("N".into(), n)];
+                row.r_scalars = vec![
+                    ("delta".into(), delta_out), ("hratio".into(), hr_out), ("h1".into(), h1), ("h2".into(), h2_out),
+                    ("N".into(), n), ("N1".into(), n1), ("N2".into(), n2),
+                ];
             }
         }
-        Ok(())
-    };
-    if mode == Mode::EffectSize {
-        compute_and_fill(h1, h2)?;
-    } else {
-        compute_and_fill(h1, h2)?;
+        res.rows.push(row);
     }
-    res.rows.push(row);
     finish(&mut res, c, &["alpha", "power", "N", "N1", "N2", "delta", "hratio", "h1", "h2", "Pr_E"]);
     Ok(res)
 }
@@ -2287,331 +2811,251 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
 // power logrank
 // ---------------------------------------------------------------------------
 
-pub fn eval_logrank(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
+pub fn eval_logrank(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<String, StataMatrix>) -> Result<PssResult, String> {
     let mode = mode_for(c);
     let pos = split_words_balanced(args);
-    let mut surv: Vec<f64> = Vec::new();
-    for tok in &pos { surv.push(parse_nice(tok)?[0]); }
+    let s1_list = if !pos.is_empty() { Some(parse_nice(&pos[0])?) } else { None };
+    let s2_list = if pos.len() >= 2 { Some(parse_nice(&pos[1])?) } else { None };
     let hratio_opt = opt_f64_list(opts, &["hratio", "hr"])?;
     let lnhratio_opt = opt_f64_list(opts, &["lnhratio"])?;
     let effect_given = opt_str(opts, &["effect"]);
     let effect = effect_given.clone().unwrap_or_else(|| if has_opt(opts, &["schoenfeld"]) { "lnhratio".into() } else { "hratio".into() });
     let schoenfeld = has_opt(opts, &["schoenfeld"]);
-    let wdprob = opt_f64_list(opts, &["wdprob"])?.map(|v| v[0]).unwrap_or(0.0);
-    let simpson = opt_f64_list(opts, &["simpson"])?;
-    let nratio = c.nratio[0];
-    let hratio = if let Some(hr) = hratio_opt.as_ref().map(|v| v[0]) {
-        hr
-    } else if let Some(lh) = lnhratio_opt.as_ref().map(|v| v[0]) {
-        lh.exp()
-    } else if surv.len() >= 2 {
-        surv[1].ln() / surv[0].ln()
-    } else {
-        0.5
-    };
-    let pr_e_of = |hr: f64| -> (f64, Option<f64>, Option<f64>) {
-        if let Some(ref sp) = simpson {
-            let avg = (sp[0].powf(hr) + 4.0 * sp[1].powf(hr) + sp[2].powf(hr)) / 6.0;
-            let s1avg = (sp[0] + 4.0 * sp[1] + sp[2]) / 6.0;
-            (1.0 - (s1avg + nratio * avg) / (1.0 + nratio), None, None)
-        } else if surv.len() >= 2 {
-            let s1 = surv[0];
-            let s2 = surv[1];
-            (((1.0 - s1) + nratio * (1.0 - s2)) / (1.0 + nratio), Some(s1), Some(s2))
-        } else if surv.len() == 1 {
-            let s1 = surv[0];
-            let s2 = s1.powf(hr);
-            (((1.0 - s1) + nratio * (1.0 - s2)) / (1.0 + nratio), Some(s1), Some(s2))
+    let wdprob_list = opt_f64_list(opts, &["wdprob"])?.unwrap_or_else(|| vec![0.0]);
+    let simpson: Option<Vec<f64>> = if let Some(raw_sp) = opt_str(opts, &["simpson"]) {
+        let vals = if let Some(m) = matrices.get(&raw_sp.to_ascii_lowercase()) {
+            matrix_from_stata(m).into_iter().flatten().collect::<Vec<f64>>()
         } else {
-            (1.0, None, None)
+            parse_nice(&raw_sp)?
+        };
+        if vals.len() != 3 {
+            return Err(format!("simpson() requires exactly 3 survival probabilities, got {}", vals.len()));
         }
-    };
-    let (pr_e, s1_opt, s2_opt) = pr_e_of(hratio);
-    let dir_lower = if c.direction_given { c.direction == "lower" } else { hratio < 1.0 || mode == Mode::EffectSize };
-    let psi = |hr: f64| -> f64 {
-        if schoenfeld { (1.0 + nratio) / hr.ln() } else { (nratio * hr + 1.0) / (hr - 1.0) }
-    };
-    let power_at = |n: f64, hr: f64, pe: f64| -> f64 {
-        let e = n * pe * (1.0 - wdprob);
-        let z = (e * nratio).max(0.0).sqrt() / psi(hr).abs();
-        let zc = inv_normal(1.0 - c.alpha[0] / if c.onesided { 1.0 } else { 2.0 });
-        if c.onesided { norm_cdf(z - zc) } else { norm_cdf(z - zc) + norm_cdf(-z - zc) }
-    };
-    let zsum = inv_normal(1.0 - c.alpha[0] / if c.onesided { 1.0 } else { 2.0 }) + inv_normal(c.power[0]);
-    let e_frac = if schoenfeld {
-        (zsum * zsum / nratio) * ((nratio + 1.0) / hratio.ln()).powi(2)
+        for &v in &vals {
+            if !(v > 0.0 && v < 1.0) {
+                return Err(format!("simpson() values must be strictly between 0 and 1, got {v}"));
+            }
+        }
+        Some(vals)
     } else {
-        (zsum * zsum / nratio) * ((nratio * hratio + 1.0) / (hratio - 1.0)).powi(2)
+        None
     };
-    let n_frac = e_frac / (pr_e * (1.0 - wdprob));
-    let n1_frac = n_frac / (1.0 + nratio);
-    let n2_frac = n_frac * nratio / (1.0 + nratio);
-    let e1_frac = e_frac / (1.0 + nratio);
-    let e2_frac = e_frac * nratio / (1.0 + nratio);
-    let mut res = base_result(
-        "",
-        "",
-        if schoenfeld {
-            match (c.onesided, dir_lower) {
-                (false, _) => "H0: ln(HR) = 0 versus Ha: ln(HR) != 0",
-                (true, true) => "H0: ln(HR) = 0 versus Ha: ln(HR) < 0",
-                (true, _) => "H0: ln(HR) = 0 versus Ha: ln(HR) > 0",
-            }
-        } else {
-            match (c.onesided, dir_lower) {
-                (false, _) => "H0: HR = 1 versus Ha: HR != 1",
-                (true, true) => "H0: HR = 1 versus Ha: HR < 1",
-                (true, _) => "H0: HR = 1 versus Ha: HR > 1",
-            }
-        },
-        "logrank",
-    );
+
+    let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
+    base_dims_common(c, mode, &mut dims, true);
+    let mut base = base_sc(c, mode, true);
+    if let Some(ref v) = s1_list {
+        base.insert("s1".into(), v[0]);
+        if v.len() > 1 { dims.push(("s1".into(), v.clone())); }
+    }
+    if let Some(ref v) = s2_list {
+        base.insert("s2".into(), v[0]);
+        if v.len() > 1 { dims.push(("s2".into(), v.clone())); }
+    }
+    if let Some(ref v) = hratio_opt {
+        base.insert("hratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("hratio".into(), v.clone())); }
+    }
+    if let Some(ref v) = lnhratio_opt {
+        base.insert("lnhratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("lnhratio".into(), v.clone())); }
+    }
+    base.insert("wdprob".into(), wdprob_list[0]);
+    if wdprob_list.len() > 1 { dims.push(("wdprob".into(), wdprob_list.clone())); }
+    let scenarios = expand_combos(&dims, c.parallel, &base);
+
+    let mut res = base_result("", "", "", "logrank");
     res.subtitle = format!("Log-rank test, {} method", if schoenfeld { "Schoenfeld" } else { "Freedman" });
     res.macros.push(("test".into(), if schoenfeld { "Schoenfeld".into() } else { "Freedman".into() }));
     let display_delta = |hr: f64| -> f64 { if effect == "lnhratio" { hr.ln() } else { hr } };
-    let mut row = PssRow::default();
-    let alpha = c.alpha[0];
-    let power_t = c.power[0];
-    push_common_row(&mut row, alpha, power_t);
-    row.put("delta", display_delta(hratio));
-    row.put("hratio", hratio);
-    row.put("lnhratio", hratio.ln());
-    row.put("Pr_E", pr_e);
-    if wdprob > 0.0 { row.put("Pr_w", wdprob); }
-    if let Some(s1) = s1_opt { row.put("s1", s1); row.put("s2", s2_opt.unwrap_or(s1)); }
-    if c.nratio_given { row.put("nratio", nratio); }
-    row.put("N1", n1_frac);
-    row.put("N2", n2_frac);
-    row.put("E", e_frac);
-    match mode {
-        Mode::SampleSize => {
-            let n_disp = if c.nfractional { n_frac } else { n1_frac.ceil() + n2_frac.ceil() };
-            let e_disp = if c.nfractional { e_frac } else { e1_frac.ceil() + e2_frac.ceil() };
-            res.title = "Estimated sample sizes for two-sample comparison of survivor functions".into();
-            res.result_heading = "Estimated sample sizes:".into();
-            row.put("N", n_disp);
-            row.put("E", e_disp);
-            row.put("N1", if c.nfractional { n1_frac } else { n1_frac.ceil() });
-            row.put("N2", if c.nfractional { n2_frac } else { n2_frac.ceil() });
-            row.study = vec![
-                ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), display_delta(hratio)),
-                ("hratio".into(), hratio),
-            ];
-            if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
-            if let Some(s1) = s1_opt { row.study.push(("s1".into(), s1)); row.study.push(("s2".into(), s2_opt.unwrap_or(s1))); }
-            row.study.push(("Pr_E".into(), pr_e));
-            if wdprob > 0.0 { row.study.push(("Pr_w".into(), wdprob)); }
-            row.result = vec![
-                ("E".into(), e_disp),
-                ("N".into(), n_disp),
-                ("N1".into(), if c.nfractional { n1_frac } else { n1_frac.ceil() }),
-                ("N2".into(), if c.nfractional { n2_frac } else { n2_frac.ceil() }),
-            ];
-            row.r_scalars = vec![
-                ("N".into(), n_disp), ("N1".into(), n1_frac.ceil()), ("N2".into(), n2_frac.ceil()),
-                ("E".into(), e_disp), ("hratio".into(), hratio), ("lnhratio".into(), hratio.ln()),
-            ];
-        }
-        Mode::Power => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let e_raw = n * pr_e * (1.0 - wdprob);
-            let e_disp = if c.nfractional { e_raw } else { (e_raw / (1.0 + nratio)).ceil() + (e_raw * nratio / (1.0 + nratio)).ceil() };
-            let pw = power_at(n, hratio, pr_e);
-            res.title = "Estimated power for two-sample comparison of survivor functions".into();
-            res.result_heading = "Estimated power:".into();
-            row.put("N", n);
-            row.put("E", e_disp);
-            row.put("power", pw);
-            row.study = vec![
-                ("alpha".into(), alpha), ("N".into(), n), ("delta".into(), display_delta(hratio)),
-                ("hratio".into(), hratio),
-            ];
-            if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
-            if let Some(s1) = s1_opt { row.study.push(("s1".into(), s1)); row.study.push(("s2".into(), s2_opt.unwrap_or(s1))); }
-            row.study.push(("Pr_E".into(), pr_e));
-            row.result = vec![("power".into(), pw)];
-            row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("E".into(), e_disp), ("hratio".into(), hratio)];
-        }
-        Mode::EffectSize => {
-            res.title = "Estimated effect size for two-sample comparison of survivor functions".into();
-            res.result_heading = "Estimated effect size:".into();
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let sign = if dir_lower { -1.0 } else { 1.0 };
-            let f = |loghr: f64| -> f64 {
-                let hr = loghr.exp();
-                let (pe, _, _) = pr_e_of(hr);
-                power_at(n, hr, pe) - power_t
-            };
-            let mut lo = if dir_lower { -8.0 } else { 1e-6 };
-            let mut hi = if dir_lower { -1e-6 } else { 8.0 };
-            if f(lo) * f(hi) > 0.0 {
-                lo = if dir_lower { -4.0 } else { 1e-4 };
-                hi = if dir_lower { -1e-4 } else { 4.0 };
+
+    let mut dir_tracker = DirectionTracker::default();
+    for sc in scenarios {
+        let alpha = sc["alpha"];
+        let power_t = sc["power"];
+        let nratio_in = sc["nratio"];
+        let surv_n = if mode != Mode::SampleSize {
+            Some(resolve_survival_n(&sc, nratio_in, c.nfractional)?)
+        } else {
+            None
+        };
+        let nratio = surv_n.map(|(_, _, _, nr)| nr).unwrap_or(nratio_in);
+        let wdprob = sc["wdprob"];
+        let s1_in = sc.get("s1").copied();
+        let s2_in = sc.get("s2").copied();
+        let hratio = if let Some(hr) = sc.get("hratio").copied() {
+            hr
+        } else if let Some(lh) = sc.get("lnhratio").copied() {
+            lh.exp()
+        } else if let (Some(s1), Some(s2)) = (s1_in, s2_in) {
+            s2.ln() / s1.ln()
+        } else {
+            0.5
+        };
+        let pr_e_of = |hr: f64| -> (f64, Option<f64>, Option<f64>) {
+            if let Some(ref sp) = simpson {
+                let avg = (sp[0].powf(hr) + 4.0 * sp[1].powf(hr) + sp[2].powf(hr)) / 6.0;
+                let s1avg = (sp[0] + 4.0 * sp[1] + sp[2]) / 6.0;
+                (1.0 - (s1avg + nratio * avg) / (1.0 + nratio), None, None)
+            } else if let (Some(s1), Some(s2)) = (s1_in, s2_in) {
+                (((1.0 - s1) + nratio * (1.0 - s2)) / (1.0 + nratio), Some(s1), Some(s2))
+            } else if let Some(s1) = s1_in {
+                let s2 = s1.powf(hr);
+                (((1.0 - s1) + nratio * (1.0 - s2)) / (1.0 + nratio), Some(s1), Some(s2))
+            } else {
+                (1.0, None, None)
             }
-            let oh = solve_root(f, lo, hi).map(|x| x.exp()).unwrap_or(hratio);
-            let (pe_out, s1n, s2n) = pr_e_of(oh);
-            let _ = (sign, s1n, s2n);
-            row.put("N", n);
-            row.put("E", ((n * pe_out * (1.0 - wdprob)) / (1.0 + nratio)).ceil() + ((n * pe_out * (1.0 - wdprob)) * nratio / (1.0 + nratio)).ceil());
-            row.put("hratio", oh);
-            row.put("lnhratio", oh.ln());
-            row.put("delta", display_delta(oh));
-            row.put("Pr_E", pe_out);
-            row.study = vec![
-                ("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n),
-            ];
-            if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
-            if let Some(s1) = s1_opt { row.study.push(("s1".into(), s1)); }
-            row.result = vec![("delta".into(), display_delta(oh)), ("hratio".into(), oh)];
-            row.r_scalars = vec![("hratio".into(), oh), ("delta".into(), display_delta(oh)), ("N".into(), n), ("Pr_E".into(), pe_out)];
+        };
+        let (pr_e, s1_opt, s2_opt) = pr_e_of(hratio);
+        let dir_lower = if c.direction_given { c.direction == "lower" } else { hratio < 1.0 || mode == Mode::EffectSize };
+        let dir_u = !dir_lower;
+        dir_tracker.record(dir_u);
+        let psi = |hr: f64| -> f64 {
+            if schoenfeld { (1.0 + nratio) / hr.ln() } else { (nratio * hr + 1.0) / (hr - 1.0) }
+        };
+        let power_at = |n: f64, hr: f64, pe: f64| -> f64 {
+            let e = n * pe * (1.0 - wdprob);
+            let z = if (hr - 1.0).abs() < 1e-15 {
+                0.0
+            } else {
+                (e * nratio).max(0.0).sqrt() / psi(hr)
+            };
+            let zc = inv_normal(1.0 - alpha / if c.onesided { 1.0 } else { 2.0 });
+            if c.onesided {
+                if dir_u { norm_cdf(z - zc) } else { norm_cdf(-z - zc) }
+            } else {
+                (norm_cdf(z - zc) + norm_cdf(-z - zc)).clamp(0.0, 1.0)
+            }
+        };
+        let mut row = PssRow::default();
+        push_common_row(&mut row, alpha, power_t);
+        row.put("delta", display_delta(hratio));
+        row.put("hratio", hratio);
+        row.put("lnhratio", hratio.ln());
+        row.put("Pr_E", pr_e);
+        if wdprob > 0.0 { row.put("Pr_w", wdprob); }
+        if let Some(s1) = s1_opt { row.put("s1", s1); row.put("s2", s2_opt.unwrap_or(s1)); }
+        if c.nratio_given { row.put("nratio", nratio); }
+        match mode {
+            Mode::SampleSize => {
+                if hratio <= 0.0 || (hratio - 1.0).abs() < 1e-12 {
+                    return Err("null effect (hratio = 1) is not allowed for sample size computation".into());
+                }
+                if c.onesided && c.direction_given && ((dir_u && hratio < 1.0) || (!dir_u && hratio > 1.0)) {
+                    return Err("effect direction is inconsistent with direction() option".into());
+                }
+                let zsum = inv_normal(1.0 - alpha / if c.onesided { 1.0 } else { 2.0 }) + inv_normal(power_t);
+                let e_frac = if schoenfeld {
+                    (zsum * zsum / nratio) * ((nratio + 1.0) / hratio.ln()).powi(2)
+                } else {
+                    (zsum * zsum / nratio) * ((nratio * hratio + 1.0) / (hratio - 1.0)).powi(2)
+                };
+                let n_frac = e_frac / (pr_e * (1.0 - wdprob));
+                let n1_frac = n_frac / (1.0 + nratio);
+                let n2_frac = n_frac * nratio / (1.0 + nratio);
+                let e1_frac = e_frac / (1.0 + nratio);
+                let e2_frac = e_frac * nratio / (1.0 + nratio);
+                let n_disp = if c.nfractional { n_frac } else { n1_frac.ceil() + n2_frac.ceil() };
+                let e_disp = if c.nfractional { e_frac } else { e1_frac.ceil() + e2_frac.ceil() };
+                res.title = "Estimated sample sizes for two-sample comparison of survivor functions".into();
+                res.result_heading = "Estimated sample sizes:".into();
+                row.put("N", n_disp);
+                row.put("E", e_disp);
+                row.put("N1", if c.nfractional { n1_frac } else { n1_frac.ceil() });
+                row.put("N2", if c.nfractional { n2_frac } else { n2_frac.ceil() });
+                row.study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), display_delta(hratio)),
+                    ("hratio".into(), hratio),
+                ];
+                if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
+                if let Some(s1) = s1_opt { row.study.push(("s1".into(), s1)); row.study.push(("s2".into(), s2_opt.unwrap_or(s1))); }
+                row.study.push(("Pr_E".into(), pr_e));
+                if wdprob > 0.0 { row.study.push(("Pr_w".into(), wdprob)); }
+                row.result = vec![
+                    ("E".into(), e_disp),
+                    ("N".into(), n_disp),
+                    ("N1".into(), if c.nfractional { n1_frac } else { n1_frac.ceil() }),
+                    ("N2".into(), if c.nfractional { n2_frac } else { n2_frac.ceil() }),
+                ];
+                row.r_scalars = vec![
+                    ("N".into(), n_disp), ("N1".into(), n1_frac.ceil()), ("N2".into(), n2_frac.ceil()),
+                    ("E".into(), e_disp), ("hratio".into(), hratio), ("lnhratio".into(), hratio.ln()),
+                ];
+            }
+            Mode::Power => {
+                let (n, n1_v, n2_v, _) = surv_n.ok_or("n() or n1() or n2() required")?;
+                let e_raw = n * pr_e * (1.0 - wdprob);
+                let e_disp = if c.nfractional { e_raw } else { (e_raw / (1.0 + nratio)).ceil() + (e_raw * nratio / (1.0 + nratio)).ceil() };
+                let pw = power_at(n, hratio, pr_e);
+                res.title = "Estimated power for two-sample comparison of survivor functions".into();
+                res.result_heading = "Estimated power:".into();
+                row.put("N", n);
+                row.put("N1", n1_v);
+                row.put("N2", n2_v);
+                row.put("E", e_disp);
+                row.put("power", pw);
+                row.study = vec![
+                    ("alpha".into(), alpha), ("N".into(), n), ("delta".into(), display_delta(hratio)),
+                    ("hratio".into(), hratio),
+                ];
+                if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
+                if let Some(s1) = s1_opt { row.study.push(("s1".into(), s1)); row.study.push(("s2".into(), s2_opt.unwrap_or(s1))); }
+                row.study.push(("Pr_E".into(), pr_e));
+                row.result = vec![("power".into(), pw)];
+                row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("N1".into(), n1_v), ("N2".into(), n2_v), ("E".into(), e_disp), ("hratio".into(), hratio)];
+            }
+            Mode::EffectSize => {
+                res.title = "Estimated effect size for two-sample comparison of survivor functions".into();
+                res.result_heading = "Estimated effect size:".into();
+                let (n, n1_v, n2_v, _) = surv_n.ok_or("n() or n1() or n2() required")?;
+                let f = |loghr: f64| -> f64 {
+                    let hr = loghr.exp();
+                    let (pe, _, _) = pr_e_of(hr);
+                    power_at(n, hr, pe) - power_t
+                };
+                let mut lo = if dir_lower { -8.0 } else { 1e-6 };
+                let mut hi = if dir_lower { -1e-6 } else { 8.0 };
+                if f(lo) * f(hi) > 0.0 {
+                    lo = if dir_lower { -4.0 } else { 1e-4 };
+                    hi = if dir_lower { -1e-4 } else { 4.0 };
+                }
+                let oh = solve_root_with(f, lo, hi, c.solver_opts())?.exp();
+                let (pe_out, _, _) = pr_e_of(oh);
+                row.put("N", n);
+                row.put("N1", n1_v);
+                row.put("N2", n2_v);
+                row.put("E", ((n * pe_out * (1.0 - wdprob)) / (1.0 + nratio)).ceil() + ((n * pe_out * (1.0 - wdprob)) * nratio / (1.0 + nratio)).ceil());
+                row.put("hratio", oh);
+                row.put("lnhratio", oh.ln());
+                row.put("delta", display_delta(oh));
+                row.put("Pr_E", pe_out);
+                row.study = vec![("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n)];
+                if c.nratio_given { row.study.push(("N2/N1".into(), nratio)); }
+                if let Some(s1) = s1_opt { row.study.push(("s1".into(), s1)); }
+                row.result = vec![("delta".into(), display_delta(oh)), ("hratio".into(), oh)];
+                row.r_scalars = vec![("hratio".into(), oh), ("delta".into(), display_delta(oh)), ("N".into(), n), ("Pr_E".into(), pe_out)];
+            }
         }
+        res.rows.push(row);
     }
-    let _ = effect_given;
-    res.rows.push(row);
+    if schoenfeld {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: ln(HR) = 0 versus Ha: ln(HR) != 0",
+            "H0: ln(HR) = 0 versus Ha: ln(HR) > 0",
+            "H0: ln(HR) = 0 versus Ha: ln(HR) < 0",
+        );
+    } else {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: HR = 1 versus Ha: HR != 1",
+            "H0: HR = 1 versus Ha: HR > 1",
+            "H0: HR = 1 versus Ha: HR < 1",
+        );
+    }
     finish(&mut res, c, &["alpha", "power", "N", "N1", "N2", "E", "delta", "Pr_E"]);
-    Ok(res)
-}
-
-// ---------------------------------------------------------------------------
-// power logistic variants (general/continuous, one binary, two binary)
-// ---------------------------------------------------------------------------
-
-#[allow(dead_code)]
-fn old_eval_logistic(args: &str, opts: &[Opt], c: &Common, variant: &str) -> Result<PssResult, String> {
-    let mode = mode_for(c);
-    let pos = split_words_balanced(args);
-    let or_main = if !pos.is_empty() { Some(parse_nice(&pos[0])?[0]) } else { None };
-    let px = opt_f64_list(opts, &["px"])?.unwrap_or_else(|| vec![0.5]);
-    let pycond = opt_f64_list(opts, &["pycondx0"])?;
-    let pycondzm = opt_f64_list(opts, &["pycondx0zm", "pycondx0z0"])?;
-    let py = opt_f64_list(opts, &["py"])?;
-    let intercept = opt_f64_list(opts, &["intercept"])?;
-    let coefx = opt_f64_list(opts, &["coefx"])?;
-    let oratio = opt_f64_list(opts, &["oratio", "or"])?;
-    let oratioz = opt_f64_list(opts, &["oratioz"])?;
-    let coef = if let Some(orv) = oratio.as_ref().map(|v| v[0]) {
-        orv.ln()
-    } else if let Some(cx) = coefx.as_ref().map(|v| v[0]) {
-        cx
-    } else if let Some(orv) = or_main {
-        orv.ln()
-    } else {
-        0.0
-    };
-    let p_x = px[0];
-    let p_y0 = if let Some(v) = pycond.as_ref().map(|v| v[0]).or_else(|| pycondzm.as_ref().map(|v| v[0])) {
-        v
-    } else if let Some(v) = py.as_ref().map(|v| v[0]) {
-        v
-    } else if let Some(b0) = intercept.as_ref().map(|v| v[0]) {
-        logistic(b0)
-    } else {
-        0.1
-    };
-    // conditional probability of Y=1 given X=1 under logistic model:
-    let odds0 = p_y0 / (1.0 - p_y0).max(1e-12);
-    let py1 = odds0 * coef.exp() / (1.0 + odds0 * coef.exp());
-    let p_ybar = p_x * py1 + (1.0 - p_x) * p_y0;
-    // Variance of X under Bernoulli or continuous; info for coefficient
-    let var_x = if variant == "continuous" { opt_f64_list(opts, &["x"])?.map(|_| 1.0).unwrap_or(1.0) } else { p_x * (1.0 - p_x) };
-    let info_per_n = var_x * p_ybar * (1.0 - p_ybar);
-    let power_n = |n: f64| -> f64 {
-        let se = 1.0 / (n * info_per_n).max(1e-30).sqrt();
-        let z = coef.abs() / se;
-        one_sided_power_z(z, c.alpha[0], c.onesided, coef >= 0.0)
-    };
-    let mut res = base_result(
-        "",
-        "Wald test of logistic regression coefficient",
-        "H0: coefficient = 0 versus Ha: coefficient != 0",
-        "logistic",
-    );
-    res.title = match mode {
-        Mode::SampleSize => "Estimated sample size for a logistic regression test".into(),
-        Mode::Power => "Estimated power for a logistic regression test".into(),
-        Mode::EffectSize => "Estimated effect size for a logistic regression test".into(),
-    };
-    res.result_heading = match mode {
-        Mode::SampleSize => "Estimated sample size:".into(),
-        Mode::Power => "Estimated power:".into(),
-        Mode::EffectSize => "Estimated effect size:".into(),
-    };
-    let mut row = PssRow::default();
-    push_common_row(&mut row, c.alpha[0], c.power[0]);
-    row.put("delta", coef);
-    row.put("oratio", coef.exp());
-    row.put("px", p_x);
-    row.put("py", p_ybar);
-    let _ = (py, intercept, oratioz, variant);
-    match mode {
-        Mode::SampleSize => {
-            let n = solve_n_ff(power_n, c.power[0], 2.0, c.nfractional)?;
-            row.put("N", n);
-            row.study = vec![
-                ("alpha".into(), c.alpha[0]), ("power".into(), c.power[0]), ("delta".into(), coef),
-                ("px".into(), p_x), ("py".into(), p_ybar),
-            ];
-            row.result = vec![("N".into(), n)];
-            row.r_scalars = vec![("N".into(), n), ("delta".into(), coef)];
-        }
-        Mode::Power => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let pw = power_n(n);
-            row.put("N", n);
-            row.put("power", pw);
-            row.study = vec![
-                ("alpha".into(), c.alpha[0]), ("N".into(), n), ("delta".into(), coef),
-                ("px".into(), p_x), ("py".into(), p_ybar),
-            ];
-            row.result = vec![("power".into(), pw)];
-            row.r_scalars = vec![("power".into(), pw), ("N".into(), n), ("delta".into(), coef)];
-        }
-        Mode::EffectSize => {
-            let n = c.n.as_ref().map(|v| v[0]).ok_or("n() required")?;
-            let z_need = inv_normal(1.0 - c.alpha[0] / if c.onesided { 1.0 } else { 2.0 }) + inv_normal(c.power[0]);
-            let coef_out = z_need / (n * info_per_n).sqrt();
-            row.put("N", n);
-            row.put("delta", coef_out);
-            row.put("oratio", coef_out.exp());
-            row.study = vec![
-                ("alpha".into(), c.alpha[0]), ("power".into(), c.power[0]), ("N".into(), n),
-                ("px".into(), p_x), ("py".into(), p_ybar),
-            ];
-            row.result = vec![("delta".into(), coef_out), ("oratio".into(), coef_out.exp())];
-            row.r_scalars = vec![("delta".into(), coef_out), ("oratio".into(), coef_out.exp()), ("N".into(), n)];
-        }
-    }
-    res.rows.push(row);
-    finish(&mut res, c, &["alpha", "power", "N", "delta", "oratio", "px", "py"]);
-    Ok(res)
-}
-
-// ---------------------------------------------------------------------------
-// ciwidth onemean / twomeans / pairedmeans / onevariance
-// ---------------------------------------------------------------------------
-
-#[allow(dead_code)]
-fn old_eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
-    let _ = args;
-    let mode = if c.n.is_some() || c.n1.is_some() || c.n2.is_some() {
-        if c.power_given { "width" } else { "probwidth" }
-    } else {
-        "n"
-    };
-    let level = c.alpha[0]; // ciwidth uses level() passed as level; handled below
-    let _ = level;
-    let mut res = base_result("", "t test", "", &format!("ciwidth_{sub}"));
-    res.is_ciwidth = true;
-    let mut row = PssRow::default();
-    row.put("level", 95.0);
-    row.put("alpha", 0.05);
-    row.put("Pr_width", 0.8);
-    if let Some(n) = c.n.as_ref() {
-        row.put("N", n[0]);
-    }
-    let _ = mode;
-    res.rows.push(row);
-    finish(&mut res, c, &["level", "N", "Pr_width", "width"]);
     Ok(res)
 }
 
@@ -2622,8 +3066,12 @@ fn old_eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
 #[derive(Clone, Copy, PartialEq)]
 enum CiMode { Sample, Width, Prob }
 
-fn ci_solve_dec<F: Fn(f64) -> f64>(f: F, w: f64, mut lo: f64) -> Result<f64, String> {
-    // f(n) is width (decreasing in n); find n where f(n) == w.
+fn ci_solve_dec<F: Fn(f64) -> f64>(
+    f: F,
+    w: f64,
+    lo: f64,
+    s: SolverOpts,
+) -> Result<f64, String> {
     let mut hi = (lo * 2.0).max(2.0);
     let mut guard = 0;
     while f(hi) > w && guard < 200 {
@@ -2633,21 +3081,21 @@ fn ci_solve_dec<F: Fn(f64) -> f64>(f: F, w: f64, mut lo: f64) -> Result<f64, Str
     if f(lo) <= w {
         return Ok(lo);
     }
-    solve_root(|n| f(n) - w, lo, hi)
-}
-
-fn ci_prob_factor_two(prob: f64, df: f64) -> f64 {
-    chi2_inv(prob, df) / df
+    solve_root_with(|n| f(n) - w, lo, hi, s)
 }
 
 pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
-    let alpha_given = opts.iter().any(|o| o.name == "alpha" || o.name == "a");
-    let level_list = match opt_f64_list(opts, &["level"])? {
+    let alpha_given = opts.iter().any(|o| crate::pss::parse::opt_matches(&o.name, "alpha", 1));
+    let level_given = opts.iter().any(|o| crate::pss::parse::opt_matches(&o.name, "level", 3));
+    if alpha_given && level_given {
+        return Err("options level() and alpha() may not be combined".into());
+    }
+    let level_list = match opt_f64_list_spec(opts, &[("level", 3)])? {
         Some(v) => v,
         None => vec![95.0],
     };
     let alpha_list = if alpha_given {
-        opt_f64_list(opts, &["alpha", "a"])?.unwrap_or_else(|| vec![0.05])
+        opt_f64_list_spec(opts, &[("alpha", 1)])?.unwrap_or_else(|| vec![0.05])
     } else {
         level_list.iter().map(|l| 1.0 - l / 100.0).collect()
     };
@@ -2656,14 +3104,19 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
     } else {
         level_list.clone()
     };
-    let prob_given = matches!(opt_f64_list(opts, &["probwidth"])?, Some(_));
     let prob_list = opt_f64_list(opts, &["probwidth"])?.unwrap_or_else(|| vec![0.9]);
     let width_list = opt_f64_list(opts, &["width"])?;
-    let knownsd = opts.iter().any(|o| o.name == "knownsd" || o.name == "knownsds");
-    let knownsds = opts.iter().any(|o| o.name == "knownsds");
-    let lower = opts.iter().any(|o| o.name == "lower");
-    let upper = opts.iter().any(|o| o.name == "upper");
-    let onesided = lower || upper || opts.iter().any(|o| o.name == "onesided");
+    let knownsd = opts.iter().any(|o| {
+        crate::pss::parse::opt_matches(&o.name, "knownsd", 5)
+            || crate::pss::parse::opt_matches(&o.name, "knownsds", 6)
+    });
+    let knownsds = knownsd;
+    let lower = opts.iter().any(|o| crate::pss::parse::opt_matches(&o.name, "lower", 3));
+    let upper = opts.iter().any(|o| crate::pss::parse::opt_matches(&o.name, "upper", 3));
+    if lower && upper {
+        return Err("options lower and upper may not be combined".into());
+    }
+    let onesided = lower || upper || opts.iter().any(|o| crate::pss::parse::opt_matches(&o.name, "onesided", 3));
     let side = if lower { "lower" } else if upper { "upper" } else { "two-sided" };
     let two = !onesided;
     let kcrit = if two { 2.0 } else { 1.0 };
@@ -2678,7 +3131,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
     };
     let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
     let mut base: HashMap<String, f64> = HashMap::new();
-    let mut add_dim = |dims: &mut Vec<(String, Vec<f64>)>, base: &mut HashMap<String, f64>, key: &str, vals: &[f64]| {
+    let add_dim = |dims: &mut Vec<(String, Vec<f64>)>, base: &mut HashMap<String, f64>, key: &str, vals: &[f64]| {
         if vals.len() > 1 {
             dims.push((key.to_string(), vals.to_vec()));
         }
@@ -2686,8 +3139,11 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
             base.insert(key.to_string(), *v);
         }
     };
-    add_dim(&mut dims, &mut base, "level", &level_out);
-    add_dim(&mut dims, &mut base, "alpha", &alpha_list);
+    if alpha_given {
+        add_dim(&mut dims, &mut base, "alpha", &alpha_list);
+    } else {
+        add_dim(&mut dims, &mut base, "level", &level_out);
+    }
     add_dim(&mut dims, &mut base, "Pr_width", &prob_list);
     if let Some(ref v) = width_list { add_dim(&mut dims, &mut base, "width", v); }
     if let Some(ref v) = fpc_list { add_dim(&mut dims, &mut base, "fpc", v); }
@@ -2737,13 +3193,13 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
         "onevariance" => format!("Chi-squared {side} CI"),
         "twomeans" => {
             if knownsds { format!("Normal {side} CI") }
-            else { format!("Student’s t {side} CI assuming sd1 = sd2 = sd") }
+            else { format!("Student's t {side} CI assuming sd1 = sd2 = sd") }
         }
         "pairedmeans" => {
-            let base_s = if knownsd { format!("Normal {side} CI") } else { format!("Student’s t {side} CI") };
+            let base_s = if knownsd { format!("Normal {side} CI") } else { format!("Student's t {side} CI") };
             if use_common_sd { format!("{base_s} assuming sd1 = sd2 = sd") } else { base_s }
         }
-        _ => if knownsd { format!("Normal {side} CI") } else { format!("Student’s t {side} CI") },
+        _ => if knownsd { format!("Normal {side} CI") } else { format!("Student's t {side} CI") },
     };
     let title = match mode {
         CiMode::Sample => if sub == "twomeans" {
@@ -2767,8 +3223,13 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
     res.onesided = onesided;
 
     for sc in scenarios {
-        let alpha = sc.get("alpha").copied().unwrap_or(0.05);
-        let level = sc.get("level").copied().unwrap_or(100.0 * (1.0 - alpha));
+        let (level, alpha) = if alpha_given {
+            let a = sc.get("alpha").copied().unwrap_or(0.05);
+            (100.0 * (1.0 - a), a)
+        } else {
+            let l = sc.get("level").copied().unwrap_or(95.0);
+            (l, 1.0 - l / 100.0)
+        };
         let prob = sc.get("Pr_width").copied().unwrap_or(0.9);
         let target_w = sc.get("width").copied();
         let fpc = sc.get("fpc").copied();
@@ -2824,7 +3285,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                     let s2v = sc.get("sd2").copied().unwrap_or(sd2_opt.as_ref().map(|x| x[0]).unwrap_or(s1v));
                     let r = sc.get("corr").copied().unwrap_or(0.0);
                     row.put("sd1", s1v); row.put("sd2", s2v); row.put("corr", r);
-                } else if let Some(_) = corr_opt.as_ref() {
+                } else if corr_opt.is_some() {
                     let sv = sc.get("sd").copied().unwrap_or(1.0);
                     let r = sc.get("corr").copied().unwrap_or(0.0);
                     row.put("sd", sv); row.put("corr", r);
@@ -2857,7 +3318,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                         zz * zz
                     } else {
                         let f = |n: f64| width_at(n, prob);
-                        ci_solve_dec(f, w, 2.0001)?
+                        ci_solve_dec(f, w, 2.0001, c.solver_opts())?
                     };
                     let n = if c.nfractional { n_root } else { n_root.ceil() };
                     let n_actual = if c.nfractional { n_root } else { n_root.ceil() };
@@ -3012,7 +3473,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
             match mode {
                 CiMode::Sample => {
                     let w = target_w.ok_or("width() required")?;
-                    let n_root = ci_solve_dec(|n| width_at(n, prob), w, 2.0001)?;
+                    let n_root = ci_solve_dec(|n| width_at(n, prob), w, 2.0001, c.solver_opts())?;
                     let n = if c.nfractional { n_root } else { n_root.ceil() };
                     let w_actual = width_at(n.max(2.0), prob);
                     let pr_actual = prob_at(n.max(2.0), w_actual);
@@ -3098,7 +3559,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                         if denom <= 0.0 { return Err("sample size not feasible".into()); }
                         sd2 * sd2 / denom
                     } else {
-                        ci_solve_dec(|n2| width_at(n1g, n2, prob), w, 2.0001)?
+                        ci_solve_dec(|n2| width_at(n1g, n2, prob), w, 2.0001, c.solver_opts())?
                     };
                     let n2 = if c.nfractional { n2_root } else { n2_root.ceil() };
                     (n1g, n2)
@@ -3110,7 +3571,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                         if denom <= 0.0 { return Err("sample size not feasible".into()); }
                         sd1 * sd1 / denom
                     } else {
-                        ci_solve_dec(|n1| width_at(n1, n2g, prob), w, 2.0001)?
+                        ci_solve_dec(|n1| width_at(n1, n2g, prob), w, 2.0001, c.solver_opts())?
                     };
                     let n1 = if c.nfractional { n1_root } else { n1_root.ceil() };
                     (n1, n2g)
@@ -3122,7 +3583,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                         if denom <= 0.0 { return Err("sample size not feasible".into()); }
                         sd2 * sd2 / denom
                     } else {
-                        ci_solve_dec(|n2| width_at(n1g, n2, prob), w, 2.0001)?
+                        ci_solve_dec(|n2| width_at(n1g, n2, prob), w, 2.0001, c.solver_opts())?
                     };
                     let n2 = if c.nfractional { n2_root } else { n2_root.ceil() };
                     (n1g, n2)
@@ -3133,7 +3594,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                         if denom <= 0.0 { return Err("sample size not feasible".into()); }
                         sd1 * sd1 / denom
                     } else {
-                        ci_solve_dec(|n1| width_at(n1, n2g, prob), w, 2.0001)?
+                        ci_solve_dec(|n1| width_at(n1, n2g, prob), w, 2.0001, c.solver_opts())?
                     };
                     let n1 = if c.nfractional { n1_root } else { n1_root.ceil() };
                     (n1, n2g)
@@ -3143,7 +3604,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                         (sd1 * sd1 + sd2 * sd2 / ratio) / (cw * cw)
                     } else {
                         let f = |n1: f64| width_at(n1, ratio * n1, prob);
-                        ci_solve_dec(f, w, 2.0001)?
+                        ci_solve_dec(f, w, 2.0001, c.solver_opts())?
                     };
                     let n1 = if c.nfractional { n1_root } else { n1_root.ceil() };
                     let n2_raw = ratio * n1;
@@ -3175,9 +3636,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                 } else if compute == Some("n1") {
                     study.push(("N2".into(), n2));
                     result = vec![("N".into(), n_total), ("N1".into(), n1)];
-                } else if ratio != 1.0 && c.nratio_given {
-                    result = vec![("N".into(), n_total), ("N1".into(), n1), ("N2".into(), n2)];
-                } else if sc.get("N1").is_some() && sc.get("N2").is_some() {
+                } else if (ratio != 1.0 && c.nratio_given) || (sc.contains_key("N1") && sc.contains_key("N2")) {
                     result = vec![("N".into(), n_total), ("N1".into(), n1), ("N2".into(), n2)];
                 } else {
                     result = vec![("N".into(), n_total), ("N per group".into(), n1)];
@@ -3214,7 +3673,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                 let actual_rounded = (n_total - n_total_in).abs() > 1e-9 || (n1 + n2 - n_total_in).abs() > 1e-9;
                 if actual_rounded {
                     row.actual.push(("N".into(), n_total));
-                    if ratio == 1.0 && sc.get("N1").is_none() && sc.get("N2").is_none() {
+                    if ratio == 1.0 && !sc.contains_key("N1") && !sc.contains_key("N2") {
                         row.actual.push(("N per group".into(), n1));
                     } else {
                         row.actual.push(("N1".into(), n1));
@@ -3223,7 +3682,7 @@ pub fn eval_ciwidth(sub: &str, args: &str, opts: &[Opt], c: &Common) -> Result<P
                 }
                 study = vec![("level".into(), level)];
                 study.push(("N".into(), n_total_in));
-                if ratio == 1.0 && sc.get("N1").is_none() && sc.get("N2").is_none() {
+                if ratio == 1.0 && !sc.contains_key("N1") && !sc.contains_key("N2") {
                     if c.nfractional || (n_total_in / 2.0 - (n_total_in / 2.0).round()).abs() < 1e-9 {
                         study.push(("N per group".into(), n_total_in / 2.0));
                     }
@@ -3317,10 +3776,12 @@ fn deff(m: f64, rho: f64, cv: f64) -> f64 {
     }
 }
 
-fn cluster_power_z(delta: f64, se: f64, alpha: f64, one: bool, dir_u: bool) -> f64 {
-    let z = delta.abs() / se.max(1e-30);
-    if one { if dir_u { norm_cdf(z - inv_normal(1.0 - alpha)) } else { norm_cdf(z - inv_normal(1.0 - alpha)) } }
-    else {
+fn cluster_power_z(delta_signed: f64, se: f64, alpha: f64, one: bool, dir_u: bool) -> f64 {
+    let z = delta_signed / se.max(1e-30);
+    if one {
+        let zc = inv_normal(1.0 - alpha);
+        if dir_u { norm_cdf(z - zc) } else { norm_cdf(-z - zc) }
+    } else {
         let zc = inv_normal(1.0 - alpha / 2.0);
         (norm_cdf(z - zc) + norm_cdf(-z - zc)).clamp(0.0, 1.0)
     }
@@ -3328,33 +3789,36 @@ fn cluster_power_z(delta: f64, se: f64, alpha: f64, one: bool, dir_u: bool) -> f
 
 pub fn eval_twomeans_cluster(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
     let pos = split_words_balanced(args);
-    let m1 = if !pos.is_empty() { parse_nice(&pos[0])?[0] } else { 0.0 };
-    let m2 = if pos.len() >= 2 { parse_nice(&pos[1])?[0] } else { m1 + opt_f64_list(opts, &["diff"])?.map(|v| v[0]).unwrap_or(0.0) };
+    let m1_list = if !pos.is_empty() { parse_nice(&pos[0])? } else { vec![0.0] };
+    let m2_list = if pos.len() >= 2 { Some(parse_nice(&pos[1])?) } else { None };
+    let diff_list = opt_f64_list(opts, &["diff"])?;
     let sd_list = opt_f64_list(opts, &["sd"])?.unwrap_or_else(|| vec![1.0]);
-    let sd= sd_list[0];
-    let rho = opt_f64_list(opts, &["rho"])?.map(|v| v[0]).unwrap_or(0.05);
-    let cv = opt_f64_list(opts, &["cvcluster"])?.map(|v| v[0]).unwrap_or(0.0);
-    let m1_opt = opt_f64_list(opts, &["m1", "m"])?.map(|v| v[0]);
-    let m2_opt = opt_f64_list(opts, &["m2", "m"])?.map(|v| v[0]);
-    let k1_opt = opt_f64_list(opts, &["k1", "k"])?.map(|v| v[0]);
-    let k2_opt = opt_f64_list(opts, &["k2", "k"])?.map(|v| v[0]);
-    let n1_opt = opt_f64_list(opts, &["n1"])?.map(|v| v[0]);
-    let n2_opt = opt_f64_list(opts, &["n2"])?.map(|v| v[0]);
-    let delta = m2 - m1;
-    let alpha = c.alpha[0];
-    let power_t = c.power[0];
-    let one = c.onesided;
-    let dir_u = if one { delta > 0.0 } else { c.direction != "lower" };
-    let deltasq = |m: f64| -> f64 { delta * delta };
-    let se2_eq = |k: f64, m: f64| -> f64 {
-        let d = deff(m, rho, cv);
-        sd * sd * d * (2.0 / (k * m))
-    };
+    let rho_list = opt_f64_list(opts, &["rho"])?.unwrap_or_else(|| vec![0.05]);
+    let cv_list = opt_f64_list(opts, &["cvcluster"])?.unwrap_or_else(|| vec![0.0]);
+    let m1_opt = opt_f64_list(opts, &["m1", "m"])?;
+    let m2_opt = opt_f64_list(opts, &["m2"])?;
+    let mratio_list = opt_f64_list_spec(opts, &[("mratio", 4)])?;
+    let k1_opt = opt_f64_list(opts, &["k1", "k"])?;
+    let k2_opt = opt_f64_list(opts, &["k2"])?;
+    let kratio_list = opt_f64_list_spec(opts, &[("kratio", 4)])?;
+    let n1_opt = opt_f64_list(opts, &["n1"])?;
+    let n2_opt = opt_f64_list(opts, &["n2"])?;
+
     let has_k = k1_opt.is_some() || k2_opt.is_some();
     let has_m = m1_opt.is_some() || m2_opt.is_some();
     let has_n = n1_opt.is_some() || n2_opt.is_some();
-    // Mode
-    let mode = if c.compute.is_some() {
+    if c.compute.is_none() {
+        if k2_opt.is_some() && k1_opt.is_none() && kratio_list.is_none() {
+            return Err("k1() or kratio() required when k2() is specified without compute(k1)".into());
+        }
+        if m2_opt.is_some() && m1_opt.is_none() && mratio_list.is_none() {
+            return Err("m1() or mratio() required when m2() is specified".into());
+        }
+        if n2_opt.is_some() && n1_opt.is_none() {
+            return Err("n1() required when n2() is specified".into());
+        }
+    }
+    let mode_tag = if c.compute.is_some() {
         "compute"
     } else if has_k && has_m {
         if c.power_given { "effect" } else { "power" }
@@ -3363,6 +3827,66 @@ pub fn eval_twomeans_cluster(args: &str, opts: &[Opt], c: &Common) -> Result<Pss
     } else {
         "sample"
     };
+
+    let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
+    let mut base: HashMap<String, f64> = HashMap::new();
+    base.insert("alpha".into(), c.alpha[0]);
+    if c.alpha.len() > 1 { dims.push(("alpha".into(), c.alpha.clone())); }
+    base.insert("power".into(), c.power[0]);
+    if c.power.len() > 1 && mode_tag != "power" && mode_tag != "pow_nk" {
+        dims.push(("power".into(), c.power.clone()));
+    }
+    base.insert("m1".into(), m1_list[0]);
+    if m1_list.len() > 1 { dims.push(("m1".into(), m1_list.clone())); }
+    if let Some(ref v) = m2_list {
+        base.insert("m2".into(), v[0]);
+        if v.len() > 1 { dims.push(("m2".into(), v.clone())); }
+    }
+    if let Some(ref v) = diff_list {
+        base.insert("diff".into(), v[0]);
+        if v.len() > 1 { dims.push(("diff".into(), v.clone())); }
+    }
+    base.insert("sd".into(), sd_list[0]);
+    if sd_list.len() > 1 { dims.push(("sd".into(), sd_list.clone())); }
+    base.insert("rho".into(), rho_list[0]);
+    if rho_list.len() > 1 { dims.push(("rho".into(), rho_list.clone())); }
+    base.insert("cvcluster".into(), cv_list[0]);
+    if cv_list.len() > 1 { dims.push(("cvcluster".into(), cv_list.clone())); }
+    if let Some(ref v) = m1_opt {
+        base.insert("M1".into(), v[0]);
+        if v.len() > 1 { dims.push(("M1".into(), v.clone())); }
+    }
+    if let Some(ref v) = m2_opt {
+        base.insert("M2".into(), v[0]);
+        if v.len() > 1 { dims.push(("M2".into(), v.clone())); }
+    }
+    if let Some(ref v) = mratio_list {
+        base.insert("mratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("mratio".into(), v.clone())); }
+    }
+    if let Some(ref v) = k1_opt {
+        base.insert("K1".into(), v[0]);
+        if v.len() > 1 { dims.push(("K1".into(), v.clone())); }
+    }
+    if let Some(ref v) = k2_opt {
+        base.insert("K2".into(), v[0]);
+        if v.len() > 1 { dims.push(("K2".into(), v.clone())); }
+    }
+    if let Some(ref v) = kratio_list {
+        base.insert("kratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("kratio".into(), v.clone())); }
+    }
+    if let Some(ref v) = n1_opt {
+        base.insert("N1".into(), v[0]);
+        if v.len() > 1 { dims.push(("N1".into(), v.clone())); }
+    }
+    if let Some(ref v) = n2_opt {
+        base.insert("N2".into(), v[0]);
+        if v.len() > 1 { dims.push(("N2".into(), v.clone())); }
+    }
+    let scenarios = expand_combos(&dims, c.parallel, &base);
+    let one = c.onesided;
+
     let mut res = base_result(
         "",
         "Cluster randomized design, z test assuming sd1 = sd2 = sd",
@@ -3375,246 +3899,339 @@ pub fn eval_twomeans_cluster(args: &str, opts: &[Opt], c: &Common) -> Result<Pss
     );
     res.crd = true;
     res.macros.push(("design".into(), "CRD".into()));
-    res.title = match mode {
+    res.title = match mode_tag {
         "sample" => "Estimated numbers of clusters for a two-sample means test".into(),
         "compute" => "Estimated number of clusters for a two-sample means test".into(),
         "power" | "pow_nk" => "Estimated power for a two-sample means test".into(),
         _ => "Estimated experimental-group mean for a two-sample means test".into(),
     };
-    res.result_heading = match mode {
+    res.result_heading = match mode_tag {
         "sample" => "Estimated numbers of clusters and cluster sizes:".into(),
         "compute" => "Estimated number of clusters and sample size:".into(),
         "power" | "pow_nk" => "Estimated power:".into(),
         _ => "Estimated effect size and experimental-group mean:".into(),
     };
-    let mut row = PssRow::default();
-    row.put("alpha", alpha);
-    row.put("power", power_t);
-    row.put("m1", m1);
-    row.put("m2", m2);
-    row.put("delta", delta);
-    row.put("sd", sd);
-    row.put("rho", rho);
-    if cv > 0.0 { row.put("cvcluster", cv); }
-    match mode {
-        "sample" => {
-            let (k1, k2, m1s, m2s) = if let (Some(k1), Some(k2)) = (k1_opt, k2_opt) {
-                if let (Some(m1g), Some(m2g)) = (m1_opt, m2_opt) {
-                    (k1, k2, m1g, m2g)
-                } else {
-                    // solve common M
-                    let f = |m: f64| -> f64 {
-                        let d = deff(m, rho, cv);
-                        let se = (sd*sd*d/k1/m + sd*sd*d/k2/m).sqrt();
+
+    let mut dir_tracker = DirectionTracker::default();
+    for sc in scenarios {
+        let alpha = sc["alpha"];
+        let power_t = sc["power"];
+        let m1 = sc["m1"];
+        let m2 = sc.get("m2").copied().unwrap_or_else(|| m1 + sc.get("diff").copied().unwrap_or(0.0));
+        let delta = m2 - m1;
+        let sd = sc["sd"];
+        let rho = sc["rho"];
+        let cv = sc["cvcluster"];
+        let mratio = sc.get("mratio").copied().unwrap_or(1.0);
+        let kratio = sc.get("kratio").copied().unwrap_or(1.0);
+        let m1_g = sc.get("M1").copied().or_else(|| {
+            if mratio_list.is_some() { sc.get("M2").copied().map(|m2| m2 / mratio) } else { None }
+        });
+        let m2_g = sc.get("M2").copied().or_else(|| m1_g.map(|m| m * mratio));
+        let k1_g = sc.get("K1").copied().or_else(|| {
+            if kratio_list.is_some() && c.compute.as_deref() != Some("k1") {
+                sc.get("K2").copied().map(|k2| (k2 / kratio).ceil().max(1.0))
+            } else {
+                None
+            }
+        });
+        let k2_g = sc.get("K2").copied().or_else(|| k1_g.map(|k| (k * kratio).ceil().max(1.0)));
+        let n1_g = sc.get("N1").copied();
+        let n2_g = sc.get("N2").copied().or(n1_g);
+        let dir_u = effective_dir_upper(c, delta);
+        if mode_tag != "effect" {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
+        let mut row = PssRow::default();
+        row.put("alpha", alpha);
+        row.put("power", power_t);
+        row.put("m1", m1);
+        row.put("m2", m2);
+        row.put("delta", delta);
+        row.put("sd", sd);
+        row.put("rho", rho);
+        if cv > 0.0 { row.put("cvcluster", cv); }
+
+        match mode_tag {
+            "sample" => {
+                let (k1, k2, m1s, m2s) = if let (Some(k1v), Some(k2v)) = (k1_g, k2_g) {
+                    if let (Some(m1v), Some(m2v)) = (m1_g, m2_g) {
+                        (k1v, k2v, m1v, m2v)
+                    } else {
+                        let f = |m: f64| -> f64 {
+                            let m2v = m * mratio;
+                            let d1 = deff(m, rho, cv);
+                            let d2 = deff(m2v, rho, cv);
+                            let se = (sd * sd * d1 / (k1v * m) + sd * sd * d2 / (k2v * m2v)).sqrt();
+                            cluster_power_z(delta, se, alpha, one, dir_u) - power_t
+                        };
+                        let mut hi = 2.0;
+                        while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                        let m_root = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                        let m1s = if c.nfractional { m_root } else { m_root.ceil() };
+                        let m2s = if c.nfractional { m_root * mratio } else { (m_root * mratio).ceil() };
+                        (k1v, k2v, m1s, m2s)
+                    }
+                } else if let (Some(m1v), Some(m2v)) = (m1_g, m2_g) {
+                    let f = |k: f64| -> f64 {
+                        let k2v = k * kratio;
+                        let d1 = deff(m1v, rho, cv);
+                        let d2 = deff(m2v, rho, cv);
+                        let se = (sd * sd * d1 / (k * m1v) + sd * sd * d2 / (k2v * m2v)).sqrt();
                         cluster_power_z(delta, se, alpha, one, dir_u) - power_t
                     };
                     let mut hi = 2.0;
                     while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                    let m_root = solve_root(f, 1.0001, hi)?;
-                    let m = if c.nfractional { m_root } else { m_root.ceil() };
-                    (k1, k2, m, m)
-                }
-            } else if let (Some(m1g), Some(m2g)) = (m1_opt, m2_opt) {
-                // solve equal K (or from kratio not supported)
-                let f = |k: f64| -> f64 {
-                    let d1 = deff(m1g, rho, cv);
-                    let d2 = deff(m2g, rho, cv);
-                    let se = (sd*sd*d1/(k*m1g) + sd*sd*d2/(k*m2g)).sqrt();
-                    cluster_power_z(delta, se, alpha, one, dir_u) - power_t
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k1 = if c.nfractional { kr } else { kr.ceil() };
+                    let k2 = if c.nfractional { kr * kratio } else { (kr * kratio).ceil() };
+                    (k1, k2, m1v, m2v)
+                } else if let (Some(n1v), Some(n2v)) = (n1_g, n2_g) {
+                    let f = |k: f64| -> f64 {
+                        let k2v = k * kratio;
+                        let m1v = n1v / k;
+                        let m2v = n2v / k2v;
+                        let d1 = deff(m1v, rho, cv);
+                        let d2 = deff(m2v, rho, cv);
+                        let se = (sd * sd * d1 / n1v + sd * sd * d2 / n2v).sqrt();
+                        cluster_power_z(delta, se, alpha, one, dir_u) - power_t
+                    };
+                    let mut hi = 2.0;
+                    while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k1 = if c.nfractional { kr } else { kr.ceil() };
+                    let k2 = if c.nfractional { kr * kratio } else { (kr * kratio).ceil() };
+                    (k1, k2, n1v / k1, n2v / k2)
+                } else {
+                    return Err("power twomeans, cluster requires m(), k(), or n()".into());
                 };
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k = if c.nfractional { kr } else { kr.ceil() };
-                (k, k, m1g, m2g)
-            } else if let (Some(n1g), Some(n2g)) = (n1_opt, n2_opt) {
-                let f = |k: f64| -> f64 {
-                    let m1g = n1g / k;
-                    let m2g = n2g / k;
-                    let d1 = deff(m1g, rho, cv);
-                    let d2 = deff(m2g, rho, cv);
-                    let se = (sd*sd*d1/n1g + sd*sd*d2/n2g).sqrt();
-                    cluster_power_z(delta, se, alpha, one, dir_u) - power_t
-                };
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k = if c.nfractional { kr } else { kr.ceil() };
-                (k, k, n1g / k, n2g / k)
-            } else {
-                return Err("power twomeans, cluster requires m(), k(), or n()".into());
-            };
-            if let (Some(n1g), Some(n2g)) = (n1_opt, n2_opt) {
-                let k = k1; // solved above
-                let _ = (n1g, n2g);
-                row.put("N1", n1g);
-                row.put("N2", n2g);
-                row.put("K1", k);
-                row.put("K2", k);
-                row.put("M1", m1s);
-                row.put("M2", m2s);
-                row.study = vec![
-                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
-                    ("m1".into(), m1), ("m2".into(), m2), ("sd".into(), sd),
-                    ("N1".into(), n1g), ("N2".into(), n2g), ("rho".into(), rho),
-                ];
-                row.result = vec![
-                    ("K1".into(), k), ("K2".into(), k),
-                    ("Average M1".into(), m1s), ("Average M2".into(), m2s),
-                ];
-            } else if let (Some(k1g), Some(k2g)) = (k1_opt, k2_opt) {
-                row.put("K1", k1g);
-                row.put("K2", k2g);
-                row.put("M1", m1s);
-                row.put("M2", m2s);
-                row.study = vec![
-                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
-                    ("m1".into(), m1), ("m2".into(), m2), ("sd".into(), sd),
-                    ("K1".into(), k1g), ("K2".into(), k2g), ("rho".into(), rho),
-                ];
-                row.result = vec![
-                    ("M1".into(), m1s), ("M2".into(), m2s),
-                    ("N1".into(), k1g * m1s), ("N2".into(), k2g * m2s),
-                ];
-            } else {
-                row.put("M1", m1s);
-                row.put("M2", m2s);
                 row.put("K1", k1);
                 row.put("K2", k2);
+                row.put("M1", m1s);
+                row.put("M2", m2s);
+                row.put("N1", k1 * m1s);
+                row.put("N2", k2 * m2s);
+                row.put("N", k1 * m1s + k2 * m2s);
                 row.study = vec![
                     ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
-                    ("m1".into(), m1), ("m2".into(), m2), ("sd".into(), sd),
-                    ("M1".into(), m1s), ("M2".into(), m2s), ("rho".into(), rho),
+                    ("m1".into(), m1), ("m2".into(), m2), ("sd".into(), sd), ("rho".into(), rho),
                 ];
-                row.result = vec![
-                    ("K1".into(), k1), ("K2".into(), k2),
-                    ("N1".into(), k1 * m1s), ("N2".into(), k2 * m2s),
+                if let (Some(n1v), Some(n2v)) = (n1_g, n2_g) {
+                    row.study.push(("N1".into(), n1v));
+                    row.study.push(("N2".into(), n2v));
+                    row.result = vec![("K1".into(), k1), ("K2".into(), k2), ("Average M1".into(), m1s), ("Average M2".into(), m2s)];
+                } else if k1_g.is_some() && k2_g.is_some() && m1_opt.is_none() {
+                    row.study.push(("K1".into(), k1));
+                    row.study.push(("K2".into(), k2));
+                    row.result = vec![("M1".into(), m1s), ("M2".into(), m2s), ("N1".into(), k1 * m1s), ("N2".into(), k2 * m2s)];
+                } else {
+                    row.study.push(("M1".into(), m1s));
+                    row.study.push(("M2".into(), m2s));
+                    row.result = vec![("K1".into(), k1), ("K2".into(), k2), ("N1".into(), k1 * m1s), ("N2".into(), k2 * m2s)];
+                }
+                row.r_scalars = vec![
+                    ("K1".into(), k1), ("K2".into(), k2), ("M1".into(), m1s), ("M2".into(), m2s),
+                    ("N1".into(), k1 * m1s), ("N2".into(), k2 * m2s), ("N".into(), k1 * m1s + k2 * m2s),
                 ];
             }
-            row.r_scalars = vec![("K1".into(), row.val("K1").unwrap_or(0.0)), ("K2".into(), row.val("K2").unwrap_or(0.0)), ("M1".into(), row.val("M1").unwrap_or(0.0)), ("M2".into(), row.val("M2").unwrap_or(0.0)), ("N".into(), row.val("N1").unwrap_or(0.0)+row.val("N2").unwrap_or(0.0))];
-        }
-        "compute" => {
-            let compute = c.compute.as_deref().unwrap_or("k2");
-            let m1g = m1_opt.unwrap_or(1.0);
-            let m2g = m2_opt.unwrap_or(m1g);
-            if compute == "k2" {
-                let k1 = k1_opt.ok_or("k1() required")?;
-                let d1 = deff(m1g, rho, cv);
-                let d2 = deff(m2g, rho, cv);
-                let f = |k2: f64| -> f64 {
-                    let se = (sd*sd*d1/(k1*m1g) + sd*sd*d2/(k2*m2g)).sqrt();
-                    cluster_power_z(delta, se, alpha, one, dir_u) - power_t
-                };
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k2 = if c.nfractional { kr } else { kr.ceil() };
-                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-                row.put("N1", k1*m1g); row.put("N2", k2*m2g);
+            "compute" => {
+                let compute = c.compute.as_deref().unwrap_or("k2");
+                let m1v = m1_g.unwrap_or(1.0);
+                let m2v = m2_g.unwrap_or(m1v);
+                if compute == "k2" {
+                    let k1 = k1_g.ok_or("k1() required")?;
+                    let d1 = deff(m1v, rho, cv);
+                    let d2 = deff(m2v, rho, cv);
+                    let f = |k2: f64| -> f64 {
+                        let se = (sd * sd * d1 / (k1 * m1v) + sd * sd * d2 / (k2 * m2v)).sqrt();
+                        cluster_power_z(delta, se, alpha, one, dir_u) - power_t
+                    };
+                    let mut hi = 2.0;
+                    while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k2 = if c.nfractional { kr } else { kr.ceil() };
+                    row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                    row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                    row.study = vec![
+                        ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
+                        ("m1".into(), m1), ("m2".into(), m2), ("sd".into(), sd),
+                        ("K1".into(), k1), ("M1".into(), m1v), ("M2".into(), m2v), ("N1".into(), k1 * m1v), ("rho".into(), rho),
+                    ];
+                    row.result = vec![("K2".into(), k2), ("N2".into(), k2 * m2v)];
+                    row.r_scalars = vec![("K2".into(), k2), ("N2".into(), k2 * m2v)];
+                } else {
+                    let k2 = k2_g.ok_or("k2() required")?;
+                    let d1 = deff(m1v, rho, cv);
+                    let d2 = deff(m2v, rho, cv);
+                    let f = |k1: f64| -> f64 {
+                        let se = (sd * sd * d1 / (k1 * m1v) + sd * sd * d2 / (k2 * m2v)).sqrt();
+                        cluster_power_z(delta, se, alpha, one, dir_u) - power_t
+                    };
+                    let mut hi = 2.0;
+                    while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k1 = if c.nfractional { kr } else { kr.ceil() };
+                    row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                    row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                    row.result = vec![("K1".into(), k1), ("N1".into(), k1 * m1v)];
+                    row.r_scalars = vec![("K1".into(), k1), ("N1".into(), k1 * m1v)];
+                }
+            }
+            "power" | "pow_nk" => {
+                let k1 = k1_g.ok_or("k1() required")?;
+                let k2 = k2_g.unwrap_or(k1);
+                let m1v = m1_g.or_else(|| n1_g.map(|n| n / k1)).ok_or("m1() or n1() required")?;
+                let m2v = m2_g.unwrap_or_else(|| n2_g.map(|n| n / k2).unwrap_or(m1v));
+                let d1 = deff(m1v, rho, cv);
+                let d2 = deff(m2v, rho, cv);
+                let se = (sd * sd * d1 / (k1 * m1v) + sd * sd * d2 / (k2 * m2v)).sqrt();
+                let pw = cluster_power_z(delta, se, alpha, one, dir_u);
+                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                row.put("power", pw);
                 row.study = vec![
-                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
-                    ("m1".into(), m1), ("m2".into(), m2), ("sd".into(), sd),
-                    ("K1".into(), k1), ("M1".into(), m1g), ("M2".into(), m2g), ("N1".into(), k1*m1g), ("rho".into(), rho),
+                    ("alpha".into(), alpha), ("K1".into(), k1), ("K2".into(), k2), ("M1".into(), m1v), ("M2".into(), m2v),
+                    ("N1".into(), k1 * m1v), ("N2".into(), k2 * m2v), ("delta".into(), delta), ("sd".into(), sd), ("rho".into(), rho),
                 ];
-                row.result = vec![("K2".into(), k2), ("N2".into(), k2*m2g)];
-                row.r_scalars = vec![("K2".into(), k2), ("N2".into(), k2*m2g)];
-            } else {
-                let k2 = k2_opt.ok_or("k2() required")?;
-                let d1 = deff(m1g, rho, cv);
-                let d2 = deff(m2g, rho, cv);
-                let f = |k1: f64| -> f64 {
-                    let se = (sd*sd*d1/(k1*m1g) + sd*sd*d2/(k2*m2g)).sqrt();
-                    cluster_power_z(delta, se, alpha, one, dir_u) - power_t
-                };
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k1 = if c.nfractional { kr } else { kr.ceil() };
-                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-                row.put("N1", k1*m1g); row.put("N2", k2*m2g);
-                row.result = vec![("K1".into(), k1), ("N1".into(), k1*m1g)];
+                row.result = vec![("power".into(), pw)];
+                row.r_scalars = vec![("power".into(), pw), ("K1".into(), k1), ("K2".into(), k2), ("N".into(), k1 * m1v + k2 * m2v)];
+            }
+            _ => {
+                let k1 = k1_g.unwrap_or(1.0);
+                let k2 = k2_g.unwrap_or(k1);
+                let m1v = m1_g.unwrap_or(1.0);
+                let m2v = m2_g.unwrap_or(m1v);
+                let d1 = deff(m1v, rho, cv);
+                let d2 = deff(m2v, rho, cv);
+                let se = (sd * sd * d1 / (k1 * m1v) + sd * sd * d2 / (k2 * m2v)).sqrt();
+                let zneed = inv_normal(1.0 - alpha / if one { 1.0 } else { 2.0 }) + inv_normal(power_t);
+                let sign = if c.direction == "lower" { -1.0 } else { 1.0 };
+                let d_out = sign * zneed * se;
+                let m2_out = m1 + d_out;
+                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                row.put("delta", d_out); row.put("m2", m2_out);
+                row.result = vec![("delta".into(), d_out), ("m2".into(), m2_out)];
+                row.r_scalars = vec![("delta".into(), d_out), ("m2".into(), m2_out)];
             }
         }
-        "power" | "pow_nk" => {
-            let k1 = k1_opt.unwrap_or(1.0);
-            let k2 = k2_opt.unwrap_or(k1);
-            let m1g = m1_opt.unwrap_or_else(|| n1_opt.map(|n| n / k1).unwrap_or(1.0));
-            let m2g = m2_opt.unwrap_or_else(|| n2_opt.map(|n| n / k2).unwrap_or(m1g));
-            let d1 = deff(m1g, rho, cv);
-            let d2 = deff(m2g, rho, cv);
-            let se = (sd*sd*d1/(k1*m1g) + sd*sd*d2/(k2*m2g)).sqrt();
-            let pw = cluster_power_z(delta, se, alpha, one, dir_u);
-            row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-            row.put("N1", k1*m1g); row.put("N2", k2*m2g);
-            row.put("power", pw);
-            row.study = vec![
-                ("alpha".into(), alpha), ("K1".into(), k1), ("K2".into(), k2), ("M1".into(), m1g), ("M2".into(), m2g),
-                ("N1".into(), k1*m1g), ("N2".into(), k2*m2g), ("delta".into(), delta), ("sd".into(), sd), ("rho".into(), rho),
-            ];
-            row.result = vec![("power".into(), pw)];
-            row.r_scalars = vec![("power".into(), pw), ("K1".into(), k1), ("K2".into(), k2), ("N".into(), (k1*m1g)+(k2*m2g))];
-        }
-        _ => {
-            // effect size
-            let k1 = k1_opt.unwrap_or(1.0);
-            let k2 = k2_opt.unwrap_or(k1);
-            let m1g = m1_opt.unwrap_or(1.0);
-            let m2g = m2_opt.unwrap_or(m1g);
-            let d1 = deff(m1g, rho, cv);
-            let d2 = deff(m2g, rho, cv);
-            let se = (sd*sd*d1/(k1*m1g) + sd*sd*d2/(k2*m2g)).sqrt();
-            let zneed = inv_normal(1.0 - alpha / if one { 1.0 } else { 2.0 }) + inv_normal(power_t);
-            let sign = if c.direction == "lower" { -1.0 } else { 1.0 };
-            let d_out = sign * zneed * se;
-            let m2_out = m1 + d_out;
-            row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-            row.put("N1", k1*m1g); row.put("N2", k2*m2g);
-            row.put("delta", d_out); row.put("m2", m2_out);
-            row.result = vec![("delta".into(), d_out), ("m2".into(), m2_out)];
-            row.r_scalars = vec![("delta".into(), d_out), ("m2".into(), m2_out)];
-        }
+        res.rows.push(row);
     }
-    res.rows.push(row);
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: m2 = m1 versus Ha: m2 != m1",
+        "H0: m2 = m1 versus Ha: m2 > m1",
+        "H0: m2 = m1 versus Ha: m2 < m1",
+    );
     finish(&mut res, c, &["alpha", "power", "K1", "K2", "M1", "M2", "N1", "N2", "delta"]);
     Ok(res)
 }
 
 pub fn eval_twoproportions_cluster(args: &str, opts: &[Opt], c: &Common) -> Result<PssResult, String> {
     let pos = split_words_balanced(args);
-    let p1 = if !pos.is_empty() { parse_nice(&pos[0])?[0] } else { 0.0 };
-    let p2 = if pos.len() >= 2 { parse_nice(&pos[1])?[0] } else { p1 };
-    let rho = opt_f64_list(opts, &["rho"])?.map(|v| v[0]).unwrap_or(0.05);
-    let cv = opt_f64_list(opts, &["cvcluster"])?.map(|v| v[0]).unwrap_or(0.0);
-    let m1_opt = opt_f64_list(opts, &["m1", "m"])?.map(|v| v[0]);
-    let m2_opt = opt_f64_list(opts, &["m2", "m"])?.map(|v| v[0]);
-    let k1_opt = opt_f64_list(opts, &["k1", "k"])?.map(|v| v[0]);
-    let k2_opt = opt_f64_list(opts, &["k2", "k"])?.map(|v| v[0]);
-    let n1_opt = opt_f64_list(opts, &["n1"])?.map(|v| v[0]);
-    let n2_opt = opt_f64_list(opts, &["n2"])?.map(|v| v[0]);
-    let alpha = c.alpha[0];
-    let power_t = c.power[0];
-    let delta = p2 - p1;
-    let one = c.onesided;
-    let dir_u = if one { delta > 0.0 } else { c.direction != "lower" };
-    let pe_power = |k1: f64, k2: f64, m1g: f64, m2g: f64| -> f64 {
-        let d1 = deff(m1g, rho, cv);
-        let d2 = deff(m2g, rho, cv);
-        let n1 = k1 * m1g;
-        let n2 = k2 * m2g;
-        let pbar = (p1 * n1 + p2 * n2) / (n1 + n2);
-        let sd_d = (p1 * (1.0 - p1) * d1 / n1 + p2 * (1.0 - p2) * d2 / n2).sqrt();
-        let sd_p = (pbar * (1.0 - pbar) * (d1 / n1 + d2 / n2)).sqrt();
-        let z = if one { inv_normal(1.0 - alpha) } else { inv_normal(1.0 - alpha / 2.0) };
-        let u = (delta.abs() - z * sd_p) / sd_d.max(1e-30);
-        let l = (-delta.abs() - z * sd_p) / sd_d.max(1e-30);
-        if one { if dir_u { norm_cdf(u) } else { norm_cdf(l) } } else { norm_cdf(u) + norm_cdf(l) }
-    };
+    let p1_list = if !pos.is_empty() { parse_nice(&pos[0])? } else { vec![0.0] };
+    let p2_list = if pos.len() >= 2 { Some(parse_nice(&pos[1])?) } else { None };
+    let diff_list = opt_f64_list(opts, &["diff", "rdiff"])?;
+    let rrisk_list = opt_f64_list(opts, &["rrisk", "ratio"])?;
+    let oratio_list = opt_f64_list(opts, &["oratio"])?;
+    let rho_list = opt_f64_list(opts, &["rho"])?.unwrap_or_else(|| vec![0.05]);
+    let cv_list = opt_f64_list(opts, &["cvcluster"])?.unwrap_or_else(|| vec![0.0]);
+    let m1_opt = opt_f64_list(opts, &["m1", "m"])?;
+    let m2_opt = opt_f64_list(opts, &["m2"])?;
+    let mratio_list = opt_f64_list_spec(opts, &[("mratio", 4)])?;
+    let k1_opt = opt_f64_list(opts, &["k1", "k"])?;
+    let k2_opt = opt_f64_list(opts, &["k2"])?;
+    let kratio_list = opt_f64_list_spec(opts, &[("kratio", 4)])?;
+    let n1_opt = opt_f64_list(opts, &["n1"])?;
+    let n2_opt = opt_f64_list(opts, &["n2"])?;
+
     let has_k = k1_opt.is_some() || k2_opt.is_some();
     let has_m = m1_opt.is_some() || m2_opt.is_some();
-    let has_n = n1_opt.is_some() || n2_opt.is_some();
-    let mode = if c.compute.is_some() { "compute" }
-        else if has_k && has_m { if c.power_given { "effect" } else { "power" } }
-        else { "sample" };
+    if c.compute.is_none() {
+        if k2_opt.is_some() && k1_opt.is_none() && kratio_list.is_none() {
+            return Err("k1() or kratio() required when k2() is specified without compute(k1)".into());
+        }
+        if m2_opt.is_some() && m1_opt.is_none() && mratio_list.is_none() {
+            return Err("m1() or mratio() required when m2() is specified".into());
+        }
+        if n2_opt.is_some() && n1_opt.is_none() {
+            return Err("n1() required when n2() is specified".into());
+        }
+    }
+    let mode_tag = if c.compute.is_some() {
+        "compute"
+    } else if has_k && has_m {
+        if c.power_given { "effect" } else { "power" }
+    } else {
+        "sample"
+    };
+
+    let mut dims: Vec<(String, Vec<f64>)> = Vec::new();
+    let mut base: HashMap<String, f64> = HashMap::new();
+    base.insert("alpha".into(), c.alpha[0]);
+    if c.alpha.len() > 1 { dims.push(("alpha".into(), c.alpha.clone())); }
+    base.insert("power".into(), c.power[0]);
+    if c.power.len() > 1 && mode_tag != "power" { dims.push(("power".into(), c.power.clone())); }
+    base.insert("p1".into(), p1_list[0]);
+    if p1_list.len() > 1 { dims.push(("p1".into(), p1_list.clone())); }
+    if let Some(ref v) = p2_list {
+        base.insert("p2".into(), v[0]);
+        if v.len() > 1 { dims.push(("p2".into(), v.clone())); }
+    }
+    if let Some(ref v) = diff_list {
+        base.insert("diff".into(), v[0]);
+        if v.len() > 1 { dims.push(("diff".into(), v.clone())); }
+    }
+    if let Some(ref v) = rrisk_list {
+        base.insert("rrisk".into(), v[0]);
+        if v.len() > 1 { dims.push(("rrisk".into(), v.clone())); }
+    }
+    if let Some(ref v) = oratio_list {
+        base.insert("oratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("oratio".into(), v.clone())); }
+    }
+    base.insert("rho".into(), rho_list[0]);
+    if rho_list.len() > 1 { dims.push(("rho".into(), rho_list.clone())); }
+    base.insert("cvcluster".into(), cv_list[0]);
+    if cv_list.len() > 1 { dims.push(("cvcluster".into(), cv_list.clone())); }
+    if let Some(ref v) = m1_opt {
+        base.insert("M1".into(), v[0]);
+        if v.len() > 1 { dims.push(("M1".into(), v.clone())); }
+    }
+    if let Some(ref v) = m2_opt {
+        base.insert("M2".into(), v[0]);
+        if v.len() > 1 { dims.push(("M2".into(), v.clone())); }
+    }
+    if let Some(ref v) = mratio_list {
+        base.insert("mratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("mratio".into(), v.clone())); }
+    }
+    if let Some(ref v) = k1_opt {
+        base.insert("K1".into(), v[0]);
+        if v.len() > 1 { dims.push(("K1".into(), v.clone())); }
+    }
+    if let Some(ref v) = k2_opt {
+        base.insert("K2".into(), v[0]);
+        if v.len() > 1 { dims.push(("K2".into(), v.clone())); }
+    }
+    if let Some(ref v) = kratio_list {
+        base.insert("kratio".into(), v[0]);
+        if v.len() > 1 { dims.push(("kratio".into(), v.clone())); }
+    }
+    if let Some(ref v) = n1_opt {
+        base.insert("N1".into(), v[0]);
+        if v.len() > 1 { dims.push(("N1".into(), v.clone())); }
+    }
+    if let Some(ref v) = n2_opt {
+        base.insert("N2".into(), v[0]);
+        if v.len() > 1 { dims.push(("N2".into(), v.clone())); }
+    }
+    let scenarios = expand_combos(&dims, c.parallel, &base);
+    let one = c.onesided;
+
     let mut res = base_result(
         "",
         "Cluster randomized design, Pearson's chi-squared test",
@@ -3627,169 +4244,218 @@ pub fn eval_twoproportions_cluster(args: &str, opts: &[Opt], c: &Common) -> Resu
     );
     res.crd = true;
     res.macros.push(("design".into(), "CRD".into()));
-    res.title = match mode {
+    res.title = match mode_tag {
         "sample" => "Estimated numbers of clusters for a two-sample proportions test".into(),
         "compute" => "Estimated number of clusters for a two-sample proportions test".into(),
         "power" => "Estimated power for a two-sample proportions test".into(),
         _ => "Estimated target proportion for a two-sample proportions test".into(),
     };
-    res.result_heading = match mode {
+    res.result_heading = match mode_tag {
         "sample" => "Estimated numbers of clusters and sample sizes:".into(),
         "compute" => "Estimated number of clusters and sample size:".into(),
         "power" => "Estimated power:".into(),
         _ => "Estimated effect size and target proportion:".into(),
     };
-    let mut row = PssRow::default();
-    row.put("alpha", alpha);
-    row.put("power", power_t);
-    row.put("p1", p1);
-    row.put("p2", p2);
-    row.put("delta", delta);
-    row.put("rho", rho);
-    if cv > 0.0 { row.put("cvcluster", cv); }
-    match mode {
-        "sample" => {
-            let (k1, k2, m1g, m2g) = if let (Some(k1), Some(k2)) = (k1_opt, k2_opt) {
-                if has_m {
-                    (k1, k2, m1_opt.unwrap_or(1.0), m2_opt.unwrap_or(m1_opt.unwrap_or(1.0)))
-                } else {
-                    let f = |m: f64| pe_power(k1, k2, m, m) - power_t;
+
+    let mut dir_tracker = DirectionTracker::default();
+    for sc in scenarios {
+        let alpha = sc["alpha"];
+        let power_t = sc["power"];
+        let p1 = sc["p1"];
+        let p2 = if let Some(v) = sc.get("p2").copied() {
+            v
+        } else if let Some(d) = sc.get("diff").copied() {
+            p1 + d
+        } else if let Some(rr) = sc.get("rrisk").copied() {
+            p1 * rr
+        } else if let Some(orv) = sc.get("oratio").copied() {
+            orv * p1 / (1.0 - p1 + orv * p1)
+        } else {
+            p1
+        };
+        let rho = sc["rho"];
+        let cv = sc["cvcluster"];
+        let mratio = sc.get("mratio").copied().unwrap_or(1.0);
+        let kratio = sc.get("kratio").copied().unwrap_or(1.0);
+        let m1_g = sc.get("M1").copied().or_else(|| {
+            if mratio_list.is_some() { sc.get("M2").copied().map(|m2| m2 / mratio) } else { None }
+        });
+        let m2_g = sc.get("M2").copied().or_else(|| m1_g.map(|m| m * mratio));
+        let k1_g = sc.get("K1").copied().or_else(|| {
+            if kratio_list.is_some() && c.compute.as_deref() != Some("k1") {
+                sc.get("K2").copied().map(|k2| (k2 / kratio).ceil().max(1.0))
+            } else {
+                None
+            }
+        });
+        let k2_g = sc.get("K2").copied().or_else(|| k1_g.map(|k| (k * kratio).ceil().max(1.0)));
+        let n1_g = sc.get("N1").copied();
+        let n2_g = sc.get("N2").copied().or(n1_g);
+        let delta = p2 - p1;
+        let dir_u = effective_dir_upper(c, delta);
+        if mode_tag != "effect" {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
+        let pe_power = |k1: f64, k2: f64, m1v: f64, m2v: f64, p2v: f64, du: bool| -> f64 {
+            let d1 = deff(m1v, rho, cv);
+            let d2 = deff(m2v, rho, cv);
+            let n1 = k1 * m1v;
+            let n2 = k2 * m2v;
+            let pbar = (p1 * n1 + p2v * n2) / (n1 + n2);
+            let sd_d = (p1 * (1.0 - p1) * d1 / n1 + p2v * (1.0 - p2v) * d2 / n2).sqrt();
+            let sd_p = (pbar * (1.0 - pbar) * (d1 / n1 + d2 / n2)).sqrt();
+            let z = if one { inv_normal(1.0 - alpha) } else { inv_normal(1.0 - alpha / 2.0) };
+            let dd = p2v - p1;
+            let u = (dd - z * sd_p) / sd_d.max(1e-30);
+            let l = (-dd - z * sd_p) / sd_d.max(1e-30);
+            if one {
+                if du { norm_cdf(u) } else { norm_cdf(l) }
+            } else {
+                (norm_cdf(u) + norm_cdf(l)).clamp(0.0, 1.0)
+            }
+        };
+        let mut row = PssRow::default();
+        row.put("alpha", alpha);
+        row.put("power", power_t);
+        row.put("p1", p1);
+        row.put("p2", p2);
+        row.put("delta", delta);
+        row.put("rho", rho);
+        if cv > 0.0 { row.put("cvcluster", cv); }
+
+        match mode_tag {
+            "sample" => {
+                let (k1, k2, m1v, m2v) = if let (Some(k1v), Some(k2v)) = (k1_g, k2_g) {
+                    if let (Some(m1s), Some(m2s)) = (m1_g, m2_g) {
+                        (k1v, k2v, m1s, m2s)
+                    } else {
+                        let f = |m: f64| pe_power(k1v, k2v, m, m * mratio, p2, dir_u) - power_t;
+                        let mut hi = 2.0;
+                        while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                        let mr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                        let m1s = if c.nfractional { mr } else { mr.ceil() };
+                        let m2s = if c.nfractional { mr * mratio } else { (mr * mratio).ceil() };
+                        (k1v, k2v, m1s, m2s)
+                    }
+                } else if let (Some(m1s), Some(m2s)) = (m1_g, m2_g) {
+                    let f = |k: f64| pe_power(k, k * kratio, m1s, m2s, p2, dir_u) - power_t;
                     let mut hi = 2.0;
                     while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                    let mr = solve_root(f, 1.0001, hi)?;
-                    let m = if c.nfractional { mr } else { mr.ceil() };
-                    (k1, k2, m, m)
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k1 = if c.nfractional { kr } else { kr.ceil() };
+                    let k2 = if c.nfractional { kr * kratio } else { (kr * kratio).ceil() };
+                    (k1, k2, m1s, m2s)
+                } else if let (Some(n1v), Some(n2v)) = (n1_g, n2_g) {
+                    let f = |k: f64| pe_power(k, k * kratio, n1v / k, n2v / (k * kratio), p2, dir_u) - power_t;
+                    let mut hi = 2.0;
+                    while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k1 = if c.nfractional { kr } else { kr.ceil() };
+                    let k2 = if c.nfractional { kr * kratio } else { (kr * kratio).ceil() };
+                    (k1, k2, n1v / k1, n2v / k2)
+                } else {
+                    return Err("power twoproportions, cluster requires m(), k(), or n()".into());
+                };
+                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                row.put("N", k1 * m1v + k2 * m2v);
+                row.result = if n1_g.is_some() && n2_g.is_some() {
+                    vec![("K1".into(), k1), ("K2".into(), k2), ("Average M1".into(), m1v), ("Average M2".into(), m2v)]
+                } else if k1_g.is_some() && k2_g.is_some() && m1_opt.is_none() {
+                    vec![("M1".into(), m1v), ("M2".into(), m2v), ("N1".into(), k1 * m1v), ("N2".into(), k2 * m2v)]
+                } else {
+                    vec![("K1".into(), k1), ("K2".into(), k2), ("N1".into(), k1 * m1v), ("N2".into(), k2 * m2v)]
+                };
+                row.study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
+                    ("p1".into(), p1), ("p2".into(), p2), ("M1".into(), m1v), ("M2".into(), m2v), ("rho".into(), rho),
+                ];
+                row.r_scalars = vec![
+                    ("K1".into(), k1), ("K2".into(), k2), ("M1".into(), m1v), ("M2".into(), m2v),
+                    ("N1".into(), k1 * m1v), ("N2".into(), k2 * m2v), ("N".into(), k1 * m1v + k2 * m2v),
+                ];
+            }
+            "compute" => {
+                let compute = c.compute.as_deref().unwrap_or("k2");
+                let m1v = m1_g.unwrap_or(1.0);
+                let m2v = m2_g.unwrap_or(m1v);
+                if compute == "k2" {
+                    let k1 = k1_g.ok_or("k1() required")?;
+                    let f = |k2: f64| pe_power(k1, k2, m1v, m2v, p2, dir_u) - power_t;
+                    let mut hi = 2.0;
+                    while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k2 = if c.nfractional { kr } else { kr.ceil() };
+                    row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                    row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                    row.result = vec![("K2".into(), k2), ("N2".into(), k2 * m2v)];
+                } else {
+                    let k2 = k2_g.ok_or("k2() required")?;
+                    let f = |k1: f64| pe_power(k1, k2, m1v, m2v, p2, dir_u) - power_t;
+                    let mut hi = 2.0;
+                    while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
+                    let kr = solve_root_with(f, 1.0001, hi, c.solver_opts())?;
+                    let k1 = if c.nfractional { kr } else { kr.ceil() };
+                    row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                    row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                    row.result = vec![("K1".into(), k1), ("N1".into(), k1 * m1v)];
                 }
-            } else if let (Some(m1g), Some(m2g)) = (m1_opt, m2_opt) {
-                let f = |k: f64| pe_power(k, k, m1g, m2g) - power_t;
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k = if c.nfractional { kr } else { kr.ceil() };
-                (k, k, m1g, m2g)
-            } else if let (Some(n1g), Some(n2g)) = (n1_opt, n2_opt) {
-                let f = |k: f64| pe_power(k, k, n1g/k, n2g/k) - power_t;
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k = if c.nfractional { kr } else { kr.ceil() };
-                (k, k, n1g/k, n2g/k)
-            } else {
-                return Err("power twoproportions, cluster requires m(), k(), or n()".into());
-            };
-            if let (Some(n1g), Some(n2g)) = (n1_opt, n2_opt) {
-                row.put("N1", n1g); row.put("N2", n2g);
-                row.put("K1", k1); row.put("K2", k2);
-                row.result = vec![
-                    ("K1".into(), k1), ("K2".into(), k2),
-                    ("Average M1".into(), m1g), ("Average M2".into(), m2g),
+                row.study = vec![
+                    ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
+                    ("p1".into(), p1), ("p2".into(), p2), ("rho".into(), rho),
                 ];
-            } else if let (Some(k1g), Some(k2g)) = (k1_opt, k2_opt) {
-                row.put("K1", k1g); row.put("K2", k2g);
-                row.result = vec![
-                    ("M1".into(), m1g), ("M2".into(), m2g),
-                    ("N1".into(), k1g*m1g), ("N2".into(), k2g*m2g),
+                row.r_scalars = vec![("K1".into(), row.val("K1").unwrap_or(0.0)), ("K2".into(), row.val("K2").unwrap_or(0.0))];
+            }
+            "power" => {
+                let k1 = k1_g.ok_or("k1() required")?;
+                let k2 = k2_g.unwrap_or(k1);
+                let m1v = m1_g.or_else(|| n1_g.map(|n| n / k1)).ok_or("m1() or n1() required")?;
+                let m2v = m2_g.unwrap_or_else(|| n2_g.map(|n| n / k2).unwrap_or(m1v));
+                let pw = pe_power(k1, k2, m1v, m2v, p2, dir_u);
+                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                row.put("power", pw);
+                row.study = vec![
+                    ("alpha".into(), alpha), ("K1".into(), k1), ("K2".into(), k2),
+                    ("M1".into(), m1v), ("M2".into(), m2v), ("N1".into(), k1 * m1v), ("N2".into(), k2 * m2v),
+                    ("delta".into(), delta), ("p1".into(), p1), ("p2".into(), p2), ("rho".into(), rho),
                 ];
-            } else {
-                row.put("K1", k1); row.put("K2", k2);
-                row.result = vec![
-                    ("K1".into(), k1), ("K2".into(), k2),
-                    ("N1".into(), k1*m1g), ("N2".into(), k2*m2g),
-                ];
+                row.result = vec![("power".into(), pw)];
+                row.r_scalars = vec![("power".into(), pw), ("K1".into(), k1), ("K2".into(), k2)];
             }
-            row.put("M1", m1g); row.put("M2", m2g);
-            row.put("N1", row.val("N1").unwrap_or(k1*m1g));
-            row.put("N2", row.val("N2").unwrap_or(k2*m2g));
-            row.study = vec![
-                ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
-                ("p1".into(), p1), ("p2".into(), p2),
-                ("M1".into(), m1g), ("M2".into(), m2g), ("rho".into(), rho),
-            ];
-            row.r_scalars = vec![("K1".into(), k1), ("K2".into(), k2), ("N1".into(), k1*m1g), ("N2".into(), k2*m2g)];
-        }
-        "compute" => {
-            let compute = c.compute.as_deref().unwrap_or("k2");
-            let m1g = m1_opt.unwrap_or(1.0);
-            let m2g = m2_opt.unwrap_or(m1g);
-            if compute == "k2" {
-                let k1 = k1_opt.ok_or("k1() required")?;
-                let f = |k2: f64| pe_power(k1, k2, m1g, m2g) - power_t;
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k2 = if c.nfractional { kr } else { kr.ceil() };
-                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-                row.put("N1", k1*m1g); row.put("N2", k2*m2g);
-                row.result = vec![("K2".into(), k2), ("N2".into(), k2*m2g)];
-            } else {
-                let k2 = k2_opt.ok_or("k2() required")?;
-                let f = |k1: f64| pe_power(k1, k2, m1g, m2g) - power_t;
-                let mut hi = 2.0;
-                while f(hi) < 0.0 && hi < 1e8 { hi *= 2.0; }
-                let kr = solve_root(f, 1.0001, hi)?;
-                let k1 = if c.nfractional { kr } else { kr.ceil() };
-                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-                row.put("N1", k1*m1g); row.put("N2", k2*m2g);
-                row.result = vec![("K1".into(), k1), ("N1".into(), k1*m1g)];
+            _ => {
+                let k1 = k1_g.unwrap_or(1.0);
+                let k2 = k2_g.unwrap_or(k1);
+                let m1v = m1_g.unwrap_or(1.0);
+                let m2v = m2_g.unwrap_or(m1v);
+                let sign = if c.direction == "lower" { -1.0 } else { 1.0 };
+                let mut a = 0.0;
+                let mut b = if sign > 0.0 { 1.0 - p1 } else { p1 } * (1.0 - 1e-12);
+                for _ in 0..100 {
+                    let mid = 0.5 * (a + b);
+                    let p2try = if sign > 0.0 { p1 + mid } else { p1 - mid };
+                    if pe_power(k1, k2, m1v, m2v, p2try, sign > 0.0) < power_t { a = mid; } else { b = mid; }
+                }
+                let diff = 0.5 * (a + b);
+                let p2_out = if sign > 0.0 { p1 + diff } else { p1 - diff };
+                row.put("K1", k1); row.put("K2", k2); row.put("M1", m1v); row.put("M2", m2v);
+                row.put("N1", k1 * m1v); row.put("N2", k2 * m2v);
+                row.put("delta", p2_out - p1); row.put("p2", p2_out);
+                row.result = vec![("delta".into(), p2_out - p1), ("p2".into(), p2_out)];
+                row.r_scalars = vec![("delta".into(), p2_out - p1), ("p2".into(), p2_out)];
             }
-            row.study = vec![
-                ("alpha".into(), alpha), ("power".into(), power_t), ("delta".into(), delta),
-                ("p1".into(), p1), ("p2".into(), p2), ("rho".into(), rho),
-            ];
-            row.r_scalars = vec![("K1".into(), row.val("K1").unwrap_or(0.0)), ("K2".into(), row.val("K2").unwrap_or(0.0))];
         }
-        "power" => {
-            let k1 = k1_opt.unwrap_or(1.0);
-            let k2 = k2_opt.unwrap_or(k1);
-            let m1g = m1_opt.unwrap_or_else(|| n1_opt.map(|n| n/k1).unwrap_or(1.0));
-            let m2g = m2_opt.unwrap_or_else(|| n2_opt.map(|n| n/k2).unwrap_or(m1g));
-            let pw = pe_power(k1, k2, m1g, m2g);
-            row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-            row.put("N1", k1*m1g); row.put("N2", k2*m2g);
-            row.put("power", pw);
-            row.study = vec![
-                ("alpha".into(), alpha), ("K1".into(), k1), ("K2".into(), k2),
-                ("M1".into(), m1g), ("M2".into(), m2g), ("N1".into(), k1*m1g), ("N2".into(), k2*m2g),
-                ("delta".into(), delta), ("p1".into(), p1), ("p2".into(), p2), ("rho".into(), rho),
-            ];
-            row.result = vec![("power".into(), pw)];
-            row.r_scalars = vec![("power".into(), pw), ("K1".into(), k1), ("K2".into(), k2)];
-        }
-        _ => {
-            let k1 = k1_opt.unwrap_or(1.0);
-            let k2 = k2_opt.unwrap_or(k1);
-            let m1g = m1_opt.unwrap_or(1.0);
-            let m2g = m2_opt.unwrap_or(m1g);
-            let sign = if c.direction == "lower" { -1.0 } else { 1.0 };
-            let target = |p2v: f64| -> f64 {
-                let pp1 = p1;
-                let delta2 = p2v - pp1;
-                let d1 = deff(m1g, rho, cv);
-                let d2 = deff(m2g, rho, cv);
-                let n1 = k1*m1g; let n2 = k2*m2g;
-                let pbar = (pp1*n1 + p2v*n2)/(n1+n2);
-                let sd_d = (pp1*(1.0-pp1)*d1/n1 + p2v*(1.0-p2v)*d2/n2).sqrt();
-                let sd_p = (pbar*(1.0-pbar)*(d1/n1+d2/n2)).sqrt();
-                let z = inv_normal(1.0 - alpha / if one { 1.0 } else { 2.0 });
-                if one { norm_cdf((delta2.abs()-z*sd_p)/sd_d) } else { norm_cdf((delta2.abs()-z*sd_p)/sd_d)+norm_cdf((-delta2.abs()-z*sd_p)/sd_d) }
-            };
-            let mut a = 0.0; let mut b = 0.999;
-            for _ in 0..100 {
-                let mid = 0.5*(a+b);
-                let p2try = if sign>0.0 { p1 + mid } else { p1 - mid };
-                if p2try <= 0.0 || p2try >= 1.0 { b = mid; continue; }
-                if target(p2try) < power_t { a = mid; } else { b = mid; }
-            }
-            let diff = 0.5*(a+b);
-            let p2_out = if sign>0.0 { p1 + diff } else { p1 - diff };
-            row.put("K1", k1); row.put("K2", k2); row.put("M1", m1g); row.put("M2", m2g);
-            row.put("N1", k1*m1g); row.put("N2", k2*m2g);
-            row.put("delta", p2_out-p1); row.put("p2", p2_out);
-            row.result = vec![("delta".into(), p2_out-p1), ("p2".into(), p2_out)];
-            row.r_scalars = vec![("delta".into(), p2_out-p1), ("p2".into(), p2_out)];
-        }
+        res.rows.push(row);
     }
-    res.rows.push(row);
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: p2 = p1 versus Ha: p2 != p1",
+        "H0: p2 = p1 versus Ha: p2 > p1",
+        "H0: p2 = p1 versus Ha: p2 < p1",
+    );
     finish(&mut res, c, &["alpha", "power", "K1", "K2", "M1", "M2", "N1", "N2", "delta"]);
     Ok(res)
 }

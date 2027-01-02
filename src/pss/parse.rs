@@ -6,7 +6,6 @@ use std::collections::HashMap;
 pub struct Opt {
     pub name: String,
     pub inner: Option<String>,
-    pub raw: String,
 }
 
 /// Split a command tail at the first comma not nested in parentheses.
@@ -40,18 +39,7 @@ pub fn split_opts(s: &str) -> Vec<Opt> {
         if tok.is_empty() {
             return;
         }
-        let mut parsed = parse_one_opt(&tok);
-        if parsed.is_none() {
-            // Stata allows commas separating suboptions inside parentheses only;
-            // if a stray comma split remains in token, ignore empty fragments.
-            let low = tok.to_ascii_lowercase();
-            parsed = Some(Opt {
-                name: low,
-                inner: None,
-                raw: tok,
-            });
-        }
-        out.push(parsed.unwrap());
+        out.push(parse_one_opt(&tok));
     };
     for ch in s.chars() {
         if in_quote {
@@ -85,18 +73,17 @@ pub fn split_opts(s: &str) -> Vec<Opt> {
     out
 }
 
-fn parse_one_opt(tok: &str) -> Option<Opt> {
+fn parse_one_opt(tok: &str) -> Opt {
     let lower = tok.to_ascii_lowercase();
     if let Some(open) = tok.find('(') {
         if tok.ends_with(')') {
             let name = tok[..open].trim().to_ascii_lowercase();
             let inner = tok[open + 1..tok.len() - 1].to_string();
             if !name.is_empty() {
-                return Some(Opt {
+                return Opt {
                     name,
                     inner: Some(inner),
-                    raw: tok.to_string(),
-                });
+                };
             }
         }
     }
@@ -104,45 +91,90 @@ fn parse_one_opt(tok: &str) -> Option<Opt> {
         let name = tok[..eq].trim().to_ascii_lowercase();
         let rhs = tok[eq + 1..].trim().to_string();
         if !name.is_empty() {
-            return Some(Opt {
+            return Opt {
                 name,
                 inner: Some(rhs),
-                raw: tok.to_string(),
-            });
+            };
         }
     }
-    Some(Opt {
+    Opt {
         name: lower,
         inner: None,
-        raw: tok.to_string(),
-    })
+    }
+}
+
+fn expand_range(start: f64, step: f64, end: f64, raw: &str, out: &mut Vec<f64>) -> Result<(), String> {
+    if step == 0.0 || !step.is_finite() || !(start.is_finite() && end.is_finite()) {
+        return Err(format!("invalid numlist: {raw}"));
+    }
+    let ratio = (end - start) / step;
+    if !ratio.is_finite() || ratio < -1e-11 {
+        return Err(format!("invalid numlist: {raw}"));
+    }
+    let n = (ratio + 1e-11).floor() as i64 + 1;
+    if !(1..=1_000_000).contains(&n) {
+        return Err(format!("invalid numlist: {raw}"));
+    }
+    let snap_tol = 1e-11 * step.abs().max(1.0);
+    for i in 0..n {
+        let mut v = start + i as f64 * step;
+        if i == n - 1 && (v - end).abs() <= snap_tol {
+            v = end;
+        }
+        out.push(v);
+    }
+    Ok(())
 }
 
 /// Parse a Stata numlist into a vector of f64 values.
+///
+/// Supports whitespace-separated numbers, `start(step)end`, `a/b`, `a to c`,
+/// and `a b to c`.
 pub fn parse_numlist(raw: &str) -> Result<Vec<f64>, String> {
-    let s = raw.trim();
-    let s = strip_outer_parens(s);
+    let s = strip_outer_parens(raw.trim());
+    let tokens: Vec<&str> = s.split_whitespace().collect();
     let mut out = Vec::new();
-    let mut tokens: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for ch in s.chars() {
-        if ch.is_whitespace() {
-            if !cur.is_empty() {
-                tokens.push(std::mem::take(&mut cur));
-            }
-        } else {
-            cur.push(ch);
-        }
-    }
-    if !cur.is_empty() {
-        tokens.push(cur);
-    }
-    for tok in tokens {
-        let tok = tok.trim();
+    let mut idx = 0usize;
+    while idx < tokens.len() {
+        let tok = tokens[idx].trim();
         if tok.is_empty() {
+            idx += 1;
             continue;
         }
-        // Stata's compact range, e.g. 0.5(0.1)1.5 or 10(10)50.
+        // Stata's `a b to c` form: look ahead before parsing `tok` alone.
+        if idx + 3 < tokens.len()
+            && tokens[idx + 2].eq_ignore_ascii_case("to")
+            && tok.parse::<f64>().is_ok()
+            && tokens[idx + 1].parse::<f64>().is_ok()
+            && tokens[idx + 3].parse::<f64>().is_ok()
+        {
+            let a: f64 = tok.parse().map_err(|_| format!("invalid numlist: {raw}"))?;
+            let b: f64 = tokens[idx + 1]
+                .parse()
+                .map_err(|_| format!("invalid numlist: {raw}"))?;
+            let c: f64 = tokens[idx + 3]
+                .parse()
+                .map_err(|_| format!("invalid numlist: {raw}"))?;
+            expand_range(a, b - a, c, raw, &mut out)?;
+            idx += 4;
+            continue;
+        }
+        // Stata's `a to c` form (unit step +1 or -1).
+        if idx + 2 < tokens.len()
+            && tokens[idx + 1].eq_ignore_ascii_case("to")
+            && tok.parse::<f64>().is_ok()
+            && tokens[idx + 2].parse::<f64>().is_ok()
+        {
+            let a: f64 = tok.parse().map_err(|_| format!("invalid numlist: {raw}"))?;
+            let c: f64 = tokens[idx + 2]
+                .parse()
+                .map_err(|_| format!("invalid numlist: {raw}"))?;
+            let step = if c >= a { 1.0 } else { -1.0 };
+            expand_range(a, step, c, raw, &mut out)?;
+            idx += 3;
+            continue;
+        }
+        // Stata's compact range, e.g. 0.5(0.1)1.5 or 10(10)50 or 1(-0.2)0.1.
         if let Some(open) = tok.find('(') {
             if let Some(close) = tok.rfind(')') {
                 if close > open + 1 && tok[..open].trim().parse::<f64>().is_ok() {
@@ -158,24 +190,28 @@ pub fn parse_numlist(raw: &str) -> Result<Vec<f64>, String> {
                         .trim()
                         .parse()
                         .map_err(|_| format!("invalid numlist: {raw}"))?;
-                    if step == 0.0 || !step.is_finite() || !(start.is_finite() && end.is_finite()) {
-                        return Err(format!("invalid numlist: {raw}"));
-                    }
-                    let n = ((end - start) / step).floor() as i64 + 1;
-                    if n <= 0 || n > 1_000_000 {
-                        return Err(format!("invalid numlist: {raw}"));
-                    }
-                    for i in 0..n {
-                        out.push(start + i as f64 * step);
-                    }
+                    expand_range(start, step, end, raw, &mut out)?;
+                    idx += 1;
                     continue;
                 }
+            }
+        }
+        // Stata's slash range shorthand, e.g. 1/5 or 5/1.
+        if let Some(slash) = tok.find('/') {
+            let lhs = tok[..slash].trim();
+            let rhs = tok[slash + 1..].trim();
+            if let (Ok(a), Ok(b)) = (lhs.parse::<f64>(), rhs.parse::<f64>()) {
+                let step = if b >= a { 1.0 } else { -1.0 };
+                expand_range(a, step, b, raw, &mut out)?;
+                idx += 1;
+                continue;
             }
         }
         let v: f64 = tok
             .parse()
             .map_err(|_| format!("invalid numlist: {raw} (token {tok})"))?;
         out.push(v);
+        idx += 1;
     }
     if out.is_empty() {
         return Err(format!("invalid numlist: {raw}"));
@@ -186,7 +222,6 @@ pub fn parse_numlist(raw: &str) -> Result<Vec<f64>, String> {
 pub fn strip_outer_parens(s: &str) -> &str {
     let t = s.trim();
     if t.starts_with('(') && t.ends_with(')') {
-        // Ensure these parens match each other.
         let mut depth = 0i32;
         let mut ok = true;
         for (i, ch) in t.char_indices() {
@@ -207,19 +242,6 @@ pub fn strip_outer_parens(s: &str) -> &str {
         }
     }
     t
-}
-
-pub fn opt_numlist(opt: &Opt) -> Result<Vec<f64>, String> {
-    let inner = opt
-        .inner
-        .as_deref()
-        .ok_or_else(|| format!("{}() requires an argument", opt.name))?;
-    parse_numlist(inner)
-}
-
-pub fn opt_scalar(opt: &Opt) -> Result<f64, String> {
-    let vals = opt_numlist(opt)?;
-    Ok(*vals.last().unwrap_or(&f64::NAN))
 }
 
 /// Expand a set of list-valued parameters into scenarios.
@@ -260,73 +282,44 @@ pub fn expand_combos(
     combos
 }
 
-/// Extract a named, balanced suboption like `x(...)` from option text.
-pub fn find_opt<'a>(opts: &'a [Opt], names: &[&str]) -> Option<&'a Opt> {
-    opts.iter().find(|o| names.iter().any(|n| prefix_match(&o.name, n)))
-}
-
-/// Stata allows unambiguous abbreviation. Require at least 3 chars unless exact
-/// or the canonical name itself is short.
-pub fn prefix_match(input: &str, canonical: &str) -> bool {
+/// Match an option name against a canonical name with an explicit minimum
+/// abbreviation length.
+pub fn opt_matches(input: &str, canonical: &str, min_len: usize) -> bool {
     if input == canonical {
         return true;
     }
     if input.is_empty() {
         return false;
     }
-    let min_len = canonical.len().min(3).max(1);
-    input.len() >= min_len && canonical.starts_with(input)
+    let min_l = min_len.max(1).min(canonical.len());
+    input.len() >= min_l && canonical.starts_with(input)
 }
 
-pub fn parse_bool_opt(opt: &Opt) -> bool {
-    opt.inner
-        .as_deref()
-        .map(|s| {
-            let l = s.trim().to_ascii_lowercase();
-            l == "1" || l == "on" || l == "yes" || l == "true"
-        })
-        .unwrap_or(true)
-}
-
-/// Split comma-separated text at top-level.
-pub fn split_top_commas(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut depth = 0i32;
-    let mut in_quote = false;
-    let mut qc = '"';
-    for ch in s.chars() {
-        if in_quote {
-            cur.push(ch);
-            if ch == qc {
-                in_quote = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' | '\'' => {
-                in_quote = true;
-                qc = ch;
-                cur.push(ch);
-            }
-            '(' => {
-                depth += 1;
-                cur.push(ch);
-            }
-            ')' => {
-                if depth > 0 {
-                    depth -= 1;
-                }
-                cur.push(ch);
-            }
-            ',' if depth == 0 => {
-                out.push(std::mem::take(&mut cur));
-            }
-            _ => cur.push(ch),
-        }
+/// Look up an option using `(canonical, min_len)` specs. Exact matches across
+/// all options and specs always take precedence over prefix abbreviations.
+pub fn find_opt_spec<'a>(opts: &'a [Opt], specs: &[(&str, usize)]) -> Option<&'a Opt> {
+    if let Some(o) = opts.iter().find(|o| specs.iter().any(|(n, _)| o.name == *n)) {
+        return Some(o);
     }
-    out.push(cur);
-    out
+    opts.iter()
+        .find(|o| specs.iter().any(|(n, m)| opt_matches(&o.name, n, *m)))
+}
+
+/// Extract a named, balanced option from parsed options. Exact matches across
+/// all options and names always take precedence over prefix abbreviations.
+pub fn find_opt<'a>(opts: &'a [Opt], names: &[&str]) -> Option<&'a Opt> {
+    if let Some(o) = opts.iter().find(|o| names.iter().any(|n| o.name == *n)) {
+        return Some(o);
+    }
+    opts.iter()
+        .find(|o| names.iter().any(|n| prefix_match(&o.name, n)))
+}
+
+/// Stata allows unambiguous abbreviation. Require at least 3 chars unless exact
+/// or the canonical name itself is short.
+pub fn prefix_match(input: &str, canonical: &str) -> bool {
+    let min_len = canonical.len().clamp(1, 3);
+    opt_matches(input, canonical, min_len)
 }
 
 /// Split option inner text into positional words, respecting parens and quotes.
@@ -377,7 +370,10 @@ pub fn split_words_balanced(s: &str) -> Vec<String> {
 pub fn strip_quotes(s: &str) -> String {
     let t = s.trim();
     let b = t.as_bytes();
-    if b.len() >= 2 && ((b[0] == b'"' && b[b.len() - 1] == b'"') || (b[0] == b'\'' && b[b.len() - 1] == b'\'')) {
+    if b.len() >= 2
+        && ((b[0] == b'"' && b[b.len() - 1] == b'"')
+            || (b[0] == b'\'' && b[b.len() - 1] == b'\''))
+    {
         t[1..t.len() - 1].to_string()
     } else {
         t.to_string()
