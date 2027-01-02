@@ -25793,6 +25793,7 @@ mod xt_ster_tests {
                 sse: 0.125,
                 custom_type: Some("hierarchical".to_string()),
                 tags: std::collections::BTreeMap::new(),
+                gen_vars: Vec::new(),
             },
         );
         let snap = StoredEclass {

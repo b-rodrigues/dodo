@@ -3402,7 +3402,7 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
     let (main, options) = split_comma(rhs);
     let (var_part, qualifiers) = split_qualifiers(main)?;
     let mut measure = "euclidean".to_string();
-    let mut oneminus = false;
+    let mut dissim_mode = "none";
     let mut variables_opt = false;
     let mut allbinary = false;
     let mut propcompare = false;
@@ -3411,7 +3411,9 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
         if let Some(inner) = parse_paren_option(&opt, &["dissim", "dissimila", "dissimilarity"]) {
             let v = inner.trim().to_ascii_lowercase();
             if v.starts_with("oneminus") || v == "onem" {
-                oneminus = true;
+                dissim_mode = "oneminus";
+            } else if v.starts_with("standard") || v == "stand" {
+                dissim_mode = "standard";
             }
         } else if low == "variables" || low.starts_with("vari") {
             variables_opt = true;
@@ -3438,7 +3440,7 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
         } else if low == "cosine" || low == "cos" {
             measure = "cosine".to_string();
         } else if low == "similarity" || low == "sim" {
-            oneminus = false;
+            dissim_mode = "none";
         } else {
             return Err(format!("matrix dissimilarity option is not implemented: {opt}"));
         }
@@ -3469,7 +3471,7 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
                 var_names.push(ds.variables[c].name.clone());
             }
         }
-        let d = compute_dissimilarity(&var_rows, &measure, oneminus, propcompare);
+        let d = compute_dissimilarity(&var_rows, &measure, dissim_mode, propcompare);
         let k = var_rows.len();
         interp.matrices.insert(name, with_names(to_stata(k, k, &d), &var_names, &var_names));
         return Ok(());
@@ -3490,16 +3492,24 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
             row_names.push(format!("obs{}", r + 1));
         }
     }
-    let d = compute_dissimilarity(&rows, &measure, oneminus, propcompare);
+    let d = compute_dissimilarity(&rows, &measure, dissim_mode, propcompare);
     let k = rows.len();
     interp.matrices.insert(name, with_names(to_stata(k, k, &d), &row_names, &row_names));
     Ok(())
 }
 
-fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool, propcompare: bool) -> Mat {
+fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, dissim_mode: &str, propcompare: bool) -> Mat {
     let n = rows.len();
     let p = rows.first().map_or(0, Vec::len);
     let mut d = zeros(n, n);
+    let is_sim_measure = matches!(measure, "jaccard" | "matching" | "dice" | "correlation" | "cosine");
+    let sim_to_out = |sim: f64| -> f64 {
+        match dissim_mode {
+            "oneminus" => 1.0 - sim,
+            "standard" => (2.0 * (1.0 - sim)).max(0.0).sqrt(),
+            _ => sim,
+        }
+    };
     // Precompute column ranges once for Gower (O(n*p) instead of O(n^3*p)).
     let ranges: Vec<f64> = if measure == "gower" {
         (0..p)
@@ -3561,7 +3571,7 @@ fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool, propc
                         "dice" => if 2.0 * aa + bc > 0.0 { 2.0 * aa / (2.0 * aa + bc) } else { 0.0 },
                         _ => if p > 0 { (aa + dd) / p as f64 } else { 0.0 },
                     };
-                    if oneminus { 1.0 - sim } else { sim }
+                    sim_to_out(sim)
                 }
                 "gower" => {
                     let mut s = 0.0;
@@ -3590,11 +3600,12 @@ fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool, propc
                         sxx += a * a;
                         syy += b * b;
                     }
-                    if sxx > 0.0 && syy > 0.0 {
-                        1.0 - sxy / (sxx * syy).sqrt()
+                    let sim = if sxx > 0.0 && syy > 0.0 {
+                        sxy / (sxx * syy).sqrt()
                     } else {
                         0.0
-                    }
+                    };
+                    sim_to_out(sim)
                 }
                 "cosine" => {
                     let mut num = 0.0;
@@ -3605,7 +3616,8 @@ fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool, propc
                         da += rows[i][k] * rows[i][k];
                         db += rows[j][k] * rows[j][k];
                     }
-                    1.0 - if da > 0.0 && db > 0.0 { num / (da * db).sqrt() } else { 0.0 }
+                    let sim = if da > 0.0 && db > 0.0 { num / (da * db).sqrt() } else { 0.0 };
+                    sim_to_out(sim)
                 }
                 _ => {
                     let s: f64 = (0..p).map(|k| (rows[i][k] - rows[j][k]).powi(2)).sum();
@@ -3616,8 +3628,9 @@ fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool, propc
             d[j][i] = val;
         }
     }
+    let diag_val = if is_sim_measure && dissim_mode == "none" { 1.0 } else { 0.0 };
     for i in 0..n {
-        d[i][i] = 0.0;
+        d[i][i] = diag_val;
     }
     d
 }

@@ -1237,6 +1237,7 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
     let total_inertia: f64;
     let col_inertia: Vec<f64>;
     let mut subinertia: Option<Mat> = None;
+    let mut jca_tot2: Option<Vec<f64>> = None;
 
     if method == "joint" && q > 1 && dim_use > 0 {
         // Greenacre (1988, 2006) ALS modification of diagonal blocks of Burt matrix.
@@ -1279,7 +1280,12 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         let _ = converged;
         // Recompute eigendecomposition on the final converged modified Burt matrix b_cur
         // so cur_phi, cur_std, cur_c, and tb_cur are strictly consistent with b_cur.
-        let (cur_phi, cur_std, cur_c, tb_cur, _) = burt_eigen(&b_cur)?;
+        let (cur_phi, cur_std, cur_c, tb_cur, col_in_fin) = burt_eigen(&b_cur)?;
+        jca_tot2 = Some(
+            (0..n_cats)
+                .map(|h| if cur_c[h] > 0.0 { col_in_fin[h] / cur_c[h] } else { 0.0 })
+                .collect(),
+        );
         // Compute unscaled subinertia matrix (q x q) from converged modified Burt matrix b_cur,
         // including diagonal blocks (v1 == v2) per Greenacre (2006) & Stata 19 `[MV] mca`.
         // Total inertia of the modified Burt matrix equals sum_{v1, v2} sub_m[v1][v2] = sum_t phi_t^2.
@@ -1363,12 +1369,17 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
     let mut contrib = zeros(n_cats, dim_use);
     let is_prin = norm.starts_with("prin");
     for i in 0..n_cats {
-        let mut tot2 = 0.0;
-        for d in 0..n_ev {
-            let a = std_coord.get(i).and_then(|r| r.get(d)).copied().unwrap_or(0.0);
-            let f_val = a * sing[d];
-            tot2 += f_val * f_val;
-        }
+        let tot2 = if let Some(ref jt2) = jca_tot2 {
+            jt2[i]
+        } else {
+            let mut s = 0.0;
+            for d in 0..n_ev {
+                let a = std_coord.get(i).and_then(|r| r.get(d)).copied().unwrap_or(0.0);
+                let f_val = a * sing[d];
+                s += f_val * f_val;
+            }
+            s
+        };
         for d in 0..dim_use {
             let a = std_coord.get(i).and_then(|r| r.get(d)).copied().unwrap_or(0.0);
             let f_val = a * sing[d];

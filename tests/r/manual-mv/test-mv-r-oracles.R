@@ -422,3 +422,75 @@ test_that("MV R oracle: iteration-3 fixes (.ster manova/discrim, JCA inertia, pr
   expect_match(res$output, "CL_NAMES=.*mycl_a.*mycl_b")
   expect_manual_num_approx(res, "GRP_N", 15, tol = 0)
 })
+
+test_that("MV R oracle: iteration-4 fixes (similarity cut, matrix dissimilarity diag/scale, JCA quality, renamevar scoping)", {
+  res <- run_manual_example(
+    c(
+      # 1. Similarity linkage + cluster generate = cut(#) on similarity scale
+      "use \"clprogxmpl1.dta\", clear",
+      "cluster singlelinkage x1-x10, measure(matching) name(sm)",
+      "cluster generate g_hi = cut(0.8)",
+      "cluster generate g_lo = cut(0.2)",
+      "summarize g_hi",
+      "di \"CUT_HI_MAX=\" r(max) \" CUT_HI_N=\" r(N)",
+      "summarize g_lo",
+      "di \"CUT_LO_MAX=\" r(max)",
+      # 2. matrix dissimilarity default similarity diagonal == 1, correlation/cosine return similarity,
+      #    and mdsmat s2d(standard) yields nonzero configuration coordinates
+      "use \"auto.dta\", clear",
+      "matrix dissimilarity SM = foreign mpg in 1/8, matching",
+      "di \"SM_DIAG=\" SM[1,1]",
+      "matrix dissimilarity SC = price mpg weight length in 1/8, correlation",
+      "di \"SC_DIAG=\" SC[1,1] \" SC_12=\" SC[1,2]",
+      "matrix dissimilarity SO = price mpg weight length in 1/8, cosine",
+      "di \"SO_DIAG=\" SO[1,1] \" SO_12=\" SO[1,2]",
+      "mdsmat SC, s2d(standard) noplot",
+      "matrix MY = e(Y)",
+      "di \"MDS_Y_ABS=\" abs(MY[1,1]) + abs(MY[2,1]) + abs(MY[3,1])",
+      # 3. JCA on issp93.dta: category Quality is strictly < 1.0 (not all 1.000)
+      "use \"issp93.dta\", clear",
+      "mca A-D, method(joint)",
+      "matrix CGS = e(cGS)",
+      "di \"JCA_Q_MIN=\" min(CGS[1,1], min(CGS[2,1], min(CGS[3,1], CGS[4,1])))",
+      "di \"JCA_Q_SUM1=\" CGS[1,2] + CGS[1,5]",
+      # 4. cluster renamevar, prefix does NOT rename unrelated dataset vars (gear_ratio)
+      #    and respects name(...) scoping
+      "use \"auto.dta\", clear",
+      "cluster kmeans mpg weight in 1/15, k(2) name(ca1) gen(g_1)",
+      "cluster kmeans mpg weight in 1/15, k(2) name(ca2) gen(g_2)",
+      "cluster renamevar g_ grp_, prefix name(ca1)",
+      "confirm variable gear_ratio",
+      "confirm variable grp_1",
+      "confirm variable g_2",
+      "di \"RENAME_OK=1\""
+    ),
+    data = c("clprogxmpl1", "auto", "issp93")
+  )
+  expect_identical(res$status, 0L, info = res$output)
+
+  # 1. Higher similarity cut threshold yields strictly more clusters than lower threshold
+  hi_max <- manual_num(res, "CUT_HI_MAX")
+  lo_max <- manual_num(res, "CUT_LO_MAX")
+  expect_true(is.finite(hi_max) && is.finite(lo_max) && hi_max > lo_max)
+  expect_true(manual_num(res, "CUT_HI_N") >= 2)
+
+  # 2. Similarity matrix diagonals == 1.0, correlation == Pearson r, mdsmat s2d(standard) nonzero
+  expect_manual_num_approx(res, "SM_DIAG", 1.0, tol = 1e-8)
+  expect_manual_num_approx(res, "SC_DIAG", 1.0, tol = 1e-8)
+  expect_manual_num_approx(res, "SO_DIAG", 1.0, tol = 1e-8)
+  auto <- haven::read_dta(manual_data_path("auto"))[1:8, c("price", "mpg", "weight", "length")]
+  r12 <- stats::cor(as.numeric(auto[1, ]), as.numeric(auto[2, ]))
+  expect_manual_num_approx(res, "SC_12", r12, tol = 1e-6)
+  expect_true(is.finite(manual_num(res, "MDS_Y_ABS")) && manual_num(res, "MDS_Y_ABS") > 0.05)
+
+  # 3. JCA Quality values are in (0, 1] and NOT all 1.000
+  overall_sec <- sub("(?s).*?Overall\\s+Categories\\s+Mass\\s+Quality\\s+%inert(.*?)Dimension_1.*", "\\1", res$output, perl = TRUE)
+  q_lines <- regmatches(overall_sec, gregexpr("[A-D]:[1-5]\\s+[0-9.]+\\s+[0-9.]+\\s+[0-9.]+", overall_sec))[[1]]
+  expect_true(length(q_lines) == 20, info = overall_sec)
+  q_vals <- as.numeric(sub("^[A-D]:[1-5]\\s+[0-9.]+\\s+([0-9.]+)\\s+[0-9.]+$", "\\1", q_lines))
+  expect_true(all(q_vals >= 0 & q_vals <= 1.001))
+  expect_true(any(q_vals < 0.99), info = paste("Expected some JCA Quality < 0.99, got:", paste(q_vals, collapse = ", ")))
+
+  # 4. gear_ratio untouched, grp_1 created, g_2 untouched by name(ca1)
+  expect_match(res$output, "RENAME_OK=1")
+})

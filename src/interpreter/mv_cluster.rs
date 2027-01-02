@@ -40,6 +40,8 @@ pub(super) struct ClusterAnalysis {
     pub custom_type: Option<String>,
     #[serde(default)]
     pub tags: BTreeMap<String, String>,
+    #[serde(default)]
+    pub gen_vars: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -538,11 +540,17 @@ fn exec_linkage(interp: &mut Interpreter, method: &str, after: &str, _quiet: boo
         sse,
         custom_type: None,
         tags: BTreeMap::new(),
+        gen_vars: Vec::new(),
     };
     store_analysis(interp, ana);
     if let Some(gv) = gen_opt {
         let a = interp.mv_state.cluster.analyses.get(&stored_name).cloned().unwrap();
         write_assign_var(interp, &gv, &a)?;
+        if let Some(ana_mut) = interp.mv_state.cluster.analyses.get_mut(&stored_name) {
+            if !ana_mut.gen_vars.contains(&gv) {
+                ana_mut.gen_vars.push(gv);
+            }
+        }
     }
     Ok(())
 }
@@ -828,12 +836,18 @@ fn exec_kmeans(interp: &mut Interpreter, after: &str, medians: bool, _quiet: boo
         sse,
         custom_type: None,
         tags: BTreeMap::new(),
+        gen_vars: Vec::new(),
     };
     store_analysis(interp, ana);
     let gv_final = gen_opt.or_else(|| if had_name { Some(stored_name.clone()) } else { None });
     if let Some(gv) = gv_final {
         let a = interp.mv_state.cluster.analyses.get(&stored_name).cloned().unwrap();
         write_assign_var(interp, &gv, &a)?;
+        if let Some(ana_mut) = interp.mv_state.cluster.analyses.get_mut(&stored_name) {
+            if !ana_mut.gen_vars.contains(&gv) {
+                ana_mut.gen_vars.push(gv);
+            }
+        }
     }
     if keepcen {
         let col_idx: Vec<Option<usize>> = names
@@ -934,7 +948,7 @@ fn exec_generate(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
         let cut: f64 = arg.trim().parse().unwrap_or(0.0);
         let mut active: BTreeMap<usize, Vec<usize>> = (0..ana.n).map(|i| (i, vec![i])).collect();
         for (next_id, &(a, b, h, _)) in (ana.n..).zip(ana.merges.iter()) {
-            let merge_ok = if ana.similarity { h >= cut } else { h <= cut };
+            let merge_ok = if ana.similarity { (1.0 - h) >= cut } else { h <= cut };
             if !merge_ok {
                 break;
             }
@@ -967,7 +981,12 @@ fn exec_generate(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
             .dataset
             .as_mut()
             .ok_or_else(|| rc_err(2000, "no data in memory"))?
-            .add_variable(vname, VariableType::Long, vals)?;
+            .add_variable(vname.clone(), VariableType::Long, vals)?;
+        if let Some(ana_mut) = interp.mv_state.cluster.analyses.get_mut(&ana_name) {
+            if !ana_mut.gen_vars.contains(&vname) {
+                ana_mut.gen_vars.push(vname);
+            }
+        }
     }
     Ok(())
 }
@@ -1289,6 +1308,7 @@ pub(super) fn exec_clustermat(interp: &mut Interpreter, rest: &str, quiet: bool)
         sse: 0.0,
         custom_type: None,
         tags: BTreeMap::new(),
+        gen_vars: Vec::new(),
     };
     store_analysis(interp, ana);
     if !quiet {
@@ -1323,7 +1343,9 @@ fn exec_tree(interp: &mut Interpreter, after: &str, quiet: bool) -> Result<(), S
     let mut label_var: Option<String> = a.labelvar.clone();
     for opt in split_option_tokens(options) {
         if let Some(cv) = parse_paren_option(&opt, &["cutvalue", "cutval"]) {
-            cut_val = cv.trim().parse::<f64>().ok();
+            cut_val = cv.trim().parse::<f64>().ok().map(|v| {
+                if a.similarity { 1.0 - v } else { v }
+            });
         } else if let Some(cn) = parse_paren_option(&opt, &["cutnumber", "cutnum"]) {
             if let Ok(k) = cn.trim().parse::<usize>() {
                 if k >= 1 && k <= a.n && !a.merges.is_empty() {
@@ -1572,30 +1594,55 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                     .collect(),
                 None => interp.mv_state.cluster.order.clone(),
             };
+            let mut rename_pairs: Vec<(String, String)> = Vec::new();
             for tn in target_names {
                 if let Some(ana) = interp.mv_state.cluster.analyses.get_mut(&tn) {
                     if prefix_mode {
-                        for v in &mut ana.varlist {
-                            if let Some(rest_v) = v.strip_prefix(old) {
-                                *v = format!("{new}{rest_v}");
+                        for gv in &mut ana.gen_vars {
+                            if let Some(rest_v) = gv.strip_prefix(old) {
+                                let target = format!("{new}{rest_v}");
+                                let pair = (gv.clone(), target.clone());
+                                if !rename_pairs.contains(&pair) {
+                                    rename_pairs.push(pair);
+                                }
+                                *gv = target;
                             }
                         }
                         for k in ana.tags.keys().cloned().collect::<Vec<_>>() {
+                            if !k.starts_with("var:") {
+                                continue;
+                            }
                             if let Some(val) = ana.tags.get_mut(&k) {
                                 if let Some(rest_v) = val.strip_prefix(old) {
-                                    *val = format!("{new}{rest_v}");
+                                    let target = format!("{new}{rest_v}");
+                                    let pair = (val.clone(), target.clone());
+                                    if !rename_pairs.contains(&pair) {
+                                        rename_pairs.push(pair);
+                                    }
+                                    *val = target;
                                 }
                             }
                         }
                     } else {
-                        for v in &mut ana.varlist {
-                            if v == old {
-                                *v = new.to_string();
+                        for gv in &mut ana.gen_vars {
+                            if gv == old {
+                                let pair = (gv.clone(), new.to_string());
+                                if !rename_pairs.contains(&pair) {
+                                    rename_pairs.push(pair);
+                                }
+                                *gv = new.to_string();
                             }
                         }
                         for k in ana.tags.keys().cloned().collect::<Vec<_>>() {
+                            if !k.starts_with("var:") {
+                                continue;
+                            }
                             if let Some(val) = ana.tags.get_mut(&k) {
                                 if val == old {
+                                    let pair = (val.clone(), new.to_string());
+                                    if !rename_pairs.contains(&pair) {
+                                        rename_pairs.push(pair);
+                                    }
                                     *val = new.to_string();
                                 }
                             }
@@ -1603,28 +1650,12 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                     }
                 }
             }
-            if prefix_mode {
-                if let Some(ds) = interp.dataset.as_mut() {
-                    let renames: Vec<(usize, String)> = ds
-                        .variables
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(ci, var)| {
-                            var.name
-                                .strip_prefix(old)
-                                .map(|rest_v| (ci, format!("{new}{rest_v}")))
-                        })
-                        .collect();
-                    for (ci, target_name) in renames {
-                        if ds.column_index(&target_name).is_err() {
-                            ds.variables[ci].name = target_name;
+            if let Some(ds) = interp.dataset.as_mut() {
+                for (src, dst) in rename_pairs {
+                    if let Ok(ci) = ds.column_index(&src) {
+                        if ds.column_index(&dst).is_err() {
+                            ds.variables[ci].name = dst;
                         }
-                    }
-                }
-            } else if let Some(ds) = interp.dataset.as_mut() {
-                if let Ok(ci) = ds.column_index(old) {
-                    if ds.column_index(new).is_err() {
-                        ds.variables[ci].name = new.to_string();
                     }
                 }
             }
@@ -1747,6 +1778,7 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                     sse: 0.0,
                     custom_type: None,
                     tags: BTreeMap::new(),
+                    gen_vars: Vec::new(),
                 };
                 store_analysis(interp, ana);
             }
@@ -1770,7 +1802,10 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                             let val = parts.collect::<Vec<_>>().join(" ");
                             ana.tags.insert(format!("var:{tag}"), val.clone());
                             if !val.is_empty() && !ana.varlist.contains(&val) {
-                                ana.varlist.push(val);
+                                ana.varlist.push(val.clone());
+                            }
+                            if !val.is_empty() && !ana.gen_vars.contains(&val) {
+                                ana.gen_vars.push(val);
                             }
                         }
                     } else if let Some(inner) = parse_paren_option(&ot, &["char"]) {
