@@ -323,6 +323,7 @@ pub(super) fn factor_levels_for_dydx(
 pub(super) struct AtmeansCtx {
     col_means: HashMap<usize, f64>,
     ind_means: HashMap<(usize, u64), f64>,
+    #[allow(dead_code)]
     term_means: Vec<f64>,
 }
 
@@ -351,6 +352,7 @@ impl AtmeansCtx {
         }
     }
 
+    #[allow(dead_code)]
     fn term_uses_any_ov(term: &DesignTerm, ovs: &[(usize, f64)]) -> bool {
         match term {
             DesignTerm::Continuous(c) => ovs.iter().any(|&(oc, _)| oc == *c),

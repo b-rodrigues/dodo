@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for `streg` and `predict` after `streg`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -434,10 +435,8 @@ impl Interpreter {
         // Stata streg reports coefficients (not HRs) by default when strata() or ancillary() is specified.
         let nohr = if hr_opt {
             false
-        } else if nohr || !anc_vars.is_empty() || !strata_vars.is_empty() {
-            true
         } else {
-            false
+            nohr || !anc_vars.is_empty() || !strata_vars.is_empty()
         };
 
         let meta = {

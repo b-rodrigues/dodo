@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for Tier D `[ST]` interval-censored & multi-event models:
 //! `stintreg`, `stintcox`, `stmgintcox`, `stintphplot`, `stintcoxnp`, `estat common`,
 //! and their `predict` handlers.
@@ -107,6 +108,7 @@ fn label_for_term(ds: &Dataset, name: &str) -> String {
 
 /// Collapse multiple-record `(id, time, status)` data into 1 `(L, R)` interval per subject,
 /// retaining all `(time, row_idx)` examination records sorted by time for TVC imputation.
+#[allow(clippy::type_complexity)]
 fn collapse_id_time_status_tv(
     ds: &Dataset,
     rows: &[usize],
@@ -312,6 +314,7 @@ fn print_stintcox_output(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn store_ic_bv(
     interp: &mut Interpreter,
     names: &[String],

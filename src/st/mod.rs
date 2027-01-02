@@ -636,6 +636,7 @@ pub enum StDist {
     Ggamma,
 }
 
+#[allow(dead_code)]
 impl StDist {
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim().to_ascii_lowercase();

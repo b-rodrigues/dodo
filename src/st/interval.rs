@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Tier D `[ST]` interval-censored & multiple-event survival models:
 //! - `stintreg`: interval-censored parametric survival regression (6 `StDist` distributions)
 //! - `stintcox`: Zeng–Mao–Lin (2016) EM semiparametric interval-censored Cox PH
@@ -333,6 +334,7 @@ fn neg_hess(f: impl Fn(&[f64]) -> f64, x: &[f64]) -> Vec<Vec<f64>> {
     h
 }
 
+#[allow(clippy::type_complexity)]
 pub fn fit_stintreg(
     obs: &[IcParamObs],
     dist: StDist,

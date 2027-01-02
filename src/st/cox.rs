@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Tier C `[ST]` Cox proportional-hazards model (`stcox`) and postestimation.
 
 use std::collections::BTreeMap;
@@ -208,9 +209,7 @@ fn build_failure_groups(obs: &[CoxObs], texp: Option<&str>) -> (Vec<FailureGroup
 }
 
 fn fill_x_row(o: &CoxObs, texp_val: f64, p_main: usize, out: &mut [f64]) {
-    for j in 0..p_main {
-        out[j] = o.x_main[j];
-    }
+    out[..p_main].copy_from_slice(&o.x_main[..p_main]);
     for j in 0..o.x_tvc_base.len() {
         out[p_main + j] = o.x_tvc_base[j] * texp_val;
     }
@@ -533,6 +532,7 @@ fn cox_eval(
     (ll, g, h)
 }
 
+#[allow(clippy::type_complexity)]
 fn fit_cox_nr(
     obs: &[CoxObs],
     fgs: &[FailureGroup],
@@ -677,7 +677,7 @@ fn compute_cox_scores(
             for &i in &fg.fail {
                 fill_x_row(&obs[i], te, p_main, &mut x_buf);
                 for j in 0..p {
-                    let xbar_avg = (mean_x_sum[j] / h_sum.max(1e-300)).min(1e30).max(-1e30);
+                    let xbar_avg = (mean_x_sum[j] / h_sum.max(1e-300)).clamp(-1e30, 1e30);
                     scores[i][j] += obs[i].w * (x_buf[j] - xbar_avg);
                 }
             }
@@ -1401,6 +1401,7 @@ pub struct StcoxPostest {
 
 /// Grambsch–Therneau proportional-hazards test (`estat phtest`).
 /// Returns `(rows: Vec<(rho, chi2, df, p)>, global_chi2, global_df, global_p)`.
+#[allow(clippy::type_complexity)]
 pub fn compute_phtest(
     t_fail: &[f64],
     sch_cols: &[Vec<f64>],

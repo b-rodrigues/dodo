@@ -1168,6 +1168,7 @@ pub struct XtfrontierOutput {
     pub converged: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn fit_xtfrontier_engine(
     y: &[f64],
     x: &[Vec<f64>], // NO constant (added internally unless noconstant)

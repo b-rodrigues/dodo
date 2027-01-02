@@ -1397,6 +1397,7 @@ impl Interpreter {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn compute_sts_adjusted_curves(
         &self,
         ds: &Dataset,
@@ -1556,6 +1557,7 @@ impl Interpreter {
             (dedup, g_max)
         };
 
+        #[allow(clippy::type_complexity)]
         let mut out: Vec<(String, Vec<(f64, f64)>, f64)> = Vec::new();
         let mut by_g: BTreeMap<String, Vec<&SurvObs>> = BTreeMap::new();
         for o in obs {

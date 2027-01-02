@@ -8513,10 +8513,10 @@ fn resolve_est_coef(is_se: bool, term: &str, env: &EvalEnv<'_>) -> Option<f64> {
             let target_canon = canonicalize_est_term(cand);
             let mut matched: Option<(&str, f64)> = None;
             for (k, &v) in m {
-                if k.eq_ignore_ascii_case(cand) || canonicalize_est_term(k) == target_canon {
-                    if matched.is_none_or(|(prev_k, _)| k.as_str() < prev_k) {
-                        matched = Some((k.as_str(), v));
-                    }
+                if (k.eq_ignore_ascii_case(cand) || canonicalize_est_term(k) == target_canon)
+                    && matched.is_none_or(|(prev_k, _)| k.as_str() < prev_k)
+                {
+                    matched = Some((k.as_str(), v));
                 }
             }
             if let Some((_, v)) = matched {

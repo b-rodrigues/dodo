@@ -484,9 +484,16 @@ impl Interpreter {
         if let Some(in_spec) = &qualifiers.in_range {
             reg_rest.push_str(&format!(" in {in_spec}"));
         }
-        if !options.trim().is_empty() {
+        let filtered_opts: Vec<String> = split_option_tokens(options)
+            .into_iter()
+            .filter(|o| {
+                parse_paren_option(o, &["repeated", "rep"]).is_none()
+                    && !o.eq_ignore_ascii_case("repeated")
+            })
+            .collect();
+        if !filtered_opts.is_empty() {
             reg_rest.push_str(", ");
-            reg_rest.push_str(options.trim());
+            reg_rest.push_str(&filtered_opts.join(" "));
         }
         self.exec_regress(&reg_rest, true)?;
         let mut term_rows: Vec<(String, f64, usize, f64, f64, f64)> = Vec::new();
@@ -3120,6 +3127,12 @@ impl Interpreter {
 
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_mvreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (mv_main, mv_opts) = split_comma(rest);
+        if mv_main.trim().is_empty()
+            && matches!(self.e_results.get("cmd"), Some(crate::dataset::Cell::String(c)) if c == "manova")
+        {
+            return crate::interpreter::mv_models::exec_mvreg_after_manova(self, mv_opts, quiet);
+        }
         let (main, options) = split_comma(rest);
         let mut noconstant = false;
         let mut corr = false;

@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for `stcox`, `predict` after `stcox`, `estat phtest`, and `estat concordance`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1216,9 +1217,7 @@ impl Interpreter {
         )?;
         let total_d: f64 = lr.exp_events.iter().sum();
         let mut b_full = vec![0.0_f64; k];
-        for j in 1..k {
-            b_full[j] = fit.beta[j - 1];
-        }
+        b_full[1..k].copy_from_slice(&fit.beta[..(k - 1)]);
         let k_shift: f64 = if total_d > 0.0 {
             (0..k).map(|j| lr.exp_events[j] * b_full[j]).sum::<f64>() / total_d
         } else {

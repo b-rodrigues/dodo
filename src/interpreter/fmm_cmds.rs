@@ -3169,21 +3169,129 @@ impl Interpreter {
             show_vlmr = false;
         }
 
-        // Resolve models
-        let mut models: Vec<(String, FmmResult)> = Vec::with_capacity(raw_names.len());
+        // Resolve models (support both fmm and gsem latent-class models)
+        struct LcEntry {
+            name: String,
+            n_classes: usize,
+            n_obs_eff: f64,
+            ll: f64,
+            rank: usize,
+            fmm: Option<FmmResult>,
+            gsem: Option<crate::sem::GsemFitResult>,
+            entropy: Option<f64>,
+        }
+        let mut models: Vec<LcEntry> = Vec::with_capacity(raw_names.len());
+        let active_cmd = self.e_results.get("cmd").and_then(|c| {
+            if let Cell::String(s) = c {
+                Some(s.as_str())
+            } else {
+                None
+            }
+        });
+        let active_cmd2 = self.e_results.get("cmd2").and_then(|c| {
+            if let Cell::String(s) = c {
+                Some(s.as_str())
+            } else {
+                None
+            }
+        });
+        let active_is_gsem = active_cmd == Some("gsem") && active_cmd2.is_none();
+        let active_is_fmm = active_cmd2 == Some("fmm") || active_cmd == Some("fmm");
         for nm in &raw_names {
-            let fmm_res = if nm == "." {
-                self.last_fmm
-                    .clone()
-                    .ok_or_else(|| rc_err(301, "last estimates not found"))?
+            if nm == "." {
+                if active_is_fmm {
+                    if let Some(fmm_res) = self.last_fmm.clone() {
+                        let ent = compute_entropy(&fmm_res);
+                        models.push(LcEntry {
+                            name: nm.clone(),
+                            n_classes: fmm_res.n_classes,
+                            n_obs_eff: fmm_res.n_obs_eff,
+                            ll: fmm_res.ll,
+                            rank: fmm_res.rank,
+                            fmm: Some(fmm_res),
+                            gsem: None,
+                            entropy: ent,
+                        });
+                    } else {
+                        return Err(rc_err(301, "last estimates not found"));
+                    }
+                } else if active_is_gsem {
+                    if let Some(g) = self.last_gsem.clone() {
+                        if g.n_classes < 2 {
+                            return Err(rc_err(321, "active gsem model has no latent classes"));
+                        }
+                        let ent = gsem_entropy(&g);
+                        models.push(LcEntry {
+                            name: nm.clone(),
+                            n_classes: g.n_classes,
+                            n_obs_eff: g.effective_n_obs(),
+                            ll: g.ll,
+                            rank: g.free_theta.len(),
+                            fmm: None,
+                            gsem: Some(g),
+                            entropy: ent,
+                        });
+                    } else {
+                        return Err(rc_err(301, "last estimates not found"));
+                    }
+                } else {
+                    return Err(rc_err(301, "last estimates not found"));
+                }
             } else if let Some(snap) = self.stored_eclass.get(nm) {
-                snap.fmm
-                    .clone()
-                    .ok_or_else(|| rc_err(111, format!("estimation result '{nm}' is not an fmm model")))?
+                if let Some(fmm_res) = snap.fmm.clone() {
+                    let ent = compute_entropy(&fmm_res);
+                    models.push(LcEntry {
+                        name: nm.clone(),
+                        n_classes: fmm_res.n_classes,
+                        n_obs_eff: fmm_res.n_obs_eff,
+                        ll: fmm_res.ll,
+                        rank: fmm_res.rank,
+                        fmm: Some(fmm_res),
+                        gsem: None,
+                        entropy: ent,
+                    });
+                } else if let Some(g) = snap.gsem.clone() {
+                    if g.lclass_name.is_none() {
+                        return Err(rc_err(111, format!("estimation result '{nm}' is not a latent class model")));
+                    }
+                    let ent = gsem_entropy(&g);
+                    models.push(LcEntry {
+                        name: nm.clone(),
+                        n_classes: g.n_classes,
+                        n_obs_eff: g.effective_n_obs(),
+                        ll: g.ll,
+                        rank: g.free_theta.len(),
+                        fmm: None,
+                        gsem: Some(g),
+                        entropy: ent,
+                    });
+                } else {
+                    return Err(rc_err(111, format!("estimation result '{nm}' is not an fmm model")));
+                }
             } else {
                 return Err(rc_err(111, format!("estimation result '{nm}' not found")));
-            };
-            models.push((nm.clone(), fmm_res));
+            }
+        }
+        fn gsem_entropy(g: &crate::sem::GsemFitResult) -> Option<f64> {
+            let n_eff = g.effective_n_obs();
+            if g.n_classes < 2 || n_eff <= 0.0 {
+                return None;
+            }
+            let is_fw = g.is_fweight();
+            let mut s = 0.0;
+            for (i, row) in g.class_posteriors.iter().enumerate() {
+                let w = if is_fw {
+                    g.obs_weights.get(i).copied().unwrap_or(1.0)
+                } else {
+                    1.0
+                };
+                for &p in row {
+                    if p > 1e-300 {
+                        s += w * p * p.ln();
+                    }
+                }
+            }
+            Some((1.0 + s / (n_eff * (g.n_classes as f64).ln())).clamp(0.0, 1.0))
         }
 
         // Compute all 14 canonical statistics for each row
@@ -3191,7 +3299,7 @@ impl Interpreter {
         let mut rows_mat = vec![vec![f64::NAN; 14]; n_mod];
         let mut any_lr_pair = false;
         for i in 0..n_mod {
-            let m = &models[i].1;
+            let m = &models[i];
             let c = m.n_classes as f64;
             let n = m.n_obs_eff;
             let ll = m.ll;
@@ -3204,7 +3312,7 @@ impl Interpreter {
                 f64::NAN
             };
             let caic = -2.0 * ll + k * (n.ln() + 1.0);
-            let ent = compute_entropy(m).unwrap_or(f64::NAN);
+            let ent = m.entropy.unwrap_or(f64::NAN);
 
             rows_mat[i][0] = c;
             rows_mat[i][1] = n;
@@ -3217,13 +3325,39 @@ impl Interpreter {
             rows_mat[i][8] = ent;
 
             if i > 0 {
-                if let Some((df, vlmr, pv, lmr, pl)) = compute_vlmr_lmr(&models[i - 1].1, m) {
-                    rows_mat[i][9] = df;
-                    rows_mat[i][10] = vlmr;
-                    rows_mat[i][11] = pv;
-                    rows_mat[i][12] = lmr;
-                    rows_mat[i][13] = pl;
-                    any_lr_pair = true;
+                if let (Some(ref m1), Some(ref m2)) = (&models[i - 1].fmm, &m.fmm) {
+                    if let Some((df, vlmr, pv, lmr, pl)) = compute_vlmr_lmr(m1, m2) {
+                        rows_mat[i][9] = df;
+                        rows_mat[i][10] = vlmr;
+                        rows_mat[i][11] = pv;
+                        rows_mat[i][12] = lmr;
+                        rows_mat[i][13] = pl;
+                        any_lr_pair = true;
+                    }
+                } else if let (Some(ref g1), Some(ref g2)) = (&models[i - 1].gsem, &m.gsem) {
+                    if g2.n_classes == g1.n_classes + 1 && g1.e_sample == g2.e_sample {
+                        if let Some((df, vlmr, pv, lmr, pl)) =
+                            crate::fmm::compute_vlmr_lmr_from_scores(
+                                g2.effective_n_obs(),
+                                g1.ll,
+                                g2.ll,
+                                g1.free_theta.len(),
+                                g2.free_theta.len(),
+                                &g2.obs_weights,
+                                &g1.obs_scores_free,
+                                &g1.a_inv_free,
+                                &g2.obs_scores_free,
+                                &g2.a_inv_free,
+                            )
+                        {
+                            rows_mat[i][9] = df;
+                            rows_mat[i][10] = vlmr;
+                            rows_mat[i][11] = pv;
+                            rows_mat[i][12] = lmr;
+                            rows_mat[i][13] = pl;
+                            any_lr_pair = true;
+                        }
+                    }
                 }
             }
         }
@@ -3338,7 +3472,7 @@ impl Interpreter {
         let mut rendered = String::new();
         let pad = " ".repeat(extraspace);
         let name_w = if shownames {
-            models.iter().map(|(n, _)| n.len()).max().unwrap_or(4).max(4) + 2
+            models.iter().map(|e| e.name.len()).max().unwrap_or(4).max(4) + 2
         } else {
             0
         };
@@ -3363,7 +3497,8 @@ impl Interpreter {
             let rule_len = hdr.len();
             rendered.push_str(&"-".repeat(rule_len));
             rendered.push('\n');
-            for (ri, (mn, _)) in models.iter().enumerate() {
+            for (ri, ent) in models.iter().enumerate() {
+                let mn = &ent.name;
                 let mut line = if shownames {
                     format!("{:<w$}", mn, w = name_w)
                 } else {
@@ -3415,7 +3550,7 @@ impl Interpreter {
         }
 
         // Populate collection `cname` with stored results & rendered text
-        let model_names: Vec<String> = models.iter().map(|(n, _)| n.clone()).collect();
+        let model_names: Vec<String> = models.iter().map(|e| e.name.clone()).collect();
         let stat_names: [&str; 14] = [
             "k_classes", "N", "ll", "rank", "aic", "bic", "aicc", "caic",
             "entropy", "df", "vlmr", "p_vlmr", "lmr", "p_lmr",
@@ -3432,7 +3567,7 @@ impl Interpreter {
         // Store r(S) matrix (n_mod x 14)
         let s_flat: Vec<f64> = rows_mat.iter().flat_map(|r| r.iter().copied()).collect();
         let mut s_mat = StataMatrix::new(n_mod, 14, s_flat);
-        s_mat.row_names = models.iter().map(|(n, _)| n.clone()).collect();
+        s_mat.row_names = models.iter().map(|e| e.name.clone()).collect();
         s_mat.col_names = [
             "k_classes", "N", "ll", "rank", "aic", "bic", "aicc", "caic",
             "entropy", "df", "vlmr", "p_vlmr", "lmr", "p_lmr",

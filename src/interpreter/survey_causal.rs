@@ -1240,6 +1240,10 @@ impl Interpreter {
                 "fmm"
                     | "fmm:"
                     | "fmm,"
+                    | "sem"
+                    | "sem,"
+                    | "gsem"
+                    | "gsem,"
                     | "meglm"
                     | "melogit"
                     | "meqrlogit"
@@ -1476,6 +1480,62 @@ impl Interpreter {
                 design.strata.as_deref(),
                 eff_pw_ref,
                 sm.as_deref(),
+                quiet,
+            );
+        }
+        if matches!(low.as_str(), "sem" | "sem,") {
+            let sem_rest = if low == "sem," {
+                format!(", {subrest}")
+            } else {
+                subrest.to_string()
+            };
+            let (subpop_base, sm_opt) = if subpop_expr.is_some() {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut base = vec![true; ds.row_count()];
+                let sm = compute_subpop(self, ds, &mut base)?;
+                (Some(base), sm)
+            } else {
+                (None, None)
+            };
+            return self.exec_sem_with_svy(
+                &sem_rest,
+                true,
+                design.psu.as_deref(),
+                design.strata.as_deref(),
+                eff_pw_ref,
+                subpop_base.as_deref(),
+                sm_opt.as_deref(),
+                quiet,
+            );
+        }
+        if matches!(low.as_str(), "gsem" | "gsem,") {
+            let gsem_rest = if low == "gsem," {
+                format!(", {subrest}")
+            } else {
+                subrest.to_string()
+            };
+            let (subpop_base, sm_opt) = if subpop_expr.is_some() {
+                let ds = self
+                    .dataset
+                    .as_ref()
+                    .ok_or_else(|| "no data in memory".to_string())?;
+                let mut base = vec![true; ds.row_count()];
+                let sm = compute_subpop(self, ds, &mut base)?;
+                (Some(base), sm)
+            } else {
+                (None, None)
+            };
+            return self.exec_gsem_with_svy(
+                &gsem_rest,
+                true,
+                design.psu.as_deref(),
+                design.strata.as_deref(),
+                eff_pw_ref,
+                subpop_base.as_deref(),
+                sm_opt.as_deref(),
                 quiet,
             );
         }
@@ -2164,7 +2224,7 @@ impl Interpreter {
                 (names, ests, ses, cov, rows_idx.len(), n_st, n_p, pop, sub_n, sub_pop)
             };
             let df_r = match design.dof {
-                Some(d) => d as f64,
+                Some(d) => d,
                 None => n_psu.saturating_sub(n_strata) as f64,
             };
             let est_label = if is_prop {
@@ -2680,7 +2740,7 @@ impl Interpreter {
 
             let k = param_names.len();
             let df_r = match design.dof {
-                Some(d) => d as f64,
+                Some(d) => d,
                 None => n_psu.saturating_sub(n_strata) as f64,
             };
             let tcrit = if df_r > 0.0 && df_r.is_finite() {

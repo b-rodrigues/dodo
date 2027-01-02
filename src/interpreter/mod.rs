@@ -72,7 +72,16 @@ mod bayes_ts_select;
 mod st;
 mod xt;
 mod lasso_cmds;
+mod spatial_cmds;
 mod meta_cmds;
+mod sem_cmds;
+mod mv_cmds;
+mod mv_factor;
+mod mv_models;
+mod mv_cluster;
+mod mv_ca;
+mod mv_mds;
+mod mv_discrim;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
@@ -367,7 +376,7 @@ impl XtEstState {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct StoredEclass {
+pub(super) struct StoredEclassData {
     pub(super) e_results: HashMap<String, Cell>,
     pub(super) e_matrices: HashMap<String, StataMatrix>,
     pub(super) b_coefs: Option<HashMap<String, f64>>,
@@ -381,6 +390,8 @@ pub(super) struct StoredEclass {
     pub(super) arch: Option<crate::interpreter::ts_models_cmd::LastArchState>,
     pub(super) irt: Option<crate::irt::IrtFittedModel>,
     pub(super) fmm: Option<crate::fmm::FmmResult>,
+    pub(super) sem: Option<crate::sem::SemFitResult>,
+    pub(super) gsem: Option<crate::sem::GsemFitResult>,
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
@@ -390,6 +401,63 @@ pub(super) struct StoredEclass {
     pub(super) meta_reg: Option<crate::meta::regress::MetaRegResult>,
     pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
     pub(super) meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
+    pub(in crate::interpreter) mv_state: crate::interpreter::mv_cmds::MvState,
+    pub(in crate::interpreter) spatial_model: Option<spatial_cmds::SpatialModel>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct StoredEclass(pub(super) Box<StoredEclassData>);
+
+impl StoredEclass {
+    #[inline(never)]
+    pub(super) fn new(data: StoredEclassData) -> Self {
+        Self(Box::new(data))
+    }
+
+    #[inline(never)]
+    pub(super) fn from_regression(reg: &FittedRegression) -> Self {
+        Self(Box::new(StoredEclassData {
+            e_results: reg.to_e_results(),
+            e_matrices: HashMap::new(),
+            b_coefs: Some(reg.coef_map()),
+            se_coefs: Some(reg.se_map()),
+            regression: Some(reg.clone()),
+            e_sample: Some(reg.sample_mask.clone()),
+            bayes: None,
+            lasso: None,
+            arima: None,
+            capm: None,
+            arch: None,
+            irt: None,
+            fmm: None,
+            sem: None,
+            gsem: None,
+            choice_model: None,
+            dsge: None,
+            erm: None,
+            me: None,
+            mi_est_cache: None,
+            xt_state: XtEstState::default(),
+            meta_reg: None,
+            meta_me: None,
+            meta_mv: None,
+            mv_state: crate::interpreter::mv_cmds::MvState::default(),
+            spatial_model: None,
+        }))
+    }
+}
+
+impl std::ops::Deref for StoredEclass {
+    type Target = StoredEclassData;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for StoredEclass {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -419,15 +487,6 @@ struct SvyDesign {
     dof: Option<f64>,
     stages: Vec<SvyStage>,
     pweight_is_overall: bool,
-}
-
-#[derive(Clone)]
-struct FactorModel {
-    var_names: Vec<String>,
-    means: Vec<f64>,
-    sds: Vec<f64>,
-    scoring: Vec<Vec<f64>>,
-    n_factors: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -538,6 +597,7 @@ pub struct Interpreter {
     active_irf_key: Option<String>,
     irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
     named_graphs: HashMap<String, String>,
+    cleared_graphs: std::collections::HashSet<String>,
     last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
@@ -545,7 +605,7 @@ pub struct Interpreter {
     last_demandsys: Option<DemandsysState>,
     last_ivqr: Option<IvqrState>,
     e_sample: Option<Vec<bool>>,
-    last_factor: Option<FactorModel>,
+    mv_state: mv_cmds::MvState,
     last_bma: Option<crate::bma::BmaResult>,
     last_lasso: Option<crate::lasso::LassoState>,
     last_capm: Option<fin_cmds::LastCapmState>,
@@ -554,6 +614,8 @@ pub struct Interpreter {
     last_irt: Option<crate::irt::IrtFittedModel>,
     last_dif: Option<crate::irt::DifResult>,
     last_fmm: Option<crate::fmm::FmmResult>,
+    last_sem: Option<crate::sem::SemFitResult>,
+    last_gsem: Option<crate::sem::GsemFitResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
     last_me: Option<crate::me::MeFittedModel>,
@@ -643,6 +705,7 @@ pub struct Interpreter {
     forecast_models: forecast::ForecastState,
     collections: table_collect::CollectionStore,
     collect_settings: table_collect::CollectSettings,
+    spatial: Box<spatial_cmds::SpatialState>,
 }
 
 struct CmdLog {
@@ -778,6 +841,7 @@ impl Interpreter {
             active_irf_key: None,
             irf_store: HashMap::new(),
             named_graphs: HashMap::new(),
+            cleared_graphs: std::collections::HashSet::new(),
             last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
@@ -785,7 +849,7 @@ impl Interpreter {
             last_demandsys: None,
             last_ivqr: None,
             e_sample: None,
-            last_factor: None,
+            mv_state: mv_cmds::MvState::default(),
             last_bma: None,
             last_lasso: None,
             last_capm: None,
@@ -794,6 +858,8 @@ impl Interpreter {
             last_irt: None,
             last_dif: None,
             last_fmm: None,
+            last_sem: None,
+            last_gsem: None,
             last_choice_model: None,
             last_erm: None,
             last_me: None,
@@ -883,6 +949,7 @@ impl Interpreter {
             forecast_models: forecast::ForecastState::default(),
             collections: table_collect::CollectionStore::default(),
             collect_settings: table_collect::CollectSettings::default(),
+            spatial: Box::default(),
         }
     }
 
@@ -1986,11 +2053,22 @@ impl Interpreter {
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
                 | "rename" | "ren" | "sort" | "gsort" | "input" | "append" | "merge"
                 | "collapse" | "reshape" | "xpose" | "recode" | "destring" | "tostring" | "encode"
-                | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
+                | "decode" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
                 | "separate" | "xtset" | "tsset" | "svyset" | "range" => {
                     self.data_changed = true;
+                }
+                "label" | "la" | "lab" => {
+                    let sub = rest.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                    let display_only = matches!(
+                        sub.as_str(),
+                        "list" | "li" | "l" | "dir" | "directory" | "bookmark" | "bookmarks"
+                            | "books" | "language" | "lang"
+                    );
+                    if !display_only {
+                        self.data_changed = true;
+                    }
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
                     self.data_changed = true;
@@ -2364,6 +2442,8 @@ impl Interpreter {
                         self.last_irt = None;
                         self.last_dif = None;
                         self.last_fmm = None;
+                        self.last_sem = None;
+                        self.last_gsem = None;
                         self.last_dsge = None;
                         self.last_erm = None;
                         self.last_me = None;
@@ -2407,6 +2487,8 @@ impl Interpreter {
                         self.last_irt = None;
                         self.last_dif = None;
                         self.last_fmm = None;
+                        self.last_sem = None;
+                        self.last_gsem = None;
                         self.last_choice_model = None;
                         self.last_dsge = None;
                         self.last_erm = None;
@@ -2416,6 +2498,7 @@ impl Interpreter {
                         self.last_meta_reg = None;
                         self.last_meta_me = None;
                         self.last_meta_mv = None;
+                        self.cleared_graphs.extend(self.named_graphs.keys().cloned());
                         self.named_graphs.clear();
                         self.irf_store.clear();
                         self.bayes_irf_sets.clear();
@@ -2466,6 +2549,8 @@ impl Interpreter {
                 self.last_irt = None;
                 self.last_dif = None;
                 self.last_fmm = None;
+                self.last_sem = None;
+                self.last_gsem = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
@@ -2473,6 +2558,7 @@ impl Interpreter {
                 self.last_meta_reg = None;
                 self.last_meta_me = None;
                 self.last_meta_mv = None;
+                self.cleared_graphs.extend(self.named_graphs.keys().cloned());
                 self.named_graphs.clear();
                 self.irf_store.clear();
                 self.bayes_irf_sets.clear();
@@ -2513,6 +2599,8 @@ impl Interpreter {
                 self.last_irt = None;
                 self.last_dif = None;
                 self.last_fmm = None;
+                self.last_sem = None;
+                self.last_gsem = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
@@ -3167,6 +3255,11 @@ impl Interpreter {
                 self.exec_pwcorr(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "spset" | "spmatrix" | "spgenerate" | "spdistance" | "spbalance" | "spcompress"
+            | "spregress" | "spivregress" | "spxtregress" | "spshape2dta" | "grmap" => {
+                self.exec_spatial_cmd(command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "regress" | "reg" | "regr" | "regre" | "regres" | "_regress" => {
                 self.exec_regress(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -3392,6 +3485,26 @@ impl Interpreter {
             }
             "fmm," => {
                 self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sem" => {
+                self.exec_sem(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sem," => {
+                self.exec_sem(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gsem" => {
+                self.exec_gsem(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gsem," => {
+                self.exec_gsem(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ssd" => {
+                self.exec_ssd(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "meta" => {
@@ -3818,11 +3931,91 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "factor" => {
-                self.exec_factor(rest, quiet)?;
+                mv_factor::exec_factor_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "factormat" => {
+                mv_factor::exec_factormat_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "alpha" => {
-                self.exec_alpha(rest, quiet)?;
+                self.exec_alpha_mv(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hotelling" | "hotel" | "hot" => {
+                self.exec_hotelling(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mvtest" => {
+                self.exec_mvtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pca" => {
+                mv_models::exec_pca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pcamat" => {
+                mv_models::exec_pcamat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "canon" => {
+                mv_models::exec_canon_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "manova" => {
+                mv_models::exec_manova_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "manovatest" => {
+                mv_models::exec_manovatest(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "procrustes" => {
+                mv_models::exec_procrustes_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ca" => {
+                mv_ca::exec_ca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "camat" => {
+                mv_ca::exec_camat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mca" => {
+                mv_ca::exec_mca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mds" => {
+                mv_mds::exec_mds_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mdslong" => {
+                mv_mds::exec_mdslong_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mdsmat" => {
+                mv_mds::exec_mdsmat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "discrim" => {
+                mv_discrim::exec_discrim_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "candisc" => {
+                mv_discrim::exec_candisc_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "biplot" | "loadingplot" | "scoreplot" | "screeplot" | "scree" | "cabiplot" | "caprojection" | "mcaplot" | "mcaprojection" | "mdsconfig" | "mdsshepard" | "procoverlay" => {
+                mv_cmds::exec_mv_plot(self, command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rotatemat" => {
+                mv_cmds::exec_rotatemat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rotate" => {
+                mv_cmds::exec_rotate_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "varsoc" => {
@@ -3977,7 +4170,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "cluster" | "clust" | "clus" => {
-                self.exec_cluster(rest, quiet)?;
+                mv_cluster::exec_cluster(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "clustermat" => {
+                mv_cluster::exec_clustermat(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "rcof" => {
@@ -4268,6 +4465,9 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "estat" => {
+                if self.exec_spatial_estat(rest, quiet)? {
+                    return Ok(Flow::Normal);
+                }
                 self.exec_estat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -4883,6 +5083,9 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "predict" => {
+                if self.exec_spatial_predict(rest)? {
+                    return Ok(Flow::Normal);
+                }
                 self.exec_predict(rest)?;
                 Ok(Flow::Normal)
             }
@@ -4966,6 +5169,10 @@ impl Interpreter {
                 self.exec_power(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "ciwidth" => {
+                self.exec_ciwidth(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "gsbounds" => {
                 self.exec_gsbounds(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -5030,7 +5237,12 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "matrix" | "mat" => {
-                self.exec_matrix(rest, quiet)?;
+                let (mw, mafter) = split_word(rest.trim());
+                if matches!(mw.to_ascii_lowercase().as_str(), "dissim" | "dissimilarity") {
+                    mv_models::exec_matrix_dissimilarity(self, mafter, quiet)?;
+                } else {
+                    self.exec_matrix(rest, quiet)?;
+                }
                 Ok(Flow::Normal)
             }
             "mat_capp" => {

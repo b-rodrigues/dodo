@@ -702,14 +702,14 @@ pub fn format_me_output(m: &MeFittedModel, dataset: Option<&Dataset>) -> String 
                     let leg = m
                         .aux_b_indices
                         .get(i)
-                        .and_then(|&bi| {
+                        .map(|&bi| {
                             let eq = m.b_eqs.get(bi).map(|s| s.as_str()).unwrap_or("");
                             let bn = m.b_names.get(bi).map(|s| s.as_str()).unwrap_or("");
-                            Some(if eq.is_empty() {
+                            if eq.is_empty() {
                                 format!("_b[{bn}]")
                             } else {
                                 format!("_b[{eq}:{bn}]")
-                            })
+                            }
                         })
                         .unwrap_or_else(|| format!("_b[{nm}]"));
                     out.push_str(&format!("{:>14} | {}  {leg}\n", nm, fmt_stata_num(val, 11)));

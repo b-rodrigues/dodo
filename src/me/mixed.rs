@@ -1145,9 +1145,7 @@ fn eval_weight_node(
         let mut v = vec![0.0; d_node];
         for &a in &node.obs {
             let w1 = cl.w1[a].max(1e-12);
-            for j in 0..p {
-                v[j] = cl.x[a][j];
-            }
+            v[..p].copy_from_slice(&cl.x[a][..p]);
             v[p] = -cl.y[a];
             let mut off = p1;
             for l in 0..=lvl {
@@ -3306,10 +3304,10 @@ pub fn compute_linear_contrast_df(
                 let mut best_slope: Option<(usize, String)> = None;
                 if !fe_vs.is_empty() {
                     for (s_pos, s_vs, s_key) in &slope_terms {
-                        if fe_vs.is_subset(s_vs) {
-                            if best_slope.as_ref().is_none_or(|(bp, _)| *s_pos > *bp) {
-                                best_slope = Some((*s_pos, s_key.clone()));
-                            }
+                        if fe_vs.is_subset(s_vs)
+                            && best_slope.as_ref().is_none_or(|(bp, _)| *s_pos > *bp)
+                        {
+                            best_slope = Some((*s_pos, s_key.clone()));
                         }
                     }
                 }
@@ -7007,10 +7005,8 @@ pub fn fit_mixed_model(
             }
             let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
             let mut b = 1.0_f64;
-            for rw_opt in re_weights_by_eq {
-                if let Some(rw) = rw_opt {
-                    b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
-                }
+            for rw in re_weights_by_eq.iter().flatten() {
+                b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
             }
             pop += a * b;
         }
@@ -7031,10 +7027,8 @@ pub fn fit_mixed_model(
                 .map(|&r| {
                     let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
                     let mut b = 1.0_f64;
-                    for rw_opt in re_weights_by_eq {
-                        if let Some(rw) = rw_opt {
-                            b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
-                        }
+                    for rw in re_weights_by_eq.iter().flatten() {
+                        b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
                     }
                     a * b
                 })

@@ -134,7 +134,7 @@ fn is_pos_def(m: &[Vec<f64>]) -> bool {
                 s -= l[i][k] * l[j][k];
             }
             if i == j {
-                if !(s > 1e-12) {
+                if s.partial_cmp(&1e-12) != Some(std::cmp::Ordering::Greater) {
                     return false;
                 }
                 l[i][i] = s.sqrt();

@@ -68,6 +68,7 @@
             haven
             icenReg
             jsonlite
+            lavaan
             lme4
             lmerTest
             maxLik

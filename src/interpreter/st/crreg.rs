@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter handlers for `stcrreg` (Fine–Gray competing-risks regression) and postestimation.
 
 use std::collections::BTreeSet;
@@ -233,7 +234,7 @@ impl Interpreter {
                 .and_then(|s| s.weight_type.as_deref())
                 .is_some_and(|wt| wt.starts_with('i') || wt.starts_with('f'));
             let eff_cluster_var = cluster_var.clone().or_else(|| {
-                id_col.and_then(|ic| Some(ds.variables[ic].name.clone()))
+                id_col.map(|ic| ds.variables[ic].name.clone())
             });
 
             for &r in &candidate_rows {

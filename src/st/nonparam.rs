@@ -343,12 +343,10 @@ pub fn compute_stci_percentile(obs: &[SurvObs], p_pct: f64, level: f64) -> StciR
             .rev()
             .find(|s| (s.d > 0.0 || s.lost > 0.0) && s.surv >= s_hi - 1e-12)
             .map(|s| (s.t, s.surv))
-            .or_else(|| {
-                if target + 0.05 <= 1.0 + 1e-12 {
-                    Some((0.0, 1.0))
-                } else {
-                    None
-                }
+            .or(if target + 0.05 <= 1.0 + 1e-12 {
+                Some((0.0, 1.0))
+            } else {
+                None
             });
         let l_pair = km
             .iter()
@@ -507,6 +505,7 @@ pub struct StsTestResult {
     pub chi2_tr: Option<f64>,
     pub df_tr: Option<usize>,
     pub p_tr: Option<f64>,
+    #[allow(clippy::type_complexity)]
     pub by_stratum: Vec<(String, Vec<f64>, Vec<f64>, f64, usize, f64)>,
 }
 
@@ -539,6 +538,7 @@ pub fn compute_sts_test(
         .map(|(i, s)| (s.as_str(), i))
         .collect();
 
+    #[allow(clippy::type_complexity)]
     let mut strata: BTreeMap<String, Vec<(f64, f64, bool, f64, usize)>> = BTreeMap::new();
     for i in 0..obs.len() {
         let g = *g_idx_map.get(group_keys[i].as_str()).unwrap();

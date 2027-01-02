@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Tier C `[ST]` competing-risks regression (`stcrreg`, Fine–Gray subdistribution hazard model).
 
 use std::collections::BTreeMap;
@@ -159,9 +160,7 @@ fn build_cr_groups(obs: &[CrObs], g_t: &[f64], g_v: &[f64], texp: Option<&str>) 
 }
 
 fn fill_x(o: &CrObs, te: f64, p_main: usize, buf: &mut [f64]) {
-    for j in 0..p_main {
-        buf[j] = o.x_main[j];
-    }
+    buf[..p_main].copy_from_slice(&o.x_main[..p_main]);
     for j in 0..o.x_tvc_base.len() {
         buf[p_main + j] = o.x_tvc_base[j] * te;
     }

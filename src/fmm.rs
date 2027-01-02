@@ -6634,28 +6634,62 @@ pub fn compute_vlmr_lmr(m1: &FmmResult, m2: &FmmResult) -> Option<(f64, f64, f64
     {
         return None;
     }
-    let df = (m2.rank - m1.rank) as f64;
-    let n = m2.n_obs_eff.max(2.0);
-    let vlmr = (2.0 * (m2.ll - m1.ll)).max(0.0);
+    compute_vlmr_lmr_from_scores(
+        m2.n_obs_eff,
+        m1.ll,
+        m2.ll,
+        m1.rank,
+        m2.rank,
+        &m2.weights,
+        &m1.obs_scores_free,
+        &m1.a_inv_free,
+        &m2.obs_scores_free,
+        &m2.a_inv_free,
+    )
+}
+
+/// Core Imhof (1961) VLMR/LMR computation shared between `fmm` and `gsem` latent-class models.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_vlmr_lmr_from_scores(
+    n_obs_eff: f64,
+    ll1: f64,
+    ll2: f64,
+    rank1: usize,
+    rank2: usize,
+    weights: &[f64],
+    scores1: &[Vec<f64>],
+    a_inv1: &[Vec<f64>],
+    scores2: &[Vec<f64>],
+    a_inv2: &[Vec<f64>],
+) -> Option<(f64, f64, f64, f64, f64)> {
+    if rank2 <= rank1 || scores1.is_empty() || scores1.len() != scores2.len() {
+        return None;
+    }
+    let df = (rank2 - rank1) as f64;
+    let n = n_obs_eff.max(2.0);
+    let vlmr = (2.0 * (ll2 - ll1)).max(0.0);
     let lmr = vlmr / (1.0 + 1.0 / (df * n.ln()));
 
-    let p1 = m1.param_map.p_free;
-    let p2 = m2.param_map.p_free;
+    let p1 = a_inv1.len();
+    let p2 = a_inv2.len();
     let m = p2 + p1;
     if m == 0 {
         return Some((df, vlmr, f64::NAN, lmr, f64::NAN));
     }
+    if scores1[0].len() != p1 || scores2[0].len() != p2 {
+        return None;
+    }
 
-    // Build G = U' U where U = [S2 * A2^{-1/2}, S1 * A1^{-1/2}]
-    let a2_inv_sqrt = sym_sqrt(&m2.a_inv_free, false);
-    let a1_inv_sqrt = sym_sqrt(&m1.a_inv_free, false);
+    let n_rows = scores2.len();
+    let a2_inv_sqrt = sym_sqrt(a_inv2, false);
+    let a1_inv_sqrt = sym_sqrt(a_inv1, false);
     let mut gmat = vec![vec![0.0; m]; m];
     let mut u2 = vec![0.0; p2];
     let mut u1 = vec![0.0; p1];
-    for i in 0..m2.n_rows {
-        let wi = m2.weights[i];
-        let s2 = &m2.obs_scores_free[i];
-        let s1 = &m1.obs_scores_free[i];
+    for i in 0..n_rows {
+        let wi = weights.get(i).copied().unwrap_or(1.0);
+        let s2 = &scores2[i];
+        let s1 = &scores1[i];
         for a in 0..p2 {
             let mut acc = 0.0;
             for b in 0..p2 {
@@ -6691,7 +6725,6 @@ pub fn compute_vlmr_lmr(m1: &FmmResult, m2: &FmmResult) -> Option<(f64, f64, f64
             gmat[a][b] = gmat[b][a];
         }
     }
-    // W = G^{1/2} * diag(+I_{p2}, -I_{p1}) * G^{1/2}
     let g_sqrt = sym_sqrt(&gmat, false);
     let mut wmat = vec![vec![0.0; m]; m];
     for i in 0..m {

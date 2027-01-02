@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Unified `[ST]` postestimation dispatchers: `predict`, `stcurve`, `estat gofplot`.
 
 use crate::graphics::{GraphOptions, PlotKind, Series};

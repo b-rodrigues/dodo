@@ -145,7 +145,7 @@ fn parse_event_spec(raw: &str, opt_name: &str) -> Result<(StEventSpec, bool), St
             return Ok((StEventSpec::VarNonzero(vname.to_string()), use_min));
         }
     }
-    if let Some(p) = t.find(|c: char| matches!(c, '=' | '!' | '<' | '>' | '~')) {
+    if let Some(p) = t.find(['=', '!', '<', '>', '~']) {
         let op_end = if t[p..].starts_with("==") { p + 2 } else { p + 1 };
         if !t[p..op_end].chars().all(|c| c == '=') {
             return Err(rc_err(
@@ -2358,6 +2358,7 @@ impl Interpreter {
             .iter()
             .map(|v| ds.column_index(v))
             .collect::<Result<_, _>>()?;
+        #[allow(clippy::type_complexity)]
         let mut agg: BTreeMap<(String, String), (f64, Vec<Cell>, f64, f64, f64)> = BTreeMap::new();
         for row in &ds.rows {
             if row[st_col].as_number() != Some(1.0) {

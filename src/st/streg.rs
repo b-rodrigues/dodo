@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Tier C `[ST]` parametric survival regression (`streg`) and postestimation.
 
 use std::collections::BTreeMap;
@@ -609,12 +610,8 @@ pub fn fit_streg(
     if has_cons && k_main > 0 {
         q_init.push(init[k_main - 1]);
     }
-    for _ in 0..k_anc1 {
-        q_init.push(0.0);
-    }
-    for _ in 0..k_anc2 {
-        q_init.push(0.5);
-    }
+    q_init.extend(std::iter::repeat_n(0.0, k_anc1));
+    q_init.extend(std::iter::repeat_n(0.5, k_anc2));
     let (q_nf1, _) = optimize_bfgs(null_fn, &q_init, 150);
     let (_, ll_0_nf) = polish_nr(null_fn, &q_nf1, 10);
 
