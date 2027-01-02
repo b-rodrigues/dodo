@@ -444,20 +444,50 @@ pub fn estat_eqtest(
         println!("---------------+-------------------------");
     }
     for yname in &fit.endog_vars {
-        let idx: Vec<usize> = fit
+        let cand: Vec<usize> = fit
             .params
             .iter()
             .enumerate()
-            .filter(|(_, p)| {
+            .filter(|(i, p)| {
                 matches!(p.kind, SemParamKind::MeasurementCoef | SemParamKind::StructuralCoef)
                     && p.lhs_var == *yname
                     && !p.is_fixed
-                    && fit.vce_mat[fit.params.iter().position(|q| q.name == p.name).unwrap_or(0)]
-                        [fit.params.iter().position(|q| q.name == p.name).unwrap_or(0)]
-                        > 0.0
+                    && fit.vce_mat[*i][*i] > 0.0
             })
             .map(|(i, _)| i)
             .collect();
+        // Select a linearly independent basis of constrained parameters using incremental
+        // Gaussian elimination on `fit.t_mat[i]` so `@b` / `ginvariant` equalities stay full-rank.
+        let mut idx: Vec<usize> = Vec::new();
+        let mut basis: Vec<(usize, Vec<f64>)> = Vec::new();
+        for ci in cand {
+            if let Some(mut row) = fit.t_mat.get(ci).cloned() {
+                for &(pcol, ref brow) in &basis {
+                    let f = row[pcol];
+                    if f.abs() > 1e-12 {
+                        for (c, &bv) in brow.iter().enumerate() {
+                            row[c] -= f * bv;
+                        }
+                    }
+                }
+                if let Some((pcol, &pval)) = row
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                {
+                    if pval.abs() > 1e-10 {
+                        let inv_p = 1.0 / pval;
+                        for v in &mut row {
+                            *v *= inv_p;
+                        }
+                        basis.push((pcol, row));
+                        idx.push(ci);
+                    }
+                }
+            } else {
+                idx.push(ci);
+            }
+        }
         let df = idx.len();
         let (chi2, pv) = if df > 0 {
             let b: Vec<f64> = idx.iter().map(|&i| fit.theta[i]).collect();

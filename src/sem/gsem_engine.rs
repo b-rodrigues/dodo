@@ -996,6 +996,12 @@ pub fn fit_gsem(
                 } else {
                     vec![eq_outcome]
                 };
+            if path.selector.is_some() {
+                return Err(rc_err(
+                    198,
+                    "path-level group/class selectors (#: ...) are not supported in gsem; use group() or lclass() options",
+                ));
+            }
             for eff_eq_out in expanded_outcomes {
             let sel_key = eff_eq_out.map(|k| format!("out:{k}")).or_else(|| path.selector.clone());
             let key = (sel_key.clone(), lhs_v.clone());
@@ -1532,7 +1538,8 @@ pub fn fit_gsem(
                 && es.udepvar.is_none()
         });
 
-    // Reject weights and non-OIM VCE on crossed random-effects Laplace models
+    // Reject unsupported crossed random-effects specifications (non-Gaussian, censored,
+    // multi-equation, multi-group, non-unit loadings, weights, or non-OIM VCE).
     if is_crossed {
         let non_unit_w = obs_weights.iter().any(|&w| (w - 1.0).abs() > 1e-12);
         if non_unit_w
@@ -1542,6 +1549,34 @@ pub fn fit_gsem(
             return Err(rc_err(
                 198,
                 "weights and non-OIM VCE are not supported for crossed random-effects gsem models",
+            ));
+        }
+        let unit_loadings = endog.len() == 1
+            && endog[0].rhs_terms.iter().filter(|t| t.is_latent).all(|t| {
+                t.factor_conditions.is_empty()
+                    && t.cont_vars.is_empty()
+                    && params.iter().any(|pm| {
+                        !pm.is_aux
+                            && pm.target_var == endog[0].var
+                            && (pm.col == t.label || pm.col.ends_with(&format!("#{}", t.label)))
+                            && pm.is_fixed
+                            && pm.fixed_val.is_some_and(|v| (v - 1.0).abs() < 1e-12)
+                    })
+            });
+        if endog.len() != 1
+            || n_groups != 1
+            || n_classes != 1
+            || latents.len() != 2
+            || !matches!(endog[0].family, GsemFamily::Gaussian)
+            || !matches!(endog[0].link, GsemLink::Identity)
+            || endog[0].lcensored.is_some()
+            || endog[0].rcensored.is_some()
+            || endog[0].udepvar.is_some()
+            || !unit_loadings
+        {
+            return Err(rc_err(
+                198,
+                "crossed random-effects gsem currently supports only single-equation, single-group uncensored Gaussian random-intercept models",
             ));
         }
     }
@@ -5184,33 +5219,48 @@ fn eval_gsem_3level_ll(
     gh_weights: &[f64],
     _pmap: &HashMap<String, usize>,
 ) -> f64 {
-    let v1 = theta[comp.lat_var_idx[0]];
-    let v2 = theta[comp.lat_var_idx[1]];
+    let outer_li = latents.iter().position(|l| l.level_parts.len() == 1).unwrap_or(0);
+    let inner_li = latents
+        .iter()
+        .position(|l| l.level_parts.len() >= 2)
+        .unwrap_or(if outer_li == 0 { 1 } else { 0 });
+    if outer_li == inner_li
+        || outer_li >= comp.lat_var_idx.len()
+        || inner_li >= comp.lat_var_idx.len()
+    {
+        return f64::NEG_INFINITY;
+    }
+    let v1 = theta[comp.lat_var_idx[outer_li]];
+    let v2 = theta[comp.lat_var_idx[inner_li]];
     if v1 <= 1e-8 || v2 <= 1e-8 {
         return f64::NEG_INFINITY;
     }
     let s1 = v1.sqrt();
     let s2 = v2.sqrt();
-    let es = &endog[0];
-    let ed = &comp.eqs[0];
-    let mut eq_aux_g: Vec<(f64, Vec<f64>)> = Vec::with_capacity(comp.n_groups);
+    let n_eq = endog.len();
+    let mut eq_aux_g: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(comp.n_groups);
     for g in 0..comp.n_groups {
-        let gc = &ed.gc[g][0];
-        let aux1 = gc
-            .aux_param
-            .map(|p| theta[p])
-            .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-        let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-        eq_aux_g.push((aux1, cuts));
+        let mut gaux = Vec::with_capacity(n_eq);
+        for (ei, es) in endog.iter().enumerate() {
+            let gc = &comp.eqs[ei].gc[g][0];
+            let aux1 = gc
+                .aux_param
+                .map(|p| theta[p])
+                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+            let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+            gaux.push((aux1, cuts));
+        }
+        eq_aux_g.push(gaux);
     }
     let gh_logw: Vec<f64> = gh_weights.iter().map(|w| w.ln()).collect();
 
-    // Re-group via top/sub cluster keys stored in latent level_parts? Fallback: use compiled clusters (1-level) if needed
-    let _ = latents;
-    let mut fixed_eta = vec![0.0; comp.n_obs];
-    for i in 0..comp.n_obs {
-        let g = comp.obs_group[i];
-        fixed_eta[i] = eval_eq_eta(&ed.gc[g][0], theta, i);
+    let mut fixed_eta: Vec<Vec<f64>> = vec![vec![0.0; comp.n_obs]; n_eq];
+    for (ei, fe_row) in fixed_eta.iter_mut().enumerate().take(n_eq) {
+        let ed = &comp.eqs[ei];
+        for (i, slot) in fe_row.iter_mut().enumerate().take(comp.n_obs) {
+            let g = comp.obs_group[i];
+            *slot = eval_eq_eta(&ed.gc[g][0], theta, i);
+        }
     }
 
     let mut total = 0.0;
@@ -5222,15 +5272,39 @@ fn eval_gsem_3level_ll(
                 let mut rll = 0.0;
                 for &i in rows {
                     let g = comp.obs_group[i];
-                    rll += comp.obs_weights[i]
-                        * obs_log_dens(
-                            es,
-                            ed.y[i],
-                            fixed_eta[i] + u1 + u2,
-                            eq_aux_g[g].0,
-                            &eq_aux_g[g].1,
-                            (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
-                        );
+                    let wi = comp.obs_weights[i];
+                    for (ei, es) in endog.iter().enumerate() {
+                        let ed = &comp.eqs[ei];
+                        if ed.y[i].is_none() && ed.ud[i].is_none() {
+                            continue;
+                        }
+                        let gc = &ed.gc[g][0];
+                        if !gc.rhs_ok[i] {
+                            continue;
+                        }
+                        let mut eta = fixed_eta[ei][i];
+                        for lt in &gc.latent_terms {
+                            let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
+                            let u_val = if lt.lat_idx == outer_li {
+                                u1
+                            } else if lt.lat_idx == inner_li {
+                                u2
+                            } else {
+                                0.0
+                            };
+                            eta += theta[lt.param_idx] * mult * u_val;
+                        }
+                        rll += wi
+                            * obs_log_dens_trials(
+                                es,
+                                ed.y[i],
+                                eta,
+                                eq_aux_g[g][ei].0,
+                                &eq_aux_g[g][ei].1,
+                                (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                                ed.tr[i],
+                            );
+                    }
                 }
                 rll
             };
@@ -5305,15 +5379,39 @@ fn eval_gsem_3level_ll(
                 let mut rll = 0.0;
                 for &i in rows {
                     let g = comp.obs_group[i];
-                    rll += comp.obs_weights[i]
-                        * obs_log_dens(
-                            es,
-                            ed.y[i],
-                            fixed_eta[i] + u1 + u2,
-                            eq_aux_g[g].0,
-                            &eq_aux_g[g].1,
-                            (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
-                        );
+                    let wi = comp.obs_weights[i];
+                    for (ei, es) in endog.iter().enumerate() {
+                        let ed = &comp.eqs[ei];
+                        if ed.y[i].is_none() && ed.ud[i].is_none() {
+                            continue;
+                        }
+                        let gc = &ed.gc[g][0];
+                        if !gc.rhs_ok[i] {
+                            continue;
+                        }
+                        let mut eta = fixed_eta[ei][i];
+                        for lt in &gc.latent_terms {
+                            let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
+                            let u_val = if lt.lat_idx == outer_li {
+                                u1
+                            } else if lt.lat_idx == inner_li {
+                                u2
+                            } else {
+                                0.0
+                            };
+                            eta += theta[lt.param_idx] * mult * u_val;
+                        }
+                        rll += wi
+                            * obs_log_dens_trials(
+                                es,
+                                ed.y[i],
+                                eta,
+                                eq_aux_g[g][ei].0,
+                                &eq_aux_g[g][ei].1,
+                                (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                                ed.tr[i],
+                            );
+                    }
                 }
                 inner.push(gh_logw[k2] + rll);
             }

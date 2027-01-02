@@ -690,6 +690,8 @@ fn parse_eq_options(opts_str: &str, eq: &mut EqFamilyOptions) -> Result<(), Stri
                     if let Ok(b) = val.trim().parse::<i64>() {
                         eq.base_outcome = Some(b);
                     }
+                } else {
+                    return Err(rc_err(198, format!("unknown equation option '{opt}'")));
                 }
             }
         }
@@ -921,7 +923,28 @@ fn parse_sem_options(opts_str: &str, spec: &mut SemModelSpec) -> Result<(), Stri
                     parse_reliability_option(&val, spec)?;
                 } else if let Some(val) = opt_arg(opt, &["constraints", "constraint", "constr", "cons"]) {
                     for tok in val.split_whitespace() {
-                        if let Ok(id) = tok.parse::<i64>() {
+                        if let Some((a_s, b_s)) = tok.split_once('/') {
+                            let a = a_s
+                                .trim()
+                                .parse::<i64>()
+                                .map_err(|_| rc_err(198, format!("invalid constraint specification '{tok}'")))?;
+                            let b = b_s
+                                .trim()
+                                .parse::<i64>()
+                                .map_err(|_| rc_err(198, format!("invalid constraint specification '{tok}'")))?;
+                            if a <= b {
+                                for id in a..=b {
+                                    spec.constraint_ids.push(id);
+                                }
+                            } else {
+                                for id in (b..=a).rev() {
+                                    spec.constraint_ids.push(id);
+                                }
+                            }
+                        } else {
+                            let id = tok
+                                .parse::<i64>()
+                                .map_err(|_| rc_err(198, format!("invalid constraint specification '{tok}'")))?;
                             spec.constraint_ids.push(id);
                         }
                     }

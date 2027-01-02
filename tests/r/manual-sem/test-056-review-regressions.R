@@ -786,7 +786,71 @@ test_that("v3 review regressions: 3-level robust VCE, single-latent compound lev
       'display "RC_GM_AT=" _rc',
       "expand fw",
       "gsem (yg <- x), vce(robust)",
-      'display "EXP_ROB_SE=" %12.8f _se[yg:x]'
+      'display "EXP_ROB_SE=" %12.8f _se[yg:x]',
+      # 7. Final audit regressions (50_2.diff)
+      'use "v3_reg.dta", clear',
+      "capture gsem (g1 <- x M1[g3] M2[g2]), logit",
+      'display "RC_CROSSED_LOGIT=" _rc',
+      "gsem (y3 <- x M2[g3>g2] M1[g3])",
+      'display "L3_REV_LL=" %12.4f e(ll)',
+      "gsem (y3 <- x M1[g3] M2[g3>g2])",
+      'display "L3_FWD_LL=" %12.4f e(ll)',
+      "capture gsem (1: y3 <- x) (2: y3 <- x), lclass(C 2)",
+      'display "RC_GSEM_SEL=" _rc',
+      "capture gsem (1: i.ycat <- x), mlogit",
+      'display "RC_GSEM_MSEL=" _rc',
+      "fmm 2: regress yg x",
+      "capture lcstats .",
+      'display "RC_LCSTATS_FMM=" _rc',
+      "sem (ys2 <- ys1 x)",
+      "regress ys2 ys1 x",
+      "capture sem",
+      'display "RC_SEM_REPLAY=" _rc',
+      "gsem (yg <- x)",
+      "regress yg x",
+      "capture gsem",
+      'display "RC_GSEM_REPLAY=" _rc',
+      "capture lcstats .",
+      'display "RC_LCSTATS_STALE=" _rc',
+      "gsem (ycat <- x), mlogit",
+      "estat eform, level(90)",
+      "estat eform 2.ycat, level(90)",
+      "sem (ys2 <- ys1@b x@b)",
+      "estat eqtest",
+      "matrix EQT = r(eqtest)",
+      'display "EQT_CHI=" %12.4f el(EQT, 1, 1)',
+      'display "EQT_DF=" el(EQT, 1, 2)',
+      "gsem (yg <- x)",
+      "capture margins no_such_var",
+      'display "RC_GM_POS=" _rc',
+      "gsem (ycat <- ), mlogit lclass(C 2)",
+      "estat lcmean",
+      "matrix MLCM = r(b)",
+      'display "MLCM_C=" colsof(MLCM)',
+      "capture gsem (yg <- x, badopt)",
+      'display "RC_EQOPT=" _rc',
+      "constraint define 1 _b[yg:x] = 0",
+      "constraint define 2 _b[yg:_cons] = 0",
+      "capture gsem (yg <- x), constraints(1/2)",
+      'display "RC_CNUMLIST=" _rc',
+      "capture gsem (yg <- x), constraints(foo)",
+      'display "RC_CBAD=" _rc',
+      "generate w_neg = -1",
+      "capture sem (ys2 <- ys1) [pw=w_neg]",
+      'display "RC_SEM_NEGW=" _rc',
+      "generate w_frac = 1.5",
+      "capture sem (ys2 <- ys1) [fw=w_frac]",
+      'display "RC_SEM_FRACFW=" _rc',
+      "ssd build ys1 ys2 x, clear",
+      "sem (ys2 <- ys1 x)",
+      "capture predict s_bad, xb(ys2)",
+      'display "RC_SSD_PRED=" _rc',
+      "capture margins, dydx(x)",
+      'display "RC_SSD_MARG=" _rc',
+      'use "v3_reg.dta", clear',
+      "ssd build y3-ys2, clear",
+      "ssd describe",
+      'display "SSD_RNG_V=" r(v1)'
     ),
     list(v3_reg = df)
   )
@@ -829,4 +893,25 @@ test_that("v3 review regressions: 3-level robust VCE, single-latent compound lev
   expect_manual_num_approx(res, "RC_GM_DY", 111, tol = 0)
   expect_manual_num_approx(res, "RC_GM_AT", 111, tol = 0)
   expect_manual_num_approx(res, "FW_ROB_SE", manual_num(res, "EXP_ROB_SE"), tol = 1e-5)
+  # 7. Final audit regressions (50_2.diff)
+  expect_manual_num_approx(res, "RC_CROSSED_LOGIT", 198, tol = 0)
+  expect_manual_num_approx(res, "L3_REV_LL", manual_num(res, "L3_FWD_LL"), tol = 1e-2)
+  expect_manual_num_approx(res, "RC_GSEM_SEL", 198, tol = 0)
+  expect_manual_num_approx(res, "RC_GSEM_MSEL", 198, tol = 0)
+  expect_manual_num_approx(res, "RC_LCSTATS_FMM", 0, tol = 0)
+  expect_manual_num_approx(res, "RC_SEM_REPLAY", 301, tol = 0)
+  expect_manual_num_approx(res, "RC_GSEM_REPLAY", 301, tol = 0)
+  expect_manual_num_approx(res, "RC_LCSTATS_STALE", 301, tol = 0)
+  expect_true(is.finite(manual_num(res, "EQT_CHI")) && manual_num(res, "EQT_CHI") > 0, info = res$output)
+  expect_manual_num_approx(res, "EQT_DF", 1, tol = 0)
+  expect_manual_num_approx(res, "RC_GM_POS", 111, tol = 0)
+  expect_manual_num_approx(res, "MLCM_C", 4, tol = 0)
+  expect_manual_num_approx(res, "RC_EQOPT", 198, tol = 0)
+  expect_manual_num_approx(res, "RC_CNUMLIST", 0, tol = 0)
+  expect_manual_num_approx(res, "RC_CBAD", 198, tol = 0)
+  expect_manual_num_approx(res, "RC_SEM_NEGW", 402, tol = 0)
+  expect_manual_num_approx(res, "RC_SEM_FRACFW", 401, tol = 0)
+  expect_manual_num_approx(res, "RC_SSD_PRED", 459, tol = 0)
+  expect_manual_num_approx(res, "RC_SSD_MARG", 459, tol = 0)
+  expect_identical(manual_tag(res, "SSD_RNG_V"), "y3")
 })

@@ -3193,10 +3193,19 @@ pub fn fit_linear_sem(
                 } else {
                     continue;
                 }
-            } else if let Some((wc, _)) = w_col {
+            } else if let Some((wc, kind)) = w_col {
                 match cell_f64(&row[wc]) {
-                    Some(v) if v > 0.0 => v,
-                    _ => continue,
+                    Some(v) if v <= 0.0 => {
+                        return Err(rc_err(402, "negative or zero weights encountered"));
+                    }
+                    Some(v)
+                        if matches!(kind, WeightKind::FWeight)
+                            && (v - v.round()).abs() > 1e-6 =>
+                    {
+                        return Err(rc_err(401, "may not use noninteger frequency weights"));
+                    }
+                    Some(v) => v,
+                    None => continue,
                 }
             } else {
                 1.0

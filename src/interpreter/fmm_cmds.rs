@@ -3181,35 +3181,59 @@ impl Interpreter {
             entropy: Option<f64>,
         }
         let mut models: Vec<LcEntry> = Vec::with_capacity(raw_names.len());
+        let active_cmd = self.e_results.get("cmd").and_then(|c| {
+            if let Cell::String(s) = c {
+                Some(s.as_str())
+            } else {
+                None
+            }
+        });
+        let active_cmd2 = self.e_results.get("cmd2").and_then(|c| {
+            if let Cell::String(s) = c {
+                Some(s.as_str())
+            } else {
+                None
+            }
+        });
+        let active_is_gsem = active_cmd == Some("gsem") && active_cmd2.is_none();
+        let active_is_fmm = active_cmd2 == Some("fmm") || active_cmd == Some("fmm");
         for nm in &raw_names {
             if nm == "." {
-                if let Some(fmm_res) = self.last_fmm.clone() {
-                    let ent = compute_entropy(&fmm_res);
-                    models.push(LcEntry {
-                        name: nm.clone(),
-                        n_classes: fmm_res.n_classes,
-                        n_obs_eff: fmm_res.n_obs_eff,
-                        ll: fmm_res.ll,
-                        rank: fmm_res.rank,
-                        fmm: Some(fmm_res),
-                        gsem: None,
-                        entropy: ent,
-                    });
-                } else if let Some(g) = self.last_gsem.clone() {
-                    if g.n_classes < 2 {
-                        return Err(rc_err(321, "active gsem model has no latent classes"));
+                if active_is_fmm {
+                    if let Some(fmm_res) = self.last_fmm.clone() {
+                        let ent = compute_entropy(&fmm_res);
+                        models.push(LcEntry {
+                            name: nm.clone(),
+                            n_classes: fmm_res.n_classes,
+                            n_obs_eff: fmm_res.n_obs_eff,
+                            ll: fmm_res.ll,
+                            rank: fmm_res.rank,
+                            fmm: Some(fmm_res),
+                            gsem: None,
+                            entropy: ent,
+                        });
+                    } else {
+                        return Err(rc_err(301, "last estimates not found"));
                     }
-                    let ent = gsem_entropy(&g);
-                    models.push(LcEntry {
-                        name: nm.clone(),
-                        n_classes: g.n_classes,
-                        n_obs_eff: g.effective_n_obs(),
-                        ll: g.ll,
-                        rank: g.free_theta.len(),
-                        fmm: None,
-                        gsem: Some(g),
-                        entropy: ent,
-                    });
+                } else if active_is_gsem {
+                    if let Some(g) = self.last_gsem.clone() {
+                        if g.n_classes < 2 {
+                            return Err(rc_err(321, "active gsem model has no latent classes"));
+                        }
+                        let ent = gsem_entropy(&g);
+                        models.push(LcEntry {
+                            name: nm.clone(),
+                            n_classes: g.n_classes,
+                            n_obs_eff: g.effective_n_obs(),
+                            ll: g.ll,
+                            rank: g.free_theta.len(),
+                            fmm: None,
+                            gsem: Some(g),
+                            entropy: ent,
+                        });
+                    } else {
+                        return Err(rc_err(301, "last estimates not found"));
+                    }
                 } else {
                     return Err(rc_err(301, "last estimates not found"));
                 }

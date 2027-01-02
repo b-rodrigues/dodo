@@ -25,12 +25,23 @@ pub fn estat_eform(
 ) -> (HashMap<String, Cell>, HashMap<String, StataMatrix>) {
     let r_sc = HashMap::new();
     let mut r_mat = HashMap::new();
-    let filter_eqs: Vec<String> = args
+    let (main_part, opts_part) = crate::interpreter::split_comma(args);
+    let filter_eqs: Vec<String> = main_part
         .split_whitespace()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let zcrit = normal_inv_cdf(0.5 + fit.spec.level / 200.0);
+    let mut level = fit.spec.level;
+    for opt in crate::interpreter::split_option_tokens(opts_part) {
+        if let Some(lv_s) = crate::interpreter::parse_paren_option(&opt, &["level", "l"]) {
+            if let Ok(lv) = lv_s.trim().parse::<f64>() {
+                if (10.0..100.0).contains(&lv) {
+                    level = lv;
+                }
+            }
+        }
+    }
+    let zcrit = normal_inv_cdf(0.5 + level / 200.0);
 
     let mut idxs = Vec::new();
     for (i, pm) in fit.params.iter().enumerate() {
@@ -53,7 +64,7 @@ pub fn estat_eform(
         println!("------------------------------------------------------------------------------");
         println!(
             "{:<18} | {:>11} {:>10} {:>7} {:>6} {:>11} {:>11}",
-            "", "exp(b)", "std. err.", "z", "P>|z|", "[95% conf.", "interval]"
+            "", "exp(b)", "std. err.", "z", "P>|z|", format!("[{level:.0}% conf."), "interval]"
         );
         println!("-------------------+----------------------------------------------------------");
     }
@@ -518,7 +529,7 @@ pub fn estat_lcmean(
     for c in 0..nc {
         for es in &fit.endog {
             vals.push(eval_class_endog_mean(fit, &fit.theta, c, es));
-            cnames.push(format!("{}:c{}", es.var, c + 1));
+            cnames.push(format!("{}:c{}", endog_eq_name(es), c + 1));
             meta.push((c, es));
         }
     }
@@ -590,7 +601,7 @@ pub fn estat_lcmean(
                 let se = vmat[idx][idx].max(0.0).sqrt();
                 println!(
                     "{:>18} | {:>11.7} {:>10.7} {:>11.7} {:>11.7}",
-                    es.var,
+                    endog_eq_name(es),
                     mean_v,
                     se,
                     mean_v - zcrit * se,

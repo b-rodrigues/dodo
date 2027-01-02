@@ -79,6 +79,7 @@ nix develop --command bash -c 'DODO_BIN=$PWD/target/release/dodo Rscript tests/r
 | 053 | `Example 53g` | <https://www.stata.com/manuals/semexample53g.pdf> | `test-053-semexample53g.R` |
 | 054 | `Example 54g` | <https://www.stata.com/manuals/semexample54g.pdf> | `test-054-semexample54g.R` |
 | 055 | Options & error contract | Multiple command/option entries | `test-055-sem-options-and-errors.R` |
+| 056 | Review regression suite | `svy:`, `mlogit`, `ginvariant`, `lcgof`, `lcstats`, `.ster`, `ssd`, `margins`, `fweight` | `test-056-review-regressions.R` |
 | 999 | Verified R oracles | Cross-checks via `lavaan`, `stats`, `ordinal`, `nnet`, `lme4`, `censReg`, `survival` | `test-999-r-oracles.R` |
 
 ## Command, Postestimation, Intro, and Reference Entries (71 entries)
