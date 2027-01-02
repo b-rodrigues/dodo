@@ -2829,56 +2829,81 @@ impl Interpreter {
 
         let mut meat = vec![0.0; k * k];
         if st.vce_type == "linearized" {
-            let mut strata_psus: std::collections::BTreeMap<
-                String,
-                std::collections::BTreeMap<String, Vec<f64>>,
-            > = std::collections::BTreeMap::new();
-            if let Some(pairs) = &st.svy_all_strata_psu {
-                for (sk, pk) in pairs {
-                    strata_psus
-                        .entry(sk.clone())
-                        .or_default()
-                        .entry(pk.clone())
-                        .or_insert_with(|| vec![0.0; k]);
-                }
-            }
-            if let Some(row_keys) = &st.svy_row_keys {
+            if let (Some(ref design), Some(ref ds)) = (self.svy_design.as_ref(), self.dataset.as_ref()) {
+                let mut wscores: Vec<Option<Vec<f64>>> =
+                    (0..k).map(|_| Some(vec![0.0_f64; ns])).collect();
                 for pos in 0..ns {
                     let r = sample_idx[pos];
-                    let Some((sk, pk)) = row_keys.get(r).and_then(|o| o.as_ref()) else {
-                        continue;
-                    };
                     let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
-                    let entry = strata_psus
-                        .entry(sk.clone())
-                        .or_default()
-                        .entry(pk.clone())
-                        .or_insert_with(|| vec![0.0; k]);
                     for j in 0..k {
-                        entry[j] += wi * obs_scores[pos * k + j];
+                        if let Some(ref mut v) = wscores[j] {
+                            v[pos] = wi * obs_scores[pos * k + j];
+                        }
                     }
                 }
-            }
-            for psu_map in strata_psus.values() {
-                let n_h = psu_map.len();
-                if n_h < 2 {
-                    continue;
+                if let Ok(stage_cols) =
+                    crate::svy::variance::StageColumns::extract(ds, design, &sample_idx, false)
+                {
+                    let res = crate::svy::variance::compute_multistage_cov(
+                        &wscores,
+                        &stage_cols,
+                        None,
+                        &design.effective_singleunit(),
+                    );
+                    meat = res.cov;
                 }
-                let mut u_bar = vec![0.0; k];
-                for u_hi in psu_map.values() {
-                    for j in 0..k {
-                        u_bar[j] += u_hi[j];
+            } else {
+                let mut strata_psus: std::collections::BTreeMap<
+                    String,
+                    std::collections::BTreeMap<String, Vec<f64>>,
+                > = std::collections::BTreeMap::new();
+                if let Some(pairs) = &st.svy_all_strata_psu {
+                    for (sk, pk) in pairs {
+                        strata_psus
+                            .entry(sk.clone())
+                            .or_default()
+                            .entry(pk.clone())
+                            .or_insert_with(|| vec![0.0; k]);
                     }
                 }
-                for v in &mut u_bar {
-                    *v /= n_h as f64;
+                if let Some(row_keys) = &st.svy_row_keys {
+                    for pos in 0..ns {
+                        let r = sample_idx[pos];
+                        let Some((sk, pk)) = row_keys.get(r).and_then(|o| o.as_ref()) else {
+                            continue;
+                        };
+                        let wi = st.weight_values.as_ref().map(|wv| wv[r]).unwrap_or(1.0);
+                        let entry = strata_psus
+                            .entry(sk.clone())
+                            .or_default()
+                            .entry(pk.clone())
+                            .or_insert_with(|| vec![0.0; k]);
+                        for j in 0..k {
+                            entry[j] += wi * obs_scores[pos * k + j];
+                        }
+                    }
                 }
-                let mult = n_h as f64 / (n_h - 1) as f64;
-                for u_hi in psu_map.values() {
-                    for a in 0..k {
-                        let da = u_hi[a] - u_bar[a];
-                        for c in 0..k {
-                            meat[a * k + c] += mult * da * (u_hi[c] - u_bar[c]);
+                for psu_map in strata_psus.values() {
+                    let n_h = psu_map.len();
+                    if n_h < 2 {
+                        continue;
+                    }
+                    let mut u_bar = vec![0.0; k];
+                    for u_hi in psu_map.values() {
+                        for j in 0..k {
+                            u_bar[j] += u_hi[j];
+                        }
+                    }
+                    for v in &mut u_bar {
+                        *v /= n_h as f64;
+                    }
+                    let mult = n_h as f64 / (n_h - 1) as f64;
+                    for u_hi in psu_map.values() {
+                        for a in 0..k {
+                            let da = u_hi[a] - u_bar[a];
+                            for c in 0..k {
+                                meat[a * k + c] += mult * da * (u_hi[c] - u_bar[c]);
+                            }
                         }
                     }
                 }
@@ -3582,7 +3607,83 @@ impl Interpreter {
             let mut b = st.b0.clone();
             let (mut lnf, mut g, mut hess) = self.eval_ado_ml_full(&st, &b, &fixed)?;
             if is_miss(lnf) || !lnf.is_finite() {
-                return Err(rc_err(430, "initial values not feasible"));
+                // Automatic feasible initial-value search (analogous to Stata `ml search`).
+                let eq0_cons_idx = st.col_names.iter().zip(st.col_eqs.iter()).position(|(cn, eq)| {
+                    cn == "_cons" && eq == st.equations.first().map(|e| e.name.as_str()).unwrap_or("")
+                });
+                let y_mean = st
+                    .equations
+                    .first()
+                    .and_then(|e| e.depvars.first())
+                    .and_then(|yn| {
+                        let ds = self.dataset.as_ref()?;
+                        let ci = ds.column_index(yn).ok()?;
+                        let mut sum = 0.0_f64;
+                        let mut cnt = 0.0_f64;
+                        for (ri, row) in ds.rows.iter().enumerate() {
+                            if !st.sample_mask.get(ri).copied().unwrap_or(false) {
+                                continue;
+                            }
+                            if let Some(v) = row[ci].as_number() {
+                                if v.is_finite() {
+                                    sum += v;
+                                    cnt += 1.0;
+                                }
+                            }
+                        }
+                        if cnt > 0.0 { Some(sum / cnt) } else { None }
+                    });
+                let anc_idxs: Vec<usize> = (0..k)
+                    .filter(|&j| {
+                        !fixed[j]
+                            && st
+                                .col_eqs
+                                .get(j)
+                                .map(|eq| {
+                                    let low = eq.to_ascii_lowercase();
+                                    low.starts_with("ln")
+                                        || st
+                                            .equations
+                                            .iter()
+                                            .any(|e| &e.name == eq && e.freeparm)
+                                })
+                                .unwrap_or(false)
+                    })
+                    .collect();
+                let mut mu_cands = vec![0.0_f64];
+                if let Some(ym) = y_mean {
+                    if ym != 0.0 && ym.is_finite() {
+                        mu_cands.push(ym);
+                    }
+                }
+                let anc_cands = [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+                let mut found = false;
+                'search: for &av in &anc_cands {
+                    for &mv in &mu_cands {
+                        let mut cand = st.b0.clone();
+                        if let Some(ci) = eq0_cons_idx {
+                            if !fixed[ci] {
+                                cand[ci] = mv;
+                            }
+                        }
+                        for &ai in &anc_idxs {
+                            cand[ai] = av;
+                        }
+                        if let Ok((cf, cg, ch)) = self.eval_ado_ml_full(&st, &cand, &fixed) {
+                            if !is_miss(cf) && cf.is_finite() {
+                                b = cand;
+                                lnf = cf;
+                                g = cg;
+                                hess = ch;
+                                found = true;
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+                if !found {
+                    return Err(rc_err(430, "initial values not feasible"));
+                }
             }
             if !quiet && matches!(st.method.as_str(), "d1debug" | "d2debug") {
                 self.debug_check_ado_derivatives(&st, &b, &fixed)?;

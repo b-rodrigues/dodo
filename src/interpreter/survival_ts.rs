@@ -54,7 +54,12 @@ impl Interpreter {
             }
         }
         let (var_str, qualifiers) = split_qualifiers(main)?;
-        let timevar = var_str.trim();
+        let timevar_raw = var_str.trim();
+        let timevar = if let Some(lb) = timevar_raw.find('[') {
+            timevar_raw[..lb].trim()
+        } else {
+            timevar_raw
+        };
         if timevar.is_empty() {
             return self.exec_stset_display(quiet);
         }

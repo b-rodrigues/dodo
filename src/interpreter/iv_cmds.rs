@@ -1619,9 +1619,6 @@ impl Interpreter {
         opts.finish()?;
 
         let (main_no_w, weight_clause) = split_weight_clause(main_raw)?;
-        if weight_clause.is_some() {
-            return Err(rc_err(101, "weights are not currently supported in ivregress"));
-        }
         let (main_spec, qualifiers) = split_qualifiers(&main_no_w)?;
         let spec = iv_parse_spec("ivregress", &main_spec)?;
 
@@ -1657,12 +1654,27 @@ impl Interpreter {
             _ => None,
         };
 
-        let (design, x_mat, x1_mat, z_mat) = {
+        let (mut design, mut x_mat, mut x1_mat, mut z_mat, w_opt_vec) = {
             let dataset = self
                 .dataset
                 .as_ref()
                 .ok_or_else(|| rc_err(3, "no data in memory"))?;
-            let base_mask = self.selected_mask(dataset, &qualifiers)?;
+            let mut base_mask = self.selected_mask(dataset, &qualifiers)?;
+            let w_col = match &weight_clause {
+                Some((_, wvar)) => {
+                    let wc = dataset.column_index(wvar)?;
+                    for (ri, keep) in base_mask.iter_mut().enumerate() {
+                        if *keep {
+                            match dataset.rows[ri][wc].as_number() {
+                                Some(v) if v.is_finite() && v > 0.0 => {}
+                                _ => *keep = false,
+                            }
+                        }
+                    }
+                    Some(wc)
+                }
+                None => None,
+            };
             let mut d = IvDesign::build(
                 dataset,
                 &base_mask,
@@ -1673,11 +1685,32 @@ impl Interpreter {
                 cluster_var,
             )?;
             d.prune_and_validate(noconstant, quiet)?;
+            let wv = w_col.map(|wc| {
+                d.est_rows
+                    .iter()
+                    .map(|&r| dataset.rows[r][wc].as_number().unwrap_or(0.0))
+                    .collect::<Vec<f64>>()
+            });
             let xm = d.x_mat(noconstant);
             let x1m = d.x1_mat(noconstant);
             let zm = d.z_mat(noconstant);
-            (d, xm, x1m, zm)
+            (d, xm, x1m, zm, wv)
         };
+        if let Some(ref wv) = w_opt_vec {
+            for i in 0..design.est_rows.len() {
+                let sw = wv[i].sqrt();
+                design.y[i] *= sw;
+                for v in &mut x_mat[i] {
+                    *v *= sw;
+                }
+                for v in &mut x1_mat[i] {
+                    *v *= sw;
+                }
+                for v in &mut z_mat[i] {
+                    *v *= sw;
+                }
+            }
+        }
 
         let n = design.est_rows.len();
         let k = x_mat[0].len();
@@ -1913,6 +1946,16 @@ impl Interpreter {
         );
         let insts_joined = design.insts_names_no_cons().join(" ");
         extra_e.insert("insts".to_string(), Cell::String(insts_joined.clone()));
+        if let Some((wk, wvar)) = &weight_clause {
+            let wt_str = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            extra_e.insert("wtype".to_string(), Cell::String(wt_str.to_string()));
+            extra_e.insert("wexp".to_string(), Cell::String(format!("= {wvar}")));
+        }
         extra_e.insert("vce".to_string(), Cell::String(vce_str.to_string()));
         extra_e.insert("wmatrix".to_string(), Cell::String(wmat_str.to_string()));
         extra_e.insert("small".to_string(), Cell::Number(if small { 1.0 } else { 0.0 }));

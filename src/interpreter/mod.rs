@@ -36,11 +36,12 @@ mod estimation;
 mod postest;
 mod mi;
 mod survey_causal;
+mod svy_cmds;
 mod survival_ts;
 mod resampling;
 mod graphics_cmd;
 mod gs_cmd;
-mod coef_table;
+pub(crate) mod coef_table;
 mod base_cmds;
 mod bma_cmds;
 mod irt_cmds;
@@ -376,6 +377,7 @@ pub(super) struct StoredEclass {
     pub(super) meta_reg: Option<crate::meta::regress::MetaRegResult>,
     pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
     pub(super) meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
+    pub(super) svy: Option<SvyEstState>,
 }
 
 #[derive(Debug, Clone)]
@@ -385,27 +387,7 @@ struct PostFileHandle {
     rows: Vec<Vec<Cell>>,
 }
 
-#[derive(Clone, Default)]
-struct SvyStage {
-    su: String,
-    strata: Option<String>,
-    fpc: Option<String>,
-    weight: Option<String>,
-}
-
-#[derive(Clone, Default)]
-struct SvyDesign {
-    psu: Option<String>,
-    strata: Option<String>,
-    pweight: Option<String>,
-    wtype: Option<String>,
-    fpc: Option<String>,
-    vce: Option<String>,
-    singleunit: Option<String>,
-    dof: Option<f64>,
-    stages: Vec<SvyStage>,
-    pweight_is_overall: bool,
-}
+pub(crate) use crate::svy::{SvyDesign, SvyEstState, SvyStage};
 
 #[derive(Clone)]
 struct FactorModel {
@@ -547,6 +529,7 @@ pub struct Interpreter {
     last_meta_me: Option<crate::meta::meregress::MetaMeResult>,
     last_meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
     svy_design: Option<SvyDesign>,
+    last_svy: Option<SvyEstState>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
     translator_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
@@ -786,6 +769,7 @@ impl Interpreter {
             last_meta_me: None,
             last_meta_mv: None,
             svy_design: None,
+            last_svy: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
             translator_settings: Self::default_translator_settings(),
@@ -3904,8 +3888,24 @@ impl Interpreter {
                 self.exec_svyset(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "svydescribe" | "svydes" | "svydesc" => {
+                self.exec_svydescribe(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "svymarkout" => {
+                self.exec_svymarkout(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "svy" | "svy:" | "svy," => {
                 self.exec_svy(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "brr" | "brr:" | "brr," => {
+                self.exec_brr(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sdr" | "sdr:" | "sdr," => {
+                self.exec_sdr(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "teffects" => {
@@ -7032,7 +7032,8 @@ impl Interpreter {
         let value = strip_quotes(value.trim());
         match setting.as_str() {
             "matadebug" | "matalnum" | "mataoptimize" | "matafavor" | "matastrict"
-            | "mataaccel" | "matacache" | "matalibs" | "matamofirst" => Ok(()),
+            | "mataaccel" | "matacache" | "matalibs" | "matamofirst"
+            | "buildfvinfo" | "coeftabresults" => Ok(()),
             "dp" => {
                 let (mode, _) = split_comma(value);
                 let mode = mode.trim().to_ascii_lowercase();

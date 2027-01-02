@@ -320,12 +320,14 @@ pub(super) fn factor_levels_for_dydx(
 
 /// Precomputed covariate means for `margins, atmeans`.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub(super) struct AtmeansCtx {
     col_means: HashMap<usize, f64>,
     ind_means: HashMap<(usize, u64), f64>,
     term_means: Vec<f64>,
 }
 
+#[allow(dead_code)]
 impl AtmeansCtx {
     fn collect_term_cols(term: &DesignTerm, cols: &mut Vec<usize>, inds: &mut Vec<(usize, f64)>) {
         match term {

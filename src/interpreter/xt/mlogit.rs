@@ -19,7 +19,6 @@ use crate::xt::mlogit::{
     XtmlogitReInput,
 };
 use crate::xt::{gh_rule, value_label_text, IntMethod, PanelKey};
-use dta::stata::dta::variable_type::VariableType;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

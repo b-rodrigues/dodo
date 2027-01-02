@@ -2067,6 +2067,64 @@ impl Interpreter {
             }
         }
 
+        // Detect active survey estimation weights for `margins` after `svy:`.
+        let is_svy_margins = matches!(
+            self.e_results.get("prefix"),
+            Some(Cell::String(p)) if p == "svy"
+        ) && self.svy_design.is_some();
+        let svy_w_by_row: Option<Vec<f64>> = if is_svy_margins {
+            if let Some(ref st) = self.last_svy {
+                if let Some(ref ew) = st.eff_weights {
+                    if ew.len() == dataset.row_count() {
+                        Some(ew.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    self.svy_design
+                        .as_ref()
+                        .and_then(|d| d.pweight.as_deref())
+                        .and_then(|wn| dataset.column_index(wn).ok())
+                        .map(|wc| {
+                            dataset
+                                .rows
+                                .iter()
+                                .map(|row| row[wc].as_number().unwrap_or(1.0))
+                                .collect()
+                        })
+                }
+            } else {
+                self.svy_design
+                    .as_ref()
+                    .and_then(|d| d.pweight.as_deref())
+                    .and_then(|wn| dataset.column_index(wn).ok())
+                    .map(|wc| {
+                        dataset
+                            .rows
+                            .iter()
+                            .map(|row| row[wc].as_number().unwrap_or(1.0))
+                            .collect()
+                    })
+            }
+        } else if self.e_results.contains_key("wtype") {
+            self.e_results
+                .get("wexp")
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.trim().trim_start_matches('=').trim().to_string()),
+                    _ => None,
+                })
+                .and_then(|wn| dataset.column_index(&wn).ok())
+                .map(|wc| {
+                    dataset
+                        .rows
+                        .iter()
+                        .map(|row| row[wc].as_number().unwrap_or(1.0))
+                        .collect()
+                })
+        } else {
+            None
+        };
+
         let avg_pred_rows = |coefs: &[f64], overrides: &[(usize, f64)], rows_subset: &[usize]| -> f64 {
             if cell_has_empty_strict(overrides) {
                 return f64::NAN;
@@ -2185,8 +2243,12 @@ impl Interpreter {
                 return if b_cnt > 0 { b_sum / b_cnt as f64 } else { f64::NAN };
             }
             let mut sum = 0.0;
-            let mut count = 0usize;
+            let mut wsum = 0.0;
             for &row_idx in rows_subset {
+                let rw_i = svy_w_by_row
+                    .as_ref()
+                    .and_then(|ws| ws.get(row_idx).copied())
+                    .unwrap_or(1.0);
                 for b_ov in &active_balanced {
                     let mut row = dataset.rows[row_idx].clone();
                     for &(c, val) in b_ov {
@@ -2200,45 +2262,45 @@ impl Interpreter {
                     }
                     if let Some(ref expr_s) = custom_expr {
                         if let Some(pred) = eval_custom_expr_row(expr_s, &row, coefs) {
-                            sum += pred;
-                            count += 1;
+                            sum += rw_i * pred;
+                            wsum += rw_i;
                         }
                         continue;
                     }
                     if is_sureg {
                         if let Some(eq) = sureg_default_eq.as_deref() {
                             if let Some(pred) = eval_sureg_eq_row(&row, coefs, eq) {
-                                sum += pred;
-                                count += 1;
+                                sum += rw_i * pred;
+                                wsum += rw_i;
                             }
                         }
                         continue;
                     }
                     if is_mlogit {
                         if let Some(pred) = eval_mlogit_row(&row, coefs) {
-                            sum += pred;
-                            count += 1;
+                            sum += rw_i * pred;
+                            wsum += rw_i;
                         }
                         continue;
                     }
                     if is_special_predict {
                         if let Some(pred) = eval_special_row(&row, coefs) {
-                            sum += pred;
-                            count += 1;
+                            sum += rw_i * pred;
+                            wsum += rw_i;
                         }
                         continue;
                     }
                     if is_churdle {
                         if let Some(pred) = eval_churdle_row(&row, coefs) {
-                            sum += pred;
-                            count += 1;
+                            sum += rw_i * pred;
+                            wsum += rw_i;
                         }
                         continue;
                     }
                     if is_hetoprobit && (predict_sigma || hetoprobit_cat_idx.is_some()) {
                         if let Some(pred) = eval_hetoprobit_row(&row, coefs) {
-                            sum += pred;
-                            count += 1;
+                            sum += rw_i * pred;
+                            wsum += rw_i;
                         }
                         continue;
                     }
@@ -2274,11 +2336,11 @@ impl Interpreter {
                     } else {
                         eval_mu_c(eta, coefs)
                     };
-                    sum += pred;
-                    count += 1;
+                    sum += rw_i * pred;
+                    wsum += rw_i;
                 }
             }
-            if count > 0 { sum / (count as f64) } else { f64::NAN }
+            if wsum > 0.0 { sum / wsum } else { f64::NAN }
         };
         let avg_pred = |coefs: &[f64], overrides: &[(usize, f64)]| -> f64 {
             avg_pred_rows(coefs, overrides, &est_rows)
@@ -2582,81 +2644,157 @@ impl Interpreter {
                         .unwrap_or(0.0);
                     let factor_term_indices: Vec<usize> = factor_levels.iter().map(|(j, _, _)| *j).collect();
 
+                    // Build over() subsets when `dydx(...) over(...)` is specified.
+                    let dydx_over_subsets: Vec<(Option<String>, Vec<usize>, Vec<bool>)> =
+                        if over_vars.is_empty() {
+                            vec![(None, est_rows.clone(), full_true_mask.clone())]
+                        } else {
+                            let mut o_grids: Vec<Vec<(usize, f64, String)>> = vec![Vec::new()];
+                            for ov in &over_vars {
+                                let ocol = dataset.column_index(ov)?;
+                                let mut lvls: Vec<f64> = Vec::new();
+                                for &r in &est_rows {
+                                    if let Some(v) = dataset.rows[r][ocol].as_number() {
+                                        if !lvls.iter().any(|&u| (u - v).abs() < 1e-12) {
+                                            lvls.push(v);
+                                        }
+                                    }
+                                }
+                                lvls.sort_by(|a, b| a.total_cmp(b));
+                                let mut next = Vec::new();
+                                for g in &o_grids {
+                                    for &lv in &lvls {
+                                        let mut c = g.clone();
+                                        let ls = if lv.fract() == 0.0 {
+                                            format!("{lv:.0}")
+                                        } else {
+                                            format!("{lv}")
+                                        };
+                                        let disp = coef_table::lookup_value_label(
+                                            Some(dataset),
+                                            ov,
+                                            &ls,
+                                        )
+                                        .unwrap_or(ls);
+                                        c.push((ocol, lv, disp));
+                                        next.push(c);
+                                    }
+                                }
+                                o_grids = next;
+                            }
+                            o_grids
+                                .into_iter()
+                                .map(|og| {
+                                    let mut sub = Vec::new();
+                                    let mut mask = vec![false; est_rows.len()];
+                                    for (ei, &r) in est_rows.iter().enumerate() {
+                                        let ok = og.iter().all(|&(c, lv, _)| {
+                                            dataset.rows[r][c]
+                                                .as_number()
+                                                .is_some_and(|v| (v - lv).abs() < 1e-12)
+                                        });
+                                        if ok {
+                                            sub.push(r);
+                                            mask[ei] = true;
+                                        }
+                                    }
+                                    let o_disp = og
+                                        .iter()
+                                        .map(|(_, _, s)| s.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join("#");
+                                    (Some(o_disp), sub, mask)
+                                })
+                                .collect()
+                        };
+
                     for (term_idx, tname, lv) in &factor_levels {
                         for (at_idx, at_point) in at_grid.iter().enumerate() {
                             for m_pt in &dydx_m_grid {
-                                let mut base_overrides: Vec<(usize, f64)> = at_point
-                                    .iter()
-                                    .filter(|&&(c, _, _)| c != usize::MAX)
-                                    .map(|&(c, v, _)| (c, v))
-                                    .collect();
-                                for &(mc, mv, _) in m_pt {
-                                    base_overrides.retain(|&(c, _)| c != mc);
-                                    base_overrides.push((mc, mv));
-                                }
-                                let me_fn = |coefs: &[f64]| -> f64 {
-                                    if atmeans && base_overrides.is_empty() && !is_mlogit {
-                                        let mut eta_base = 0.0;
-                                        for j in 0..k_terms {
-                                            if !factor_term_indices.contains(&j) {
-                                                eta_base += z_bar[j] * coefs[j];
-                                            }
-                                        }
-                                    if !reg.noconstant {
-                                        eta_base += *coefs.get(reg.terms.len()).unwrap_or(&0.0);
+                                for (over_lbl, sub_rows, sub_mask) in &dydx_over_subsets {
+                                    let mut base_overrides: Vec<(usize, f64)> = at_point
+                                        .iter()
+                                        .filter(|&&(c, _, _)| c != usize::MAX)
+                                        .map(|&(c, v, _)| (c, v))
+                                        .collect();
+                                    for &(mc, mv, _) in m_pt {
+                                        base_overrides.retain(|&(c, _)| c != mc);
+                                        base_overrides.push((mc, mv));
                                     }
-                                    eta_base += atmeans_offset;
-                                    let eta_lvl = eta_base + coefs[*term_idx];
-                                        eval_mu(eta_lvl) - eval_mu(eta_base)
-                                    } else {
+                                    let me_fn = |coefs: &[f64]| -> f64 {
+                                        if atmeans && base_overrides.is_empty() && !is_mlogit && over_lbl.is_none() {
+                                            let mut eta_base = 0.0;
+                                            for j in 0..k_terms {
+                                                if !factor_term_indices.contains(&j) {
+                                                    eta_base += z_bar[j] * coefs[j];
+                                                }
+                                            }
+                                            if !reg.noconstant {
+                                                eta_base += *coefs.get(reg.terms.len()).unwrap_or(&0.0);
+                                            }
+                                            eta_base += atmeans_offset;
+                                            let eta_lvl = eta_base + coefs[*term_idx];
+                                            eval_mu(eta_lvl) - eval_mu(eta_base)
+                                        } else {
+                                            let mut o1 = base_overrides.clone();
+                                            o1.retain(|&(c, _)| c != dcol);
+                                            o1.push((dcol, *lv));
+                                            let mut o0 = base_overrides.clone();
+                                            o0.retain(|&(c, _)| c != dcol);
+                                            o0.push((dcol, base_lv));
+                                            avg_pred_rows(coefs, &o1, sub_rows)
+                                                - avg_pred_rows(coefs, &o0, sub_rows)
+                                        }
+                                    };
+                                    let est = me_fn(&reg.coefs);
+                                    let (grad, se) = delta_grad_se(&me_fn);
+                                    if is_unconditional {
                                         let mut o1 = base_overrides.clone();
                                         o1.retain(|&(c, _)| c != dcol);
                                         o1.push((dcol, *lv));
                                         let mut o0 = base_overrides.clone();
                                         o0.retain(|&(c, _)| c != dcol);
                                         o0.push((dcol, base_lv));
-                                        avg_pred(coefs, &o1) - avg_pred(coefs, &o0)
+                                        let p1 = obs_preds_rows(&reg.coefs, &o1, sub_rows);
+                                        let p0 = obs_preds_rows(&reg.coefs, &o0, sub_rows);
+                                        let mut di = vec![f64::NAN; est_rows.len()];
+                                        let mut sp_i = 0usize;
+                                        for ei in 0..est_rows.len() {
+                                            if sub_mask[ei] {
+                                                di[ei] = p1[sp_i] - p0[sp_i];
+                                                sp_i += 1;
+                                            }
+                                        }
+                                        uncond_obs_preds.push((di, sub_mask.clone()));
                                     }
-                                };
-                                let est = me_fn(&reg.coefs);
-                                let (grad, se) = delta_grad_se(&me_fn);
-                                if is_unconditional {
-                                    let mut o1 = base_overrides.clone();
-                                    o1.retain(|&(c, _)| c != dcol);
-                                    o1.push((dcol, *lv));
-                                    let mut o0 = base_overrides.clone();
-                                    o0.retain(|&(c, _)| c != dcol);
-                                    o0.push((dcol, base_lv));
-                                    let p1 = obs_preds_rows(&reg.coefs, &o1, &est_rows);
-                                    let p0 = obs_preds_rows(&reg.coefs, &o0, &est_rows);
-                                    let di: Vec<f64> = p1.iter().zip(&p0).map(|(a, b)| a - b).collect();
-                                    uncond_obs_preds.push((di, full_true_mask.clone()));
-                                }
-                                let lbl = if !m_pt.is_empty() {
-                                    let m_disp = m_pt.iter().map(|(_, _, s)| s.as_str()).collect::<Vec<_>>().join("#");
-                                    if !at_point.is_empty() {
-                                        format!("{} {m_disp}", at_idx + 1)
-                                    } else {
-                                        m_disp
-                                    }
-                                } else if at_point.is_empty() || at_grid.len() == 1 {
-                                    if predict_zio_pns {
-                                        if let Some((lv_s, vn)) = tname.split_once('.') {
-                                            coef_table::lookup_value_label(Some(dataset), vn, lv_s)
-                                                .unwrap_or_else(|| tname.clone())
+                                    let lbl = if let Some(ref od) = over_lbl {
+                                        od.clone()
+                                    } else if !m_pt.is_empty() {
+                                        let m_disp = m_pt.iter().map(|(_, _, s)| s.as_str()).collect::<Vec<_>>().join("#");
+                                        if !at_point.is_empty() {
+                                            format!("{} {m_disp}", at_idx + 1)
+                                        } else {
+                                            m_disp
+                                        }
+                                    } else if at_point.is_empty() || at_grid.len() == 1 {
+                                        if predict_zio_pns || is_svy_margins {
+                                            if let Some((lv_s, vn)) = tname.split_once('.') {
+                                                coef_table::lookup_value_label(Some(dataset), vn, lv_s)
+                                                    .unwrap_or_else(|| tname.clone())
+                                            } else {
+                                                tname.clone()
+                                            }
                                         } else {
                                             tname.clone()
                                         }
                                     } else {
-                                        tname.clone()
-                                    }
-                                } else {
-                                    format!("{tname}@{}", at_point[0].2)
-                                };
-                                labels.push(lbl);
-                                estimates.push(est);
-                                ses.push(se);
-                                margin_grads.push(grad);
+                                        format!("{tname}@{}", at_point[0].2)
+                                    };
+                                    labels.push(lbl);
+                                    estimates.push(est);
+                                    ses.push(se);
+                                    margin_grads.push(grad);
+                                }
                             }
                         }
                     }
@@ -3437,126 +3575,209 @@ impl Interpreter {
             let mut h = vec![vec![0.0; k_coef]; k_coef];
             let mut scores: Vec<(f64, Vec<f64>)> = Vec::with_capacity(n_est);
             let mut ok_all = true;
-            for &r in &est_rows {
-                let row = &dataset.rows[r];
-                let Some(y) = row.get(reg.depvar_col).and_then(Cell::as_number) else {
-                    ok_all = false;
-                    break;
-                };
-                let mut x = Vec::with_capacity(k_coef);
-                for t in &reg.terms {
-                    match t.eval(row) {
-                        Some(v) => x.push(v),
-                        None => { ok_all = false; break; }
-                    }
-                }
-                if !ok_all { break; }
-                if !reg.noconstant {
-                    x.push(1.0);
-                }
-                if x.len() != k_coef {
-                    ok_all = false;
-                    break;
-                }
-                let mut eta: f64 = x.iter().zip(&reg.coefs).map(|(a, b)| a * b).sum();
-                if let Some(oc) = reg.offset_col {
-                    if let Some(ov) = row[oc].as_number() {
-                        eta += if reg.offset_is_log { ov.ln() } else { ov };
-                    }
-                }
-                let (wt, sr) = match reg.kind {
-                    ModelKind::Poisson => {
-                        let mu = eta.exp();
-                        (mu, y - mu)
-                    }
-                    ModelKind::Logit => {
-                        let p = 1.0 / (1.0 + (-eta).exp());
-                        (p * (1.0 - p), y - p)
-                    }
-                    ModelKind::Probit => {
-                        let p = normal_cdf(eta);
-                        let ph = (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt();
-                        let denom = (p * (1.0 - p)).max(1e-15);
-                        (ph * ph / denom, (y - p) * ph / denom)
-                    }
-                    ModelKind::Cloglog => {
-                        let ee = eta.exp();
-                        let p = 1.0 - (-ee).exp();
-                        let dp = ee * (-ee).exp();
-                        let denom = (p * (1.0 - p)).max(1e-15);
-                        (dp * dp / denom, (y - p) * dp / denom)
-                    }
-                    _ => (1.0, y - eta),
-                };
-                for a in 0..k_coef {
-                    let wxa = wt * x[a];
-                    for b in 0..k_coef {
-                        h[a][b] += wxa * x[b];
-                    }
-                }
-                scores.push((sr, x));
-            }
-            if ok_all {
-                // Invert only active (non-zero diagonal) columns to handle collinear/omitted terms safely.
-                let act: Vec<usize> = (0..k_coef).filter(|&j| h[j][j].abs() > 1e-12).collect();
-                let k_act = act.len();
-                let mut h_sub = vec![vec![0.0; k_act]; k_act];
-                for ai in 0..k_act {
-                    for aj in 0..k_act {
-                        h_sub[ai][aj] = h[act[ai]][act[aj]];
-                    }
-                }
-                if let Ok(h_inv_sub) = invert_matrix(&h_sub) {
-                    let cnts: Vec<f64> = uncond_obs_preds
-                        .iter()
-                        .map(|(_, mask)| mask.iter().filter(|&&b| b).count() as f64)
-                        .collect();
-                    let mut psi = vec![0.0; m_len];
-                    let mut phi = vec![0.0; k_coef];
-                    for ei in 0..n_est {
-                        let (sr, ref x) = scores[ei];
-                        phi.fill(0.0);
-                        for ai in 0..k_act {
-                            let mut s = 0.0;
-                            for aj in 0..k_act {
-                                s += h_inv_sub[ai][aj] * x[act[aj]];
-                            }
-                            phi[act[ai]] = s * sr;
-                        }
-                        for cm in 0..m_len {
-                            let (ref pv, ref mask) = uncond_obs_preds[cm];
-                            let cov_t = if mask[ei] && cnts[cm] > 0.0 && pv[ei].is_finite() && estimates[cm].is_finite() {
-                                (pv[ei] - estimates[cm]) / cnts[cm]
-                            } else {
-                                0.0
-                            };
-                            let mut par_t = 0.0;
-                            for j in 0..k_coef {
-                                par_t += margin_grads[cm][j] * phi[j];
-                            }
-                            psi[cm] = cov_t + par_t;
-                        }
-                        for a in 0..m_len {
-                            let pa = psi[a];
-                            for b in 0..m_len {
-                                v_data[a * m_len + b] += pa * psi[b];
-                            }
-                        }
-                    }
-                    let scale = if reg.kind == ModelKind::Ols && reg.df_r > 0 && matches!(reg.vce, VceMode::Robust) {
-                        (n_est as f64) / (reg.df_r as f64)
-                    } else {
-                        (n_est as f64) / ((n_est - 1) as f64)
+                for (ei, &r) in est_rows.iter().enumerate() {
+                    let row = &dataset.rows[r];
+                    let rw_i = svy_w_by_row
+                        .as_ref()
+                        .and_then(|ws| ws.get(r).copied())
+                        .unwrap_or(1.0);
+                    let _ = ei;
+                    let Some(y) = row.get(reg.depvar_col).and_then(Cell::as_number) else {
+                        ok_all = false;
+                        break;
                     };
-                    for v in &mut v_data {
-                        *v *= scale;
+                    let mut x = Vec::with_capacity(k_coef);
+                    for t in &reg.terms {
+                        match t.eval(row) {
+                            Some(v) => x.push(v),
+                            None => { ok_all = false; break; }
+                        }
                     }
-                    for i in 0..m_len {
-                        ses[i] = if estimates[i].is_nan() { f64::NAN } else { v_data[i * m_len + i].max(0.0).sqrt() };
+                    if !ok_all { break; }
+                    if !reg.noconstant {
+                        x.push(1.0);
                     }
-                    used_uncond = true;
+                    if x.len() != k_coef {
+                        ok_all = false;
+                        break;
+                    }
+                    let mut eta: f64 = x.iter().zip(&reg.coefs).map(|(a, b)| a * b).sum();
+                    if let Some(oc) = reg.offset_col {
+                        if let Some(ov) = row[oc].as_number() {
+                            eta += if reg.offset_is_log { ov.ln() } else { ov };
+                        }
+                    }
+                    let (wt, sr) = match reg.kind {
+                        ModelKind::Poisson => {
+                            let mu = eta.exp();
+                            (mu, y - mu)
+                        }
+                        ModelKind::Logit => {
+                            let p = 1.0 / (1.0 + (-eta).exp());
+                            (p * (1.0 - p), y - p)
+                        }
+                        ModelKind::Probit => {
+                            let p = normal_cdf(eta);
+                            let ph = (-0.5 * eta * eta).exp() / (2.0 * std::f64::consts::PI).sqrt();
+                            let denom = (p * (1.0 - p)).max(1e-15);
+                            (ph * ph / denom, (y - p) * ph / denom)
+                        }
+                        ModelKind::Cloglog => {
+                            let ee = eta.exp();
+                            let p = 1.0 - (-ee).exp();
+                            let dp = ee * (-ee).exp();
+                            let denom = (p * (1.0 - p)).max(1e-15);
+                            (dp * dp / denom, (y - p) * dp / denom)
+                        }
+                        _ => (1.0, y - eta),
+                    };
+                    for a in 0..k_coef {
+                        let wxa = rw_i * wt * x[a];
+                        for b in 0..k_coef {
+                            h[a][b] += wxa * x[b];
+                        }
+                    }
+                    scores.push((rw_i * sr, x));
                 }
-            }
+                if ok_all {
+                    // Invert only active (non-zero diagonal) columns to handle collinear/omitted terms safely.
+                    let act: Vec<usize> = (0..k_coef).filter(|&j| h[j][j].abs() > 1e-12).collect();
+                    let k_act = act.len();
+                    let mut h_sub = vec![vec![0.0; k_act]; k_act];
+                    for ai in 0..k_act {
+                        for aj in 0..k_act {
+                            h_sub[ai][aj] = h[act[ai]][act[aj]];
+                        }
+                    }
+                    if let Ok(h_inv_sub) = invert_matrix(&h_sub) {
+                        let w_sums: Vec<f64> = uncond_obs_preds
+                            .iter()
+                            .map(|(_, mask)| {
+                                mask.iter()
+                                    .enumerate()
+                                    .filter_map(|(ei, &b)| {
+                                        if b {
+                                            Some(
+                                                svy_w_by_row
+                                                    .as_ref()
+                                                    .and_then(|ws| ws.get(est_rows[ei]).copied())
+                                                    .unwrap_or(1.0),
+                                            )
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .sum::<f64>()
+                            })
+                            .collect();
+                        if is_svy_margins {
+                            let design = self.svy_design.as_ref().unwrap();
+                            let mut psi_scores: Vec<Option<Vec<f64>>> =
+                                (0..m_len).map(|_| Some(vec![0.0; n_est])).collect();
+                            let mut phi = vec![0.0; k_coef];
+                            for ei in 0..n_est {
+                                let rw_i = svy_w_by_row
+                                    .as_ref()
+                                    .and_then(|ws| ws.get(est_rows[ei]).copied())
+                                    .unwrap_or(1.0);
+                                let (sr, ref x) = scores[ei];
+                                phi.fill(0.0);
+                                for ai in 0..k_act {
+                                    let mut s = 0.0;
+                                    for aj in 0..k_act {
+                                        s += h_inv_sub[ai][aj] * x[act[aj]];
+                                    }
+                                    phi[act[ai]] = s * sr;
+                                }
+                                for cm in 0..m_len {
+                                    let (ref pv, ref mask) = uncond_obs_preds[cm];
+                                    let cov_t = if mask[ei]
+                                        && w_sums[cm] > 0.0
+                                        && pv[ei].is_finite()
+                                        && estimates[cm].is_finite()
+                                    {
+                                        rw_i * (pv[ei] - estimates[cm]) / w_sums[cm]
+                                    } else {
+                                        0.0
+                                    };
+                                    let mut par_t = 0.0;
+                                    for j in 0..k_coef {
+                                        par_t += margin_grads[cm][j] * phi[j];
+                                    }
+                                    psi_scores[cm].as_mut().unwrap()[ei] = cov_t + par_t;
+                                }
+                            }
+                            if let Ok(stage_cols) = crate::svy::variance::StageColumns::extract(
+                                dataset, design, &est_rows, false,
+                            ) {
+                                let cov_res = crate::svy::variance::compute_multistage_cov(
+                                    &psi_scores,
+                                    &stage_cols,
+                                    None,
+                                    &design.effective_singleunit(),
+                                );
+                                v_data = cov_res.cov;
+                                for i in 0..m_len {
+                                    ses[i] = if estimates[i].is_nan() {
+                                        f64::NAN
+                                    } else {
+                                        v_data[i * m_len + i].max(0.0).sqrt()
+                                    };
+                                }
+                                used_uncond = true;
+                            }
+                        } else {
+                            let mut psi = vec![0.0; m_len];
+                            let mut phi = vec![0.0; k_coef];
+                            for ei in 0..n_est {
+                                let (sr, ref x) = scores[ei];
+                                phi.fill(0.0);
+                                for ai in 0..k_act {
+                                    let mut s = 0.0;
+                                    for aj in 0..k_act {
+                                        s += h_inv_sub[ai][aj] * x[act[aj]];
+                                    }
+                                    phi[act[ai]] = s * sr;
+                                }
+                                for cm in 0..m_len {
+                                    let (ref pv, ref mask) = uncond_obs_preds[cm];
+                                    let cov_t = if mask[ei]
+                                        && w_sums[cm] > 0.0
+                                        && pv[ei].is_finite()
+                                        && estimates[cm].is_finite()
+                                    {
+                                        (pv[ei] - estimates[cm]) / w_sums[cm]
+                                    } else {
+                                        0.0
+                                    };
+                                    let mut par_t = 0.0;
+                                    for j in 0..k_coef {
+                                        par_t += margin_grads[cm][j] * phi[j];
+                                    }
+                                    psi[cm] = cov_t + par_t;
+                                }
+                                for a in 0..m_len {
+                                    let pa = psi[a];
+                                    for b in 0..m_len {
+                                        v_data[a * m_len + b] += pa * psi[b];
+                                    }
+                                }
+                            }
+                            let scale = if reg.kind == ModelKind::Ols && reg.df_r > 0 && matches!(reg.vce, VceMode::Robust) {
+                                (n_est as f64) / (reg.df_r as f64)
+                            } else {
+                                (n_est as f64) / ((n_est - 1) as f64)
+                            };
+                            for v in &mut v_data {
+                                *v *= scale;
+                            }
+                            for i in 0..m_len {
+                                ses[i] = if estimates[i].is_nan() { f64::NAN } else { v_data[i * m_len + i].max(0.0).sqrt() };
+                            }
+                            used_uncond = true;
+                        }
+                    }
+                }
         }
         if !used_uncond {
             if margin_grads.len() == m_len {
@@ -6251,6 +6472,7 @@ impl Interpreter {
                         | "xtdpd_estat"
                         | "xtdpdsys_estat"
                         | "xtvar_estat"
+                        | "svy_estat"
                 )
                 && !(is_irt && cmd == "irt_estat")
                 && !(is_fmm && cmd == "gsem_estat")
@@ -6268,6 +6490,9 @@ impl Interpreter {
             format!("{}, {}", after.trim(), opts_part.trim())
         };
         if self.exec_me_estat(sub, &full_after, quiet)? {
+            return Ok(());
+        }
+        if self.exec_svy_estat(sub, &full_after, quiet)? {
             return Ok(());
         }
         if is_fmm {
@@ -12175,8 +12400,21 @@ impl Interpreter {
             }
         }
         let df_active = kept.len();
+        let is_svy_ml = matches!(
+            self.e_results.get("prefix"),
+            Some(Cell::String(p)) if p == "svy"
+        ) && matches!(
+            reg.kind,
+            ModelKind::Logit
+                | ModelKind::Probit
+                | ModelKind::Cloglog
+                | ModelKind::Poisson
+                | ModelKind::Ologit
+                | ModelKind::Oprobit
+                | ModelKind::Mlogit
+        );
         let eff_df_r: Option<f64> = df_r_opt.or({
-            if reg.df_r > 0 {
+            if !is_svy_ml && reg.df_r > 0 {
                 Some(reg.df_r as f64)
             } else {
                 None
@@ -12399,7 +12637,7 @@ impl Interpreter {
                 nm
             })
             .collect();
-        let (weights, constant) = parse_linear_combination(main.trim(), &param_names)?;
+        let (weights, constant) = super::svy_cmds::parse_svy_linear_combination(main.trim(), &param_names)?;
         let (mut res, me_small_df) = if small_opt {
             if let Some(me_m) = self.active_me().cloned() {
                 if me_m.df_method.is_none() {
@@ -12550,11 +12788,14 @@ impl Interpreter {
         let mut notest = false;
         let mut show_coef = false;
         let mut small_opt = false;
+        let mut nosvyadjust = false;
         let mut mtest_mode: Option<String> = None;
         for tok in &opts_toks {
             let low = tok.to_ascii_lowercase();
             if low == "small" {
                 small_opt = true;
+            } else if low == "nosvyadjust" || low == "nosvyadj" {
+                nosvyadjust = true;
             } else if matches!(low.as_str(), "cons" | "con" | "const" | "consta" | "constan" | "constant") {
                 include_cons = true;
             } else if matches!(low.as_str(), "common" | "commo" | "comm" | "com") {
@@ -12826,7 +13067,7 @@ impl Interpreter {
                         out2.push_str(&expanded);
                     }
                     out2.push(':');
-                } else if ch.is_ascii_alphanumeric() || ch == '_' {
+                } else if ch.is_ascii_alphanumeric() || ch == '_' || ch == '/' {
                     if tok_start.is_none() {
                         tok_start = Some(i);
                     }
@@ -12931,7 +13172,13 @@ impl Interpreter {
             }
             if ct.contains('=') {
                 let ct_rw = rewrite_suest_eq(ct);
-                return parse_test_equations(&ct_rw, &param_names);
+                return parse_test_equations(&ct_rw, &param_names).or_else(|orig| {
+                    let alt_hash: Vec<String> = param_names
+                        .iter()
+                        .map(|nm| nm.strip_prefix("c.").unwrap_or(nm).replace('@', "#"))
+                        .collect();
+                    parse_test_equations(&ct_rw, &alt_hash).map_err(|_| orig)
+                });
             }
             // Bare varlist / coeflist
             let mut out = Vec::new();
@@ -13251,7 +13498,43 @@ impl Interpreter {
                 return Ok(());
             }
         }
-        let res = compute_wald_test(&reg, &kept_r, &kept_q)?;
+        let mut res = compute_wald_test(&reg, &kept_r, &kept_q)?;
+        let is_svy_prefix = matches!(self.e_results.get("prefix"), Some(Cell::String(p)) if p == "svy");
+        if is_svy_prefix && !res.is_f {
+            if let Some(df_r) = self.e_results.get("df_r").and_then(Cell::as_number) {
+                if df_r.is_finite() && df_r > 0.0 {
+                    let k_df = res.df as f64;
+                    let w = res.stat;
+                    res.is_f = true;
+                    if !nosvyadjust && df_r > k_df - 1.0 && k_df >= 1.0 {
+                        let df2_adj = df_r - k_df + 1.0;
+                        let f_adj = (df2_adj / (k_df * df_r)) * w;
+                        res.stat = f_adj;
+                        res.df_r = Some(df2_adj.round() as usize);
+                        res.p_value = crate::regression::f_sf(f_adj.max(0.0), k_df, df2_adj);
+                    } else if k_df >= 1.0 {
+                        let f_un = w / k_df;
+                        res.stat = f_un;
+                        res.df_r = Some(df_r.round() as usize);
+                        res.p_value = crate::regression::f_sf(f_un.max(0.0), k_df, df_r);
+                    }
+                }
+            }
+        } else if is_svy_prefix && res.is_f && !nosvyadjust {
+            if let Some(df_r) = res.df_r {
+                let k_df = res.df as f64;
+                let df_rf = df_r as f64;
+                if df_rf > k_df - 1.0 && k_df >= 1.0 {
+                    // Convert unadjusted F = W/k to adjusted F = ((df_r - k + 1)/(k * df_r)) * W
+                    let df2_adj = df_rf - k_df + 1.0;
+                    let w = res.stat * k_df;
+                    let f_adj = (df2_adj / (k_df * df_rf)) * w;
+                    res.stat = f_adj;
+                    res.df_r = Some(df2_adj.round() as usize);
+                    res.p_value = crate::regression::f_sf(f_adj.max(0.0), k_df, df2_adj);
+                }
+            }
+        }
         let mut r_map = HashMap::new();
         r_map.insert("df".to_string(), Cell::Number(res.df as f64));
         r_map.insert("p".to_string(), Cell::Number(res.p_value));
@@ -19242,6 +19525,7 @@ impl Interpreter {
                             meta_reg: None,
                             meta_me: None,
                             meta_mv: None,
+                            svy: None,
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -20192,6 +20476,7 @@ impl Interpreter {
                                 meta_reg: None,
                                 meta_me: None,
                                 meta_mv: None,
+                                svy: None,
                             })
                         })
                     };
@@ -20535,6 +20820,14 @@ impl Interpreter {
             } else {
                 None
             },
+            svy: if matches!(
+                self.e_results.get("prefix"),
+                Some(Cell::String(s)) if s == "svy"
+            ) {
+                self.last_svy.clone()
+            } else {
+                None
+            },
         }
     }
 
@@ -20561,6 +20854,7 @@ impl Interpreter {
         self.last_meta_reg = snap.meta_reg;
         self.last_meta_me = snap.meta_me;
         self.last_meta_mv = snap.meta_mv;
+        self.last_svy = snap.svy;
     }
 }
 
@@ -20827,6 +21121,7 @@ impl SterEntry {
             meta_reg,
             meta_me,
             meta_mv,
+            svy: None,
         }
     }
 }
@@ -25619,6 +25914,7 @@ mod xt_ster_tests {
             meta_reg: None,
             meta_me: None,
             meta_mv: None,
+            svy: None,
         };
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");

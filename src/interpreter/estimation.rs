@@ -4286,6 +4286,20 @@ impl Interpreter {
             .insert("title".to_string(), Cell::String(title_str.to_string()));
         fitted.extra_e.insert("k_eq".to_string(), Cell::Number(1.0));
         fitted.extra_e.insert("k_dv".to_string(), Cell::Number(1.0));
+        if let Some((wk, wv)) = &weight_raw {
+            let wt_str = match wk {
+                WeightKind::AWeight => "aweight",
+                WeightKind::FWeight => "fweight",
+                WeightKind::PWeight => "pweight",
+                WeightKind::IWeight => "iweight",
+            };
+            fitted
+                .extra_e
+                .insert("wtype".to_string(), Cell::String(wt_str.to_string()));
+            fitted
+                .extra_e
+                .insert("wexp".to_string(), Cell::String(format!("= {wv}")));
+        }
         self.e_results = fitted.to_e_results();
         self.b_coefs = Some(fitted.coef_map());
         self.se_coefs = Some(fitted.se_map());

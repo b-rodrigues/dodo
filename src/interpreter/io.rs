@@ -2001,33 +2001,118 @@ impl Interpreter {
     }
 
     pub(super) fn hydrate_svy_from_characteristics(&mut self, ds: &Dataset) {
-        let get = |name: &str| -> Option<String> {
-            let alt = name.strip_prefix('_').unwrap_or(name);
+        let get = |key: &str| -> Option<String> {
+            let k1 = format!("_svy_{key}");
+            let k2 = format!("_svy_svy_{key}");
+            let k3 = format!("svy_{key}");
             ds.characteristics
                 .iter()
                 .find(|c| {
                     matches!(
                         c.target(),
                         dta::stata::dta::characteristic::CharacteristicTarget::Dataset
-                    ) && (c.name() == name || c.name() == alt)
+                    ) && (c.name() == k1 || c.name() == k2 || c.name() == k3)
                 })
                 .map(|c| c.value().trim().to_string())
                 .filter(|s| !s.is_empty())
         };
-        let psu = get("_svy_su1");
-        let strata = get("_svy_strata1");
-        let pweight = get("_svy_wvar");
-        let wtype = get("_svy_wtype");
-        let fpc = get("_svy_fpc1");
-        let vce = get("_svy_vce").unwrap_or_else(|| "linearized".to_string());
-        let singleunit = get("_svy_singleunit");
-        if psu.is_some() || strata.is_some() || pweight.is_some() {
-            let s0 = SvyStage {
-                su: psu.clone().unwrap_or_else(|| "_n".to_string()),
-                strata: strata.clone(),
-                fpc: fpc.clone(),
-                weight: pweight.clone(),
-            };
+        let get_var = |var: &str, keys: &[&str]| -> Option<f64> {
+            ds.characteristics
+                .iter()
+                .find(|c| match c.target() {
+                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v) => {
+                        v == var && keys.contains(&c.name())
+                    }
+                    _ => false,
+                })
+                .and_then(|c| c.value().trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+        };
+        let n_stages_opt = get("stages").and_then(|s| s.parse::<usize>().ok()).filter(|&n| n >= 1);
+        let psu = get("su1");
+        let strata = get("strata1");
+        let pweight = get("wvar");
+        let wtype = get("wtype");
+        let fpc = get("fpc1");
+        let vce = get("vce").unwrap_or_else(|| "linearized".to_string());
+        let singleunit = get("singleunit");
+        let mse = get("mse").map(|s| s.eq_ignore_ascii_case("mse") || s == "1" || s.eq_ignore_ascii_case("on")).unwrap_or(false);
+        let dof = get("dof").and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
+        let dofsubpop = get("dofsubpop").map(|s| s.eq_ignore_ascii_case("dofsubpop") || s == "1" || s.eq_ignore_ascii_case("on")).unwrap_or(false);
+        let brrweight_raw = get("brrweight");
+        let brrweight = brrweight_raw
+            .as_deref()
+            .and_then(|s| super::svy_cmds::expand_svy_varlist(ds, s).ok())
+            .unwrap_or_default();
+        let fay = get("fay").and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite());
+        let bsrweight_raw = get("bsrweight");
+        let bsrweight = bsrweight_raw
+            .as_deref()
+            .and_then(|s| super::svy_cmds::expand_svy_varlist(ds, s).ok())
+            .unwrap_or_default();
+        let bsn = get("bsn").and_then(|s| s.parse::<usize>().ok()).filter(|&n| n >= 1);
+        let jkrweight_raw = get("jkrweight");
+        let jkrweight = jkrweight_raw
+            .as_deref()
+            .and_then(|s| super::svy_cmds::expand_svy_varlist(ds, s).ok())
+            .unwrap_or_default();
+        let mut jkr_meta = HashMap::new();
+        for vn in &jkrweight {
+            let stratum = get_var(vn, &["jk_stratum", "_svy_jk_stratum"]);
+            let jfpc = get_var(vn, &["jk_fpc", "_svy_jk_fpc"]);
+            let mult = get_var(vn, &["jk_multiplier", "_svy_jk_multiplier"]);
+            if stratum.is_some() || jfpc.is_some() || mult.is_some() {
+                jkr_meta.insert(
+                    vn.clone(),
+                    crate::svy::JkrVarMeta {
+                        stratum,
+                        fpc: jfpc,
+                        multiplier: mult,
+                    },
+                );
+            }
+        }
+        let sdrweight_raw = get("sdrweight");
+        let sdrweight = sdrweight_raw
+            .as_deref()
+            .and_then(|s| super::svy_cmds::expand_svy_varlist(ds, s).ok())
+            .unwrap_or_default();
+        let sdrfpc = get("sdrfpc").and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite());
+        let poststrata = get("poststrata");
+        let postweight = get("postweight");
+
+        let has_any = psu.is_some()
+            || strata.is_some()
+            || pweight.is_some()
+            || !brrweight.is_empty()
+            || !bsrweight.is_empty()
+            || !jkrweight.is_empty()
+            || !sdrweight.is_empty()
+            || poststrata.is_some();
+
+        if has_any {
+            let k_st = n_stages_opt.unwrap_or(1);
+            let mut stages = Vec::with_capacity(k_st);
+            let mut has_stage_wt = false;
+            for i in 1..=k_st {
+                let su_i = get(&format!("su{i}")).unwrap_or_else(|| "_n".to_string());
+                let st_i = get(&format!("strata{i}"));
+                let fp_i = get(&format!("fpc{i}"));
+                let wt_i = get(&format!("weight{i}"));
+                if wt_i.is_some() {
+                    has_stage_wt = true;
+                }
+                stages.push(SvyStage {
+                    su: su_i,
+                    strata: st_i,
+                    fpc: fp_i,
+                    weight: if i == 1 {
+                        wt_i.or_else(|| pweight.clone())
+                    } else {
+                        wt_i
+                    },
+                });
+            }
             self.svy_design = Some(SvyDesign {
                 psu,
                 strata,
@@ -2036,9 +2121,26 @@ impl Interpreter {
                 fpc,
                 vce: Some(vce),
                 singleunit,
-                dof: None,
-                stages: vec![s0],
-                pweight_is_overall: false,
+                dof,
+                dofsubpop,
+                mse,
+                stages,
+                pweight_is_overall: !has_stage_wt,
+                brrweight,
+                brrweight_raw,
+                fay,
+                bsrweight,
+                bsrweight_raw,
+                bsn,
+                jkrweight,
+                jkrweight_raw,
+                jkr_meta,
+                sdrweight,
+                sdrweight_raw,
+                sdrfpc,
+                poststrata,
+                postweight,
+                calibration: None,
             });
         } else {
             self.svy_design = None;

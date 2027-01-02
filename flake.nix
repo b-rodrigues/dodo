@@ -85,6 +85,7 @@
             sampleSelection
             sandwich
             statmod
+            survey
             survival
             testthat
             tidyr

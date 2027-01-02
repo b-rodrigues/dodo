@@ -1078,6 +1078,7 @@ fn mcompare_p_and_crit(
 fn compute_suest_model_scores(
     ds: &Dataset,
     reg: &FittedRegression,
+    svy_w_col: Option<usize>,
 ) -> SuestModelScores {
     let est_rows: Vec<usize> = reg
         .sample_mask
@@ -1351,6 +1352,147 @@ fn compute_suest_model_scores(
                 })
                 .collect();
             Ok((est_rows, reg.coefs.clone(), eq_labels, bread, obs_scores_full))
+        }
+        ModelKind::Ologit | ModelKind::Oprobit => {
+            let is_logit = reg.kind == ModelKind::Ologit;
+            let k_x = reg.terms.len();
+            let outcomes = &reg.categories;
+            let n_cut = outcomes.len().saturating_sub(1);
+            let p_tot = k_x + n_cut;
+            let betas = &reg.coefs[..k_x];
+            let cutpoints = &reg.coefs[k_x..k_x + n_cut];
+            let cdf = |z: f64| {
+                if is_logit {
+                    pc_logistic(z)
+                } else {
+                    normal_cdf(z)
+                }
+            };
+            let pdf = |z: f64| {
+                if is_logit {
+                    let pr = pc_logistic(z);
+                    pr * (1.0 - pr)
+                } else {
+                    pc_normal_pdf(z)
+                }
+            };
+            let mut outcome_map: HashMap<i64, usize> = HashMap::new();
+            for (oi, &ov) in outcomes.iter().enumerate() {
+                outcome_map.insert(ov.round() as i64, oi);
+            }
+            let w_col = reg
+                .extra_e
+                .get("wvar")
+                .and_then(|c| {
+                    if let Cell::String(wn) = c {
+                        if wn == "__dodo_svy_effw" {
+                            None
+                        } else {
+                            ds.column_index(wn).ok()
+                        }
+                    } else {
+                        None
+                    }
+                })
+                .or(svy_w_col);
+            let mut obs_scores = vec![vec![0.0_f64; p_tot]; n];
+            let mut hess = vec![vec![0.0_f64; p_tot]; p_tot];
+            for (i, &r) in est_rows.iter().enumerate() {
+                let cells = &ds.rows[r];
+                let wi = w_col
+                    .and_then(|c| cells[c].as_number())
+                    .unwrap_or(1.0);
+                let yv = cells[reg.depvar_col].as_number().unwrap_or(0.0);
+                let Some(&oi) = outcome_map.get(&(yv.round() as i64)) else {
+                    continue;
+                };
+                let mut x = Vec::with_capacity(k_x);
+                for term in &reg.terms {
+                    x.push(term.eval(cells).unwrap_or(0.0));
+                }
+                let eta: f64 = x.iter().zip(betas.iter()).map(|(a, b)| a * b).sum();
+                let hi = if oi < n_cut {
+                    cutpoints[oi] - eta
+                } else {
+                    f64::INFINITY
+                };
+                let lo = if oi > 0 {
+                    cutpoints[oi - 1] - eta
+                } else {
+                    f64::NEG_INFINITY
+                };
+                let fhi = if hi.is_finite() { cdf(hi) } else { 1.0 };
+                let flo = if lo.is_finite() { cdf(lo) } else { 0.0 };
+                let prob = (fhi - flo).max(1e-15);
+                let phi_hi = if hi.is_finite() { pdf(hi) } else { 0.0 };
+                let phi_lo = if lo.is_finite() { pdf(lo) } else { 0.0 };
+                let dphi = |z: f64| {
+                    if is_logit {
+                        let pr = pc_logistic(z);
+                        let pf = pr * (1.0 - pr);
+                        pf * (1.0 - 2.0 * pr)
+                    } else {
+                        -z * pc_normal_pdf(z)
+                    }
+                };
+                let dphi_hi = if hi.is_finite() { dphi(hi) } else { 0.0 };
+                let dphi_lo = if lo.is_finite() { dphi(lo) } else { 0.0 };
+                let r_hi = phi_hi / prob;
+                let r_lo = phi_lo / prob;
+                let d_eta = r_lo - r_hi;
+                for j in 0..k_x {
+                    obs_scores[i][j] = d_eta * x[j];
+                }
+                if oi < n_cut {
+                    obs_scores[i][k_x + oi] = r_hi;
+                }
+                if oi > 0 {
+                    obs_scores[i][k_x + oi - 1] = -r_lo;
+                }
+                // Exact negative Hessian -d^2 ln(P_i) / d(theta) d(theta)'
+                let h_ee = d_eta * d_eta - (dphi_hi - dphi_lo) / prob;
+                for a in 0..k_x {
+                    for b in a..k_x {
+                        hess[a][b] += wi * h_ee * x[a] * x[b];
+                    }
+                }
+                if oi < n_cut {
+                    let h_hh = r_hi * r_hi - dphi_hi / prob;
+                    let h_eh = d_eta * r_hi + dphi_hi / prob;
+                    for a in 0..k_x {
+                        hess[a][k_x + oi] += wi * h_eh * x[a];
+                    }
+                    hess[k_x + oi][k_x + oi] += wi * h_hh;
+                }
+                if oi > 0 {
+                    let h_ll = r_lo * r_lo + dphi_lo / prob;
+                    let h_el = -d_eta * r_lo - dphi_lo / prob;
+                    for a in 0..k_x {
+                        hess[a][k_x + oi - 1] += wi * h_el * x[a];
+                    }
+                    hess[k_x + oi - 1][k_x + oi - 1] += wi * h_ll;
+                }
+                if oi > 0 && oi < n_cut {
+                    let h_hl = -r_hi * r_lo;
+                    hess[k_x + oi - 1][k_x + oi] += wi * h_hl;
+                }
+            }
+            for a in 0..p_tot {
+                for b in 0..a {
+                    hess[a][b] = hess[b][a];
+                }
+            }
+            let bread = invert_matrix(&hess)?;
+            let coefs = reg.coefs[..p_tot].to_vec();
+            let mut eq_labels = Vec::with_capacity(p_tot);
+            for j in 0..k_x {
+                let nm = reg.term_names.get(j).cloned().unwrap_or_default();
+                eq_labels.push((reg.depvar_name.clone(), nm));
+            }
+            for ci in 0..n_cut {
+                eq_labels.push(("/".to_string(), format!("cut{}", ci + 1)));
+            }
+            Ok((est_rows, coefs, eq_labels, bread, obs_scores))
         }
         _ => Err(format!(
             "suest: model type {:?} is not yet supported for score computation",
@@ -4430,6 +4572,7 @@ impl Interpreter {
                     meta_reg: None,
                     meta_me: None,
                     meta_mv: None,
+                    svy: None,
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);
@@ -5397,10 +5540,13 @@ impl Interpreter {
         let mut level = self.level;
         let mut eform_label: Option<String> = None;
         let mut show_dir = false;
+        let mut svy_opt = false;
 
         for opt in split_option_tokens(options) {
             let low = opt.to_ascii_lowercase();
-            if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
+            if low == "svy" {
+                svy_opt = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["vce"]) {
                 let (vkind, vrest) = split_word(inner.trim());
                 let vk = vkind.to_ascii_lowercase();
                 if vk.starts_with("cl") {
@@ -5572,7 +5718,21 @@ impl Interpreter {
                     .cloned()
                     .ok_or_else(|| rc_err(111, format!("estimation result {mname} not found")))?
             };
-            let (rows, coefs, eq_labels, bread, scores) = compute_suest_model_scores(ds, &reg)?;
+            let svy_w_col = self
+                .svy_design
+                .as_ref()
+                .and_then(|d| d.pweight.as_deref())
+                .and_then(|wn| ds.column_index(wn).ok())
+                .filter(|_| {
+                    svy_opt
+                        || self
+                            .stored_eclass
+                            .get(mname)
+                            .and_then(|s| s.e_results.get("prefix"))
+                            .is_some_and(|c| matches!(c, Cell::String(p) if p == "svy"))
+                });
+            let (rows, coefs, eq_labels, bread, scores) =
+                compute_suest_model_scores(ds, &reg, svy_w_col)?;
             let offset = all_coefs.len();
             let dim = coefs.len();
             let mut m_eqs: Vec<String> = Vec::new();
@@ -5595,7 +5755,17 @@ impl Interpreter {
                 if !m_eqs.contains(&eq) {
                     m_eqs.push(eq.clone());
                 }
-                let full_eq = if multi { format!("{mname}_{eq}") } else { eq };
+                let full_eq = if multi {
+                    if eq == "/" {
+                        format!("/{mname}")
+                    } else if let Some(rest) = eq.strip_prefix('/') {
+                        format!("/{mname}_{rest}")
+                    } else {
+                        format!("{mname}_{eq}")
+                    }
+                } else {
+                    eq
+                };
                 all_eqs.push(full_eq);
                 all_vars.push(vn);
             }
@@ -5629,86 +5799,145 @@ impl Interpreter {
             }
         }
 
-        let (meat, scale, n_clust_opt) = if let Some(ref cvar) = cluster_var {
-            let ccol = ds.column_index(cvar)?;
-            let mut c_map: HashMap<String, Vec<f64>> = HashMap::new();
+        let auto_svy = model_names.iter().any(|mn| {
+            self.stored_eclass
+                .get(mn)
+                .and_then(|s| s.e_results.get("prefix"))
+                .map(|c| matches!(c, Cell::String(p) if p == "svy"))
+                .unwrap_or(false)
+        });
+        let use_svy = (svy_opt || auto_svy) && self.svy_design.is_some();
+        let svy_df_r: Option<f64>;
+        let (mut vcov, n_clust_opt) = if use_svy {
+            let design = self.svy_design.as_ref().unwrap();
+            // Build bread-multiplied weighted stacked scores u_i = w_i * B * s_i
+            let mut u_scores: Vec<Option<Vec<f64>>> =
+                (0..p_total).map(|_| Some(vec![0.0_f64; n_union])).collect();
+            let pw_col = design
+                .pweight
+                .as_deref()
+                .and_then(|wn| ds.column_index(wn).ok());
             for (ui, &r) in union_rows.iter().enumerate() {
-                let key = crate::regression::cell_key_string(&ds.rows[r][ccol]);
-                let entry = c_map.entry(key).or_insert_with(|| vec![0.0; p_total]);
-                for j in 0..p_total {
-                    entry[j] += stacked_scores[ui][j];
-                }
-            }
-            let g = c_map.len();
-            if g < 2 {
-                return Err("suest vce(cluster) requires at least 2 clusters".to_string());
-            }
-            let mut m = vec![vec![0.0; p_total]; p_total];
-            for u in c_map.values() {
-                for a in 0..p_total {
-                    if u[a] == 0.0 {
-                        continue;
-                    }
-                    for b in a..p_total {
-                        m[a][b] += u[a] * u[b];
+                let wi = pw_col
+                    .and_then(|c| ds.rows[r][c].as_number())
+                    .unwrap_or(1.0);
+                for (mi, bread) in breads.iter().enumerate() {
+                    let off = offsets[mi];
+                    let dim = bread.len();
+                    for a in 0..dim {
+                        let mut s = 0.0_f64;
+                        for c in 0..dim {
+                            s += bread[a][c] * stacked_scores[ui][off + c];
+                        }
+                        if let Some(ref mut vec) = u_scores[off + a] {
+                            vec[ui] = wi * s;
+                        }
                     }
                 }
             }
+            let stage_cols = crate::svy::variance::StageColumns::extract(
+                ds,
+                design,
+                &union_rows,
+                false,
+            )?;
+            let cov_res = crate::svy::variance::compute_multistage_cov(
+                &u_scores,
+                &stage_cols,
+                None,
+                &design.effective_singleunit(),
+            );
+            let mut v = vec![vec![0.0_f64; p_total]; p_total];
             for a in 0..p_total {
-                for b in 0..a {
-                    m[a][b] = m[b][a];
+                for b in 0..p_total {
+                    v[a][b] = cov_res.cov[a * p_total + b];
                 }
             }
-            (m, (g as f64) / ((g - 1) as f64), Some(g))
+            svy_df_r = Some(design.dof.unwrap_or(cov_res.df_r as f64));
+            (v, None)
         } else {
-            let mut m = vec![vec![0.0; p_total]; p_total];
-            for s in &stacked_scores {
+            svy_df_r = None;
+            let (meat, scale, nc) = if let Some(ref cvar) = cluster_var {
+                let ccol = ds.column_index(cvar)?;
+                let mut c_map: HashMap<String, Vec<f64>> = HashMap::new();
+                for (ui, &r) in union_rows.iter().enumerate() {
+                    let key = crate::regression::cell_key_string(&ds.rows[r][ccol]);
+                    let entry = c_map.entry(key).or_insert_with(|| vec![0.0; p_total]);
+                    for j in 0..p_total {
+                        entry[j] += stacked_scores[ui][j];
+                    }
+                }
+                let g = c_map.len();
+                if g < 2 {
+                    return Err("suest vce(cluster) requires at least 2 clusters".to_string());
+                }
+                let mut m = vec![vec![0.0; p_total]; p_total];
+                for u in c_map.values() {
+                    for a in 0..p_total {
+                        if u[a] == 0.0 {
+                            continue;
+                        }
+                        for b in a..p_total {
+                            m[a][b] += u[a] * u[b];
+                        }
+                    }
+                }
                 for a in 0..p_total {
-                    if s[a] == 0.0 {
-                        continue;
+                    for b in 0..a {
+                        m[a][b] = m[b][a];
                     }
-                    for b in a..p_total {
-                        m[a][b] += s[a] * s[b];
+                }
+                (m, (g as f64) / ((g - 1) as f64), Some(g))
+            } else {
+                let mut m = vec![vec![0.0; p_total]; p_total];
+                for s in &stacked_scores {
+                    for a in 0..p_total {
+                        if s[a] == 0.0 {
+                            continue;
+                        }
+                        for b in a..p_total {
+                            m[a][b] += s[a] * s[b];
+                        }
+                    }
+                }
+                for a in 0..p_total {
+                    for b in 0..a {
+                        m[a][b] = m[b][a];
+                    }
+                }
+                (m, (n_union as f64) / ((n_union.saturating_sub(1)).max(1) as f64), None)
+            };
+            // Block-diagonal bread B * meat * B' * scale
+            let mut bm = vec![vec![0.0; p_total]; p_total];
+            for (mi, bread) in breads.iter().enumerate() {
+                let off = offsets[mi];
+                let dim = bread.len();
+                for a in 0..dim {
+                    for j in 0..p_total {
+                        let mut sum = 0.0;
+                        for c in 0..dim {
+                            sum += bread[a][c] * meat[off + c][j];
+                        }
+                        bm[off + a][j] = sum;
                     }
                 }
             }
-            for a in 0..p_total {
-                for b in 0..a {
-                    m[a][b] = m[b][a];
+            let mut v = vec![vec![0.0; p_total]; p_total];
+            for (mj, bread) in breads.iter().enumerate() {
+                let off = offsets[mj];
+                let dim = bread.len();
+                for i in 0..p_total {
+                    for b in 0..dim {
+                        let mut sum = 0.0;
+                        for c in 0..dim {
+                            sum += bm[i][off + c] * bread[b][c];
+                        }
+                        v[i][off + b] = scale * sum;
+                    }
                 }
             }
-            (m, (n_union as f64) / ((n_union.saturating_sub(1)).max(1) as f64), None)
+            (v, nc)
         };
-
-        // Block-diagonal bread B * meat * B' * scale
-        let mut bm = vec![vec![0.0; p_total]; p_total];
-        for (mi, bread) in breads.iter().enumerate() {
-            let off = offsets[mi];
-            let dim = bread.len();
-            for a in 0..dim {
-                for j in 0..p_total {
-                    let mut sum = 0.0;
-                    for c in 0..dim {
-                        sum += bread[a][c] * meat[off + c][j];
-                    }
-                    bm[off + a][j] = sum;
-                }
-            }
-        }
-        let mut vcov = vec![vec![0.0; p_total]; p_total];
-        for (mj, bread) in breads.iter().enumerate() {
-            let off = offsets[mj];
-            let dim = bread.len();
-            for i in 0..p_total {
-                for b in 0..dim {
-                    let mut sum = 0.0;
-                    for c in 0..dim {
-                        sum += bm[i][off + c] * bread[b][c];
-                    }
-                    vcov[i][off + b] = scale * sum;
-                }
-            }
-        }
         for i in 0..p_total {
             for j in 0..i {
                 let avg = 0.5 * (vcov[i][j] + vcov[j][i]);
@@ -5732,7 +5961,14 @@ impl Interpreter {
         self.e_results.insert("names".to_string(), Cell::String(model_names.join(" ")));
         self.e_results.insert("properties".to_string(), Cell::String("b V".to_string()));
         self.e_results.insert("vcetype".to_string(), Cell::String("Robust".to_string()));
-        if let Some(ref cvar) = cluster_var {
+        if use_svy {
+            self.e_results.insert("prefix".to_string(), Cell::String("svy".to_string()));
+            self.e_results.insert("vce".to_string(), Cell::String("linearized".to_string()));
+            self.e_results.insert("vcetype".to_string(), Cell::String("Linearized".to_string()));
+            if let Some(df) = svy_df_r {
+                self.e_results.insert("df_r".to_string(), Cell::Number(df));
+            }
+        } else if let Some(ref cvar) = cluster_var {
             self.e_results.insert("vce".to_string(), Cell::String("cluster".to_string()));
             self.e_results.insert("clustvar".to_string(), Cell::String(cvar.clone()));
             if let Some(g) = n_clust_opt {
@@ -5801,7 +6037,7 @@ impl Interpreter {
             sample_mask: union_mask,
             n_obs: n_union,
             df_m: p_total,
-            df_r: 0,
+            df_r: svy_df_r.map(|d| d.round() as usize).unwrap_or(0),
             df_a: None,
             absvar: None,
             mss: 0.0,
