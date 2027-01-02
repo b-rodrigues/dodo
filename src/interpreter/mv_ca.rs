@@ -13,12 +13,16 @@ use crate::mv::*;
 use crate::output::{print, println};
 use crate::regression::chi2_sf;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct CaFit {
     pub row_names: Vec<String>,
     pub col_names: Vec<String>,
     pub rowvar: String,
     pub colvar: String,
+    #[serde(default)]
+    pub row_src_cols: Vec<String>,
+    #[serde(default)]
+    pub col_src_cols: Vec<String>,
     pub n: usize,
     pub total: f64,
     pub table: Mat,
@@ -57,14 +61,14 @@ pub(super) struct CaFit {
     pub sample_mask: Vec<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct McaVarSpec {
     pub name: String,
     pub cols: Vec<usize>,
     pub crossed: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct McaFit {
     pub names: Vec<String>,
     pub var_specs: Vec<McaVarSpec>,
@@ -311,7 +315,7 @@ fn table_from_dataset(
     qualifiers: &Qualifiers,
     weight: Option<&(WeightKind, String)>,
     missing: bool,
-) -> Result<(Vec<String>, Vec<String>, Mat, String, String, Vec<bool>), String> {
+) -> Result<(Vec<String>, Vec<String>, Mat, String, String, Vec<String>, Vec<String>, Vec<bool>), String> {
     let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(2000, "no data in memory"))?;
     let toks: Vec<String> = split_spec_tokens(spec);
     if toks.len() < 2 {
@@ -369,13 +373,11 @@ fn table_from_dataset(
             table[i][j] = counts.get(&(rk.clone(), ck.clone())).copied().unwrap_or(0.0);
         }
     }
-    let rowvar = row_new.unwrap_or_else(|| {
-        row_vars.iter().map(|&c| ds.variables[c].name.clone()).collect::<Vec<_>>().join(" ")
-    });
-    let colvar = col_new.unwrap_or_else(|| {
-        col_vars.iter().map(|&c| ds.variables[c].name.clone()).collect::<Vec<_>>().join(" ")
-    });
-    Ok((rkeys, ckeys, table, rowvar, colvar, used))
+    let row_src_cols: Vec<String> = row_vars.iter().map(|&c| ds.variables[c].name.clone()).collect();
+    let col_src_cols: Vec<String> = col_vars.iter().map(|&c| ds.variables[c].name.clone()).collect();
+    let rowvar = row_new.unwrap_or_else(|| row_src_cols.join(" "));
+    let colvar = col_new.unwrap_or_else(|| col_src_cols.join(" "));
+    Ok((rkeys, ckeys, table, rowvar, colvar, row_src_cols, col_src_cols, used))
 }
 
 fn numeric_or_string_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -580,6 +582,8 @@ fn compute_ca_from_table(
         col_names,
         rowvar: String::new(),
         colvar: String::new(),
+        row_src_cols: Vec::new(),
+        col_src_cols: Vec::new(),
         n: total.round() as usize,
         total,
         table: table.to_vec(),
@@ -642,20 +646,26 @@ fn project_supp_rows(interp: &Interpreter, fit: &mut CaFit, matname: &str) -> Re
             return Err(rc_err(198, "supplementary row must be nonnegative with positive sum"));
         }
         masses.push(rsum / fit.total);
-        let mut tot2 = 0.0;
+        // Full chi-squared distance squared from supplementary row profile to active column centroid.
+        let d2_full: f64 = (0..nc)
+            .map(|j| {
+                let p = row[j] / rsum;
+                let diff = p - fit.col_mass[j];
+                diff * diff / fit.col_mass[j].max(1e-30)
+            })
+            .sum();
         for k in 0..maxdim {
             let mut pr = 0.0;
             for j in 0..nc {
                 pr += (row[j] / rsum) * fit.std_c[j][k];
             }
             pr_all[i][k] = pr;
-            tot2 += pr * pr;
         }
         for k in 0..fit.dim {
             let (sr, _) = ca_scale_pair(&fit.norm, fit.sing[k]);
             let std_val = if fit.sing[k] > 0.0 { pr_all[i][k] / fit.sing[k] } else { 0.0 };
             norm_c[i][k] = std_val * sr;
-            sqcorr[i][k] = if tot2 > 0.0 { pr_all[i][k] * pr_all[i][k] / tot2 } else { 0.0 };
+            sqcorr[i][k] = if d2_full > 0.0 { pr_all[i][k] * pr_all[i][k] / d2_full } else { 0.0 };
         }
     }
     fit.supp_row_names = rnames;
@@ -689,20 +699,26 @@ fn project_supp_cols(interp: &Interpreter, fit: &mut CaFit, matname: &str) -> Re
             return Err(rc_err(198, "supplementary column must be nonnegative with positive sum"));
         }
         masses.push(csum / fit.total);
-        let mut tot2 = 0.0;
+        // Full chi-squared distance squared from supplementary column profile to active row centroid.
+        let d2_full: f64 = (0..nr)
+            .map(|i| {
+                let p = raw[i][j] / csum;
+                let diff = p - fit.row_mass[i];
+                diff * diff / fit.row_mass[i].max(1e-30)
+            })
+            .sum();
         for k in 0..maxdim {
             let mut pr = 0.0;
             for i in 0..nr {
                 pr += (raw[i][j] / csum) * fit.std_r[i][k];
             }
             pr_all[j][k] = pr;
-            tot2 += pr * pr;
         }
         for k in 0..fit.dim {
             let (_, sc) = ca_scale_pair(&fit.norm, fit.sing[k]);
             let std_val = if fit.sing[k] > 0.0 { pr_all[j][k] / fit.sing[k] } else { 0.0 };
             norm_c[j][k] = std_val * sc;
-            sqcorr[j][k] = if tot2 > 0.0 { pr_all[j][k] * pr_all[j][k] / tot2 } else { 0.0 };
+            sqcorr[j][k] = if d2_full > 0.0 { pr_all[j][k] * pr_all[j][k] / d2_full } else { 0.0 };
         }
     }
     fit.supp_col_names = cnames;
@@ -897,11 +913,13 @@ pub(super) fn exec_ca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) -> 
         return Ok(());
     }
     let _ = opts.compact;
-    let (rkeys, ckeys, table, rowvar, colvar, used) =
+    let (rkeys, ckeys, table, rowvar, colvar, row_src_cols, col_src_cols, used) =
         table_from_dataset(interp, &spec, &qualifiers, weight.as_ref(), opts.missing)?;
     let mut fit = compute_ca_from_table(&table, opts.dim, &opts.norm, rkeys, ckeys)?;
     fit.rowvar = rowvar;
     fit.colvar = colvar;
+    fit.row_src_cols = row_src_cols;
+    fit.col_src_cols = col_src_cols;
     fit.rowname_opt = opts.rowname;
     fit.colname_opt = opts.colname;
     fit.from_matrix = false;
@@ -1265,58 +1283,56 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
             }
         }
         let _ = converged;
-        // Compute off-diagonal block inertia matrix (q x q) from original Burt matrix
-        let mut sub_in = zeros(q, q);
-        let mut off_tot = 0.0;
-        for v1 in 0..q {
-            for v2 in 0..q {
-                if v1 == v2 {
-                    continue;
-                }
-                let mut block = 0.0;
-                for &h in &var_cats[v1] {
-                    for &k in &var_cats[v2] {
-                        let p_hk = burt[h][k] / total_b;
-                        let e_hk = cur_c[h] * cur_c[k];
-                        block += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
-                    }
-                }
-                sub_in[v1][v2] = block / ((q * (q - 1)) as f64 / (q as f64 * q as f64));
-                off_tot += block;
-            }
-        }
-        // In JCA, total inertia is the average off-diagonal Burt inertia (sum over off-diag blocks)
+        // Compute subinertia matrix (q x q) from converged modified Burt matrix b_cur,
+        // INCLUDING diagonal blocks (v1 == v2) per Greenacre (2006) & Stata 19 `estat subinertia`.
         let jca_scale = (q as f64) / ((q - 1) as f64);
-        let mut raw_off = 0.0;
-        for h in 0..n_cats {
-            for k in 0..n_cats {
-                if cat_var[h] != cat_var[k] {
-                    let p_hk = burt[h][k] / total_b;
-                    let e_hk = mass[h] * mass[k];
-                    raw_off += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
-                }
-            }
-        }
-        total_inertia = jca_scale * raw_off;
-        // Rescale subinertia entries so off-diagonal sum equals total_inertia
         let mut sub_m = zeros(q, q);
+        let mut raw_off = 0.0;
         for v1 in 0..q {
             for v2 in 0..q {
-                if v1 == v2 {
-                    continue;
-                }
                 let mut blk = 0.0;
                 for &h in &var_cats[v1] {
                     for &k in &var_cats[v2] {
-                        let p_hk = burt[h][k] / total_b;
-                        let e_hk = mass[h] * mass[k];
-                        blk += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
+                        let p_hk = b_cur[h][k] / total_b;
+                        let e_hk = cur_c[h] * cur_c[k];
+                        let d_hk = (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
+                        blk += d_hk;
+                        if v1 != v2 {
+                            raw_off += d_hk;
+                        }
                     }
                 }
-                sub_m[v1][v2] = jca_scale * blk;
+                sub_m[v1][v2] = blk / ((q * q) as f64) * jca_scale * (q as f64);
             }
         }
-        let _ = (off_tot, sub_in);
+        // Rescale off-diagonal total to Greenacre's JCA inertia while preserving block ratios.
+        let _ = raw_off;
+        let off_raw_orig: f64 = {
+            let mut s = 0.0;
+            for h in 0..n_cats {
+                for k in 0..n_cats {
+                    if cat_var[h] != cat_var[k] {
+                        let p_hk = burt[h][k] / total_b;
+                        let e_hk = mass[h] * mass[k];
+                        s += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
+                    }
+                }
+            }
+            s
+        };
+        total_inertia = jca_scale * off_raw_orig;
+        let mut sub_sum = 0.0;
+        for v1 in 0..q {
+            for v2 in 0..q {
+                sub_sum += sub_m[v1][v2];
+            }
+        }
+        let scale_sub = if sub_sum > 0.0 { total_inertia / sub_sum } else { 1.0 };
+        for v1 in 0..q {
+            for v2 in 0..q {
+                sub_m[v1][v2] *= scale_sub;
+            }
+        }
         subinertia = Some(sub_m);
         // Principal inertias for JCA are phi_t^2 (for the f fitted axes)
         phi = cur_phi;
@@ -1587,19 +1603,33 @@ pub(super) fn exec_ca_predict(interp: &mut Interpreter, rest: &str) -> Result<()
     }
     let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(2000, "no data in memory"))?;
     let mask = interp.selected_mask(ds, &qualifiers)?;
-    let rowvar = fit.rowvar.split_whitespace().next().unwrap_or("").to_string();
-    let colvar = fit.colvar.split_whitespace().next().unwrap_or("").to_string();
+    let r_src_names: Vec<String> = if !fit.row_src_cols.is_empty() {
+        fit.row_src_cols.clone()
+    } else {
+        fit.rowvar.split_whitespace().map(|s| s.to_string()).collect()
+    };
+    let c_src_names: Vec<String> = if !fit.col_src_cols.is_empty() {
+        fit.col_src_cols.clone()
+    } else {
+        fit.colvar.split_whitespace().map(|s| s.to_string()).collect()
+    };
+    let r_src_cols: Vec<usize> = r_src_names.iter().map(|n| ds.column_index(n)).collect::<Result<_, _>>()?;
+    let c_src_cols: Vec<usize> = c_src_names.iter().map(|n| ds.column_index(n)).collect::<Result<_, _>>()?;
+    let row_key_of = |r: usize| -> Option<String> {
+        row_spec_key(ds, r, &r_src_cols, r_src_cols.len() > 1, false)
+    };
+    let col_key_of = |r: usize| -> Option<String> {
+        row_spec_key(ds, r, &c_src_cols, c_src_cols.len() > 1, false)
+    };
 
     if kind == "fit" {
-        let rcol = ds.column_index(&rowvar)?;
-        let ccol = ds.column_index(&colvar)?;
         let mut vals = vec![Cell::Missing; ds.row_count()];
         for r in 0..ds.row_count() {
             if !mask[r] {
                 continue;
             }
-            let Some(rk) = cell_key(&ds.rows[r][rcol], false) else { continue; };
-            let Some(ck) = cell_key(&ds.rows[r][ccol], false) else { continue; };
+            let Some(rk) = row_key_of(r) else { continue; };
+            let Some(ck) = col_key_of(r) else { continue; };
             if let (Some(ri), Some(ci)) = (
                 fit.row_names.iter().position(|x| x == &rk),
                 fit.col_names.iter().position(|x| x == &ck),
@@ -1617,18 +1647,17 @@ pub(super) fn exec_ca_predict(interp: &mut Interpreter, rest: &str) -> Result<()
         return Ok(());
     }
 
-    let (srcvar, names, coord) = if kind == "col" {
-        (&colvar, &fit.col_names, &fit.col_coord)
+    let (use_cols, names, coord) = if kind == "col" {
+        (&c_src_cols, &fit.col_names, &fit.col_coord)
     } else {
-        (&rowvar, &fit.row_names, &fit.row_coord)
+        (&r_src_cols, &fit.row_names, &fit.row_coord)
     };
-    let col = ds.column_index(srcvar)?;
     let mut cols_out: Vec<Vec<Cell>> = vec![vec![Cell::Missing; ds.row_count()]; newvars.len()];
     for r in 0..ds.row_count() {
         if !mask[r] {
             continue;
         }
-        let Some(key) = cell_key(&ds.rows[r][col], false) else { continue; };
+        let Some(key) = row_spec_key(ds, r, use_cols, use_cols.len() > 1, false) else { continue; };
         if let Some(pos) = names.iter().position(|n| *n == key) {
             for (vi, &d) in dims.iter().enumerate().take(newvars.len()) {
                 cols_out[vi][r] = Cell::Number(coord[pos][d]);

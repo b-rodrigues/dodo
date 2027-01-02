@@ -20706,6 +20706,8 @@ struct SterEntry {
     meta_me: Option<toml::Value>,
     #[serde(default)]
     meta_mv: Option<toml::Value>,
+    #[serde(default)]
+    mv_state: Option<toml::Value>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20782,6 +20784,7 @@ impl SterEntry {
             meta_reg: snap.meta_reg.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             meta_me: snap.meta_me.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             meta_mv: snap.meta_mv.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
+            mv_state: toml::Value::try_from(&snap.mv_state).ok(),
         })
     }
 
@@ -20941,7 +20944,11 @@ impl SterEntry {
             meta_reg,
             meta_me,
             meta_mv,
-            mv_state: crate::interpreter::mv_cmds::MvState::default(),
+            mv_state: self
+                .mv_state
+                .as_ref()
+                .and_then(|v| v.clone().try_into().ok())
+                .unwrap_or_default(),
         }
     }
 }
@@ -25750,6 +25757,69 @@ mod xt_ster_tests {
             reg2.extra_e.get("cmd").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }),
             Some("xtreg")
         );
+    }
+
+    #[test]
+    fn ster_entry_roundtrips_mv_state() {
+        let mut mv_state = crate::interpreter::mv_cmds::MvState::default();
+        mv_state.cluster.order = vec!["c1".to_string()];
+        mv_state.cluster.last = Some("c1".to_string());
+        mv_state.cluster.analyses.insert(
+            "c1".to_string(),
+            crate::interpreter::mv_cluster::ClusterAnalysis {
+                name: "c1".to_string(),
+                method: "ward".to_string(),
+                measure: "L2".to_string(),
+                similarity: false,
+                n: 3,
+                obs_indices: vec![0, 1, 2],
+                assign: vec![1, 1, 2],
+                k: 2,
+                merges: vec![(0, 1, 0.5, 2), (2, 3, 1.5, 3)],
+                tree_height: vec![0.5, 1.5],
+                varlist: vec!["x".to_string()],
+                data_rows: vec![vec![1.0], vec![1.5], vec![3.0]],
+                dist: vec![vec![0.0, 0.5, 2.0], vec![0.5, 0.0, 1.5], vec![2.0, 1.5, 0.0]],
+                labelvar: None,
+                notes: vec!["note1".to_string()],
+                sse: 0.125,
+                custom_type: Some("hierarchical".to_string()),
+                tags: std::collections::BTreeMap::new(),
+            },
+        );
+        let snap = StoredEclass {
+            e_results: HashMap::new(),
+            e_matrices: HashMap::new(),
+            b_coefs: None,
+            se_coefs: None,
+            regression: None,
+            e_sample: None,
+            bayes: None,
+            lasso: None,
+            arima: None,
+            capm: None,
+            arch: None,
+            irt: None,
+            fmm: None,
+            choice_model: None,
+            dsge: None,
+            erm: None,
+            me: None,
+            mi_est_cache: None,
+            xt_state: XtEstState::default(),
+            meta_reg: None,
+            meta_me: None,
+            meta_mv: None,
+            mv_state,
+        };
+        let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
+        let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");
+        let ster_parsed: SterEntry = toml::from_str(&ster_toml).expect("parse SterEntry");
+        let snap2 = ster_parsed.to_snapshot();
+        let ana = snap2.mv_state.cluster.analyses.get("c1").expect("cluster c1 restored");
+        assert_eq!(ana.method, "ward");
+        assert_eq!(ana.notes, vec!["note1".to_string()]);
+        assert_eq!(ana.merges.len(), 2);
     }
 }
 

@@ -9,17 +9,27 @@ use crate::output::{print, println};
 use crate::mv::*;
 use crate::matrix::StataMatrix;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct MvState {
+    #[serde(default)]
     pub(super) last_factor_fit: Option<super::mv_factor::FactorFit>,
+    #[serde(default)]
     pub(super) last_pca: Option<super::mv_models::PcaFit>,
+    #[serde(default)]
     pub(super) last_canon: Option<super::mv_models::CanonFit>,
+    #[serde(default)]
     pub(super) last_manova: Option<super::mv_models::ManovaFit>,
+    #[serde(default)]
     pub(super) last_procrustes: Option<super::mv_models::ProcrustesFit>,
+    #[serde(default)]
     pub(super) cluster: super::mv_cluster::ClusterStore,
+    #[serde(default)]
     pub(super) last_ca: Option<super::mv_ca::CaFit>,
+    #[serde(default)]
     pub(super) last_mca: Option<super::mv_ca::McaFit>,
+    #[serde(default)]
     pub(super) last_mds: Option<super::mv_mds::MdsFit>,
+    #[serde(default)]
     pub(super) last_discrim: Option<super::mv_discrim::DiscrimFit>,
 }
 
@@ -2181,15 +2191,15 @@ pub(super) fn covariance_to_corr(cov: &[Vec<f64>]) -> Mat {
     r
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct QuartetStat {
-    pub name: &'static str,
+    pub name: String,
     pub stat: f64,
     pub df1: f64,
     pub df2: f64,
     pub f: f64,
     pub p: f64,
-    pub kind: &'static str,
+    pub kind: String,
 }
 
 /// Compute Wilks, Pillai, Lawley-Hotelling, and Roy statistics and their
@@ -2262,10 +2272,10 @@ pub(super) fn manova_quartet(h: &Mat, e: &Mat, p: f64, df_h: f64, df_e: f64) -> 
     };
     let p_r = f_sf(f_r, df1_r, df2_r);
     let stats = vec![
-        QuartetStat { name: "W", stat: wilks, df1: df1_w, df2: df2_w, f: f_w, p: p_w, kind: kind_w },
-        QuartetStat { name: "P", stat: pillai, df1: df1_p, df2: df2_p, f: f_p, p: p_p, kind: kind_p },
-        QuartetStat { name: "L", stat: lh, df1: df1_l, df2: df2_l, f: f_l, p: p_l, kind: kind_l },
-        QuartetStat { name: "R", stat: roy, df1: df1_r, df2: df2_r, f: f_r, p: p_r, kind: kind_r },
+        QuartetStat { name: "W".into(), stat: wilks, df1: df1_w, df2: df2_w, f: f_w, p: p_w, kind: kind_w.into() },
+        QuartetStat { name: "P".into(), stat: pillai, df1: df1_p, df2: df2_p, f: f_p, p: p_p, kind: kind_p.into() },
+        QuartetStat { name: "L".into(), stat: lh, df1: df1_l, df2: df2_l, f: f_l, p: p_l, kind: kind_l.into() },
+        QuartetStat { name: "R".into(), stat: roy, df1: df1_r, df2: df2_r, f: f_r, p: p_r, kind: kind_r.into() },
     ];
     (lambdas, stats)
 }
@@ -2280,9 +2290,9 @@ pub(super) fn print_quartet_lines(stats: &[QuartetStat], indent: usize) {
     for s in stats {
         let label = names
             .iter()
-            .find(|(k, _)| *k == s.name)
+            .find(|(k, _)| *k == s.name.as_str())
             .map(|(_, l)| *l)
-            .unwrap_or(s.name);
+            .unwrap_or(s.name.as_str());
         println!(
             "{}{:<22} {:>9.4} {:>6.1} {:>9.1} {:>11.2} {:>7.4} {}",
             " ".repeat(indent),
@@ -2301,7 +2311,7 @@ impl Interpreter {
     pub(super) fn store_quartet_r(&mut self, stats: &[QuartetStat]) {
         self.r_results.clear();
         for s in stats {
-            let key = match s.name {
+            let key = match s.name.as_str() {
                 "W" => "F",
                 "P" => "F_P",
                 "L" => "F_L",
@@ -2790,19 +2800,52 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
         }
         "biplot" => {
             let (var_part, qualifiers) = split_qualifiers(main)?;
-            let (names, rows, _used, _ds_n) = complete_matrix(interp, &var_part, &qualifiers)?;
+            let (names, rows, used, _ds_n) = complete_matrix(interp, &var_part, &qualifiers)?;
             let n = rows.len();
             let p = names.len();
             if n < 2 || p < 2 {
                 return Err(rc_err(2001, "biplot requires at least 2 observations and 2 variables"));
             }
             let use_std = opt_low.contains("std");
-            let mut alpha = 0.5_f64;
+            let use_mahal = opt_low.contains("mahal");
+            let show_table = opt_low.contains("table");
+            let xneg = opt_low.contains("xneg");
+            let yneg = opt_low.contains("yneg");
+            let negcol = opt_low.contains("negcol");
+            let mut alpha = if use_mahal { 0.0_f64 } else { 0.5_f64 };
+            let mut stretch = 1.0_f64;
+            let mut rowlabel_var: Option<String> = None;
+            let mut gen_vars: Vec<String> = Vec::new();
             for opt in split_option_tokens(options) {
                 if let Some(a) = parse_paren_option(&opt, &["alpha"]) {
-                    if let Ok(v) = a.trim().parse::<f64>() { alpha = v.clamp(0.0, 1.0); }
+                    if !use_mahal {
+                        if let Ok(v) = a.trim().parse::<f64>() { alpha = v.clamp(0.0, 1.0); }
+                    }
+                } else if let Some(sv) = parse_paren_option(&opt, &["stretch", "stret"]) {
+                    if let Ok(v) = sv.trim().parse::<f64>() { stretch = v; }
+                } else if let Some(lv) = parse_paren_option(&opt, &["rowlabel", "rowl"]) {
+                    rowlabel_var = Some(lv.trim().to_string());
+                } else if let Some(gv) = parse_paren_option(&opt, &["generate", "gen"]) {
+                    gen_vars = split_names(&gv);
                 }
             }
+            let row_labels: Vec<String> = if let (Some(ds), Some(lv)) = (interp.dataset.as_ref(), rowlabel_var.as_deref()) {
+                if let Ok(col) = ds.column_index(lv) {
+                    used.iter()
+                        .enumerate()
+                        .filter(|(_, &u)| u)
+                        .map(|(r, _)| match ds.rows[r].get(col) {
+                            Some(Cell::String(s)) => s.trim().to_string(),
+                            Some(Cell::Number(v)) => format!("{v}"),
+                            _ => format!("{}", r + 1),
+                        })
+                        .collect()
+                } else {
+                    (1..=n).map(|i| format!("{i}")).collect()
+                }
+            } else {
+                (1..=n).map(|i| format!("{i}")).collect()
+            };
             let (means, cov) = moment_mean_cov(&rows);
             let sds: Vec<f64> = (0..p).map(|j| cov[j][j].max(0.0).sqrt()).collect();
             let mut xmat = zeros(n, p);
@@ -2822,28 +2865,87 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
             let i1 = d1.min(k.saturating_sub(1));
             let i2 = d2.min(k.saturating_sub(1));
             let total_s2: f64 = s.iter().map(|v| v * v).sum::<f64>().max(1e-30);
-            let rho = (s[i1] * s[i1] + s[i2] * s[i2]) / total_s2;
+            let rho1 = (s[i1] * s[i1]) / total_s2;
+            let rho2 = (s[i2] * s[i2]) / total_s2;
+            let rho = rho1 + rho2;
             let norow = opt_low.contains("norow");
             let nocol = opt_low.contains("nocol");
+            let sx = if xneg { -1.0 } else { 1.0 };
+            let sy = if yneg { -1.0 } else { 1.0 };
+            let m_scale = if use_mahal { ((n - 1) as f64).sqrt() } else { 1.0 };
+            let su1 = s[i1].powf(alpha) * m_scale;
+            let su2 = s[i2].powf(alpha) * m_scale;
+            let sv1 = s[i1].powf(1.0 - alpha) / m_scale;
+            let sv2 = s[i2].powf(1.0 - alpha) / m_scale;
+            let mut u_mat = zeros(n, 2);
+            let mut v_mat = zeros(p, 2);
+            let mut vs_mat = zeros(p, 2);
             let mut pts = Vec::new();
-            if !norow {
-                let s1 = s[i1].powf(alpha);
-                let s2 = s[i2].powf(alpha);
-                for i in 0..n {
-                    pts.push((u[i][i1] * s1, u[i][i2] * s2, format!("{}", i + 1), 0));
+            for i in 0..n {
+                let ux = sx * u[i][i1] * su1;
+                let uy = sy * u[i][i2] * su2;
+                u_mat[i][0] = ux;
+                u_mat[i][1] = uy;
+                if !norow {
+                    pts.push((ux, uy, row_labels[i].clone(), 0));
                 }
             }
             let mut arrows = Vec::new();
-            if !nocol {
-                let s1 = s[i1].powf(1.0 - alpha);
-                let s2 = s[i2].powf(1.0 - alpha);
-                for j in 0..p {
-                    arrows.push((v[j][i1] * s1, v[j][i2] * s2, names[j].clone()));
+            for j in 0..p {
+                let vx = sx * v[j][i1] * sv1;
+                let vy = sy * v[j][i2] * sv2;
+                v_mat[j][0] = vx;
+                v_mat[j][1] = vy;
+                vs_mat[j][0] = vx * stretch;
+                vs_mat[j][1] = vy * stretch;
+                if !nocol {
+                    arrows.push((vx * stretch, vy * stretch, names[j].clone()));
+                    if negcol {
+                        arrows.push((-vx * stretch, -vy * stretch, format!("-{}", names[j])));
+                    }
                 }
             }
+            if gen_vars.len() >= 2 {
+                let nrows = interp.dataset.as_ref().map_or(0, |d| d.row_count());
+                let mut gx = vec![Cell::Missing; nrows];
+                let mut gy = vec![Cell::Missing; nrows];
+                let mut pos = 0usize;
+                for (r, &is_u) in used.iter().enumerate() {
+                    if is_u && pos < n {
+                        gx[r] = Cell::Number(u_mat[pos][0]);
+                        gy[r] = Cell::Number(u_mat[pos][1]);
+                        pos += 1;
+                    }
+                }
+                put_variable(interp, &gen_vars[0], VariableType::Float, gx)?;
+                put_variable(interp, &gen_vars[1], VariableType::Float, gy)?;
+            }
+            if show_table && !quiet {
+                println!("Biplot coordinates (N = {n}, alpha = {alpha:.4}, stretch = {stretch:.4})");
+                println!("  Explained variance: dim{} = {:.4}, dim{} = {:.4}, total = {:.4}", i1 + 1, rho1, i2 + 1, rho2, rho);
+                println!("Variables:");
+                for j in 0..p {
+                    println!("  {:>16}  {:>10.4}  {:>10.4}", names[j], v_mat[j][0], v_mat[j][1]);
+                }
+            }
+            interp.r_results.insert("rho1".into(), Cell::Number(rho1));
+            interp.r_results.insert("rho2".into(), Cell::Number(rho2));
             interp.r_results.insert("rho".into(), Cell::Number(rho));
             interp.r_results.insert("alpha".into(), Cell::Number(alpha));
             interp.r_results.insert("N".into(), Cell::Number(n as f64));
+            let dnames = vec![format!("dim{}", i1 + 1), format!("dim{}", i2 + 1)];
+            let mut u_sm = to_stata_matrix(n, 2, &u_mat);
+            u_sm.row_names = row_labels;
+            u_sm.col_names = dnames.clone();
+            let mut v_sm = to_stata_matrix(p, 2, &v_mat);
+            v_sm.row_names = names.clone();
+            v_sm.col_names = dnames.clone();
+            let mut vs_sm = to_stata_matrix(p, 2, &vs_mat);
+            vs_sm.row_names = names.clone();
+            vs_sm.col_names = dnames;
+            interp.r_matrices.insert("U".into(), u_sm);
+            interp.r_matrices.insert("V".into(), v_sm);
+            interp.r_matrices.insert("Vstretch".into(), vs_sm);
             let title = opt_title(options, "Biplot");
             crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", i1 + 1), &format!("Dimension {}", i2 + 1), &pts, &arrows, 25, true)
         }
@@ -3485,6 +3587,10 @@ pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         if let Some(ref mut pf) = interp.mv_state.last_pca {
             pf.rot_l = None;
             pf.rot_t = None;
+            pf.rot_ev = None;
+            pf.rot_phi = None;
+            pf.rot_label = None;
+            pf.rot_class = None;
         }
         if !quiet {
             println!("(rotation cleared)");
@@ -3493,9 +3599,42 @@ pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     }
     let k = fac_opt.unwrap_or(k_full).min(k_full).max(1);
     let a: Mat = (0..p).map(|i| (0..k).map(|j| a_full[i][j]).collect()).collect();
-    let (at, t, phi, _fval, _iter) = gp_rotate(&a, &crit, oblique, kaiser, 1000)?;
+    let (mut at, mut t, mut phi, _fval, _iter) = gp_rotate(&a, &crit, oblique, kaiser, 1000)?;
     let class_str = if oblique { "oblique" } else { "orthogonal" };
     let crit_name = crit.name();
+    // Explained variance per rotated factor/component.
+    // For PCA, e(L) holds unit-norm eigenvectors, so rotated component variances are diag(L_r' C L_r),
+    // sorted in decreasing order per Stata 19 [MV] pca postestimation.
+    let mut ev_rot = vec![0.0; k];
+    if cmd == "pca" {
+        let c_mat = interp
+            .mv_state
+            .last_pca
+            .as_ref()
+            .filter(|pf| pf.corr_cov.len() == p)
+            .map(|pf| pf.corr_cov.clone())
+            .or_else(|| interp.e_matrices.get("C").map(stata_to_mat))
+            .unwrap_or_else(|| eye(p));
+        let lcl = matmul(&matmul(&transpose(&at), &c_mat), &at);
+        for j in 0..k {
+            ev_rot[j] = lcl[j][j];
+        }
+        // Sort rotated components in decreasing order of variance.
+        let mut order: Vec<usize> = (0..k).collect();
+        order.sort_by(|&i, &j| ev_rot[j].total_cmp(&ev_rot[i]));
+        let at_s: Mat = (0..p).map(|r| order.iter().map(|&c| at[r][c]).collect()).collect();
+        let t_s: Mat = (0..k).map(|r| order.iter().map(|&c| t[r][c]).collect()).collect();
+        let phi_s: Mat = order.iter().map(|&r| order.iter().map(|&c| phi[r][c]).collect()).collect();
+        let ev_s: Vec<f64> = order.iter().map(|&c| ev_rot[c]).collect();
+        at = at_s;
+        t = t_s;
+        phi = phi_s;
+        ev_rot = ev_s;
+    } else {
+        for j in 0..k {
+            ev_rot[j] = (0..p).map(|i| at[i][j] * at[i][j]).sum();
+        }
+    }
     let cnames: Vec<String> = (1..=k)
         .map(|j| {
             unrot_sm
@@ -3519,12 +3658,7 @@ pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     let mut phi_mat = to_stata_matrix(k, k, &phi);
     phi_mat.row_names = cnames.clone();
     phi_mat.col_names = cnames.clone();
-    // Explained variance per rotated factor/component
-    let mut ev_rot = vec![0.0; k];
-    for j in 0..k {
-        ev_rot[j] = (0..p).map(|i| at[i][j] * at[i][j]).sum();
-    }
-    let mut ev_mat = StataMatrix::new(1, k, ev_rot);
+    let mut ev_mat = StataMatrix::new(1, k, ev_rot.clone());
     ev_mat.col_names = cnames.clone();
 
     // Store in Stata 19 `e(r_*)` matrices/macros (preserving unrotated `e(L)`!).
@@ -3540,7 +3674,7 @@ pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         "r_normalization".to_string(),
         Cell::String(if kaiser { "kaiser" } else { "none" }.to_string()),
     );
-    // Update active MV state so predict/estat use rotated loadings.
+    // Update active MV state so predict/estat/replay use rotated loadings.
     if cmd == "factor" {
         if let Some(ref mut ff) = interp.mv_state.last_factor_fit {
             ff.rot_l = Some(at.clone());
@@ -3553,9 +3687,32 @@ pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         if let Some(ref mut pf) = interp.mv_state.last_pca {
             pf.rot_l = Some(at.clone());
             pf.rot_t = Some(t.clone());
+            pf.rot_ev = Some(ev_rot.clone());
+            pf.rot_phi = Some(phi);
+            pf.rot_label = Some(format!(
+                "{class_str} {crit_name} ({})",
+                if kaiser { "Kaiser on" } else { "Kaiser off" }
+            ));
+            pf.rot_class = Some(class_str.to_string());
         }
     }
     if !quiet {
+        if cmd == "pca" {
+            let trace = interp.mv_state.last_pca.as_ref().map(|pf| pf.trace).unwrap_or(1.0);
+            println!(
+                "Principal components ({class_str} {crit_name}, {})",
+                if kaiser { "Kaiser on" } else { "Kaiser off" }
+            );
+            println!("      Component        Variance     Difference           Proportion    Cumulative");
+            let mut cum = 0.0;
+            for j in 0..k {
+                let diff = if j + 1 < k { format!("{:.6}", ev_rot[j] - ev_rot[j + 1]) } else { ".".to_string() };
+                let prop = if trace > 0.0 { ev_rot[j] / trace } else { 0.0 };
+                cum += prop;
+                println!("      {:>9}      {:>10.5}     {:>10}           {:>9.4}     {:>9.4}", cnames[j], ev_rot[j], diff, prop, cum);
+            }
+            println!();
+        }
         println!(
             "Rotated {} ({class_str} {crit_name}{})",
             if cmd == "pca" { "components" } else { "factor loadings (pattern matrix)" },

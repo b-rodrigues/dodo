@@ -176,3 +176,131 @@ test_that("MV R oracle: MCA/JCA, MDS, cluster stop, discrim, and SVG guards", {
   expect_manual_num_approx(res, "CAN_EV1", 32.191929, tol = 1e-3)
   expect_manual_num_approx(res, "CAN_EV2", 0.285391, tol = 1e-3)
 })
+
+test_that("MV R oracle: review regression checks (MANOVA Type III, PCA rotate/oblique, MDS stress-1, factor sres, cluster s(), CA/MCA, QDA/kNN, biplot, ster)", {
+  res <- run_manual_example(
+    c(
+      # 1. Multi-factor MANOVA Type III on jaw.dta + non-testable check + mvreg, corr
+      "use \"jaw.dta\", clear",
+      "manova y1 y2 y3 = gender fracture gender#fracture",
+      "matrix SG = e(stat_1)",
+      "matrix SF = e(stat_2)",
+      "matrix SI = e(stat_3)",
+      "di \"JAW_GW=\" SG[1,1] \" JAW_FW=\" SF[1,1] \" JAW_IW=\" SI[1,1]",
+      "matrix BAD = (1,0,0,0,0,0,0,0,0,0,0,0)",
+      "capture manovatest, test(BAD)",
+      "di \"BAD_RC=\" _rc",
+      "mvreg, corr notable",
+      # 2. PCA + rotate variance + replay + oblique predict + weights
+      "use \"audiometric.dta\", clear",
+      "pca lft* rght*, comp(4)",
+      "rotate",
+      "matrix REV = e(r_Ev)",
+      "di \"REV1=\" REV[1,1] \" REV2=\" REV[1,2] \" REV3=\" REV[1,3] \" REV4=\" REV[1,4]",
+      "pca",
+      "pca, norotated",
+      "rotate, oblimin oblique",
+      "predict double of1 of2 of3 of4 of5 of6 of7 of8, fit",
+      "predict double or1 or2 or3 or4 or5 or6 or7 or8, residual",
+      "predict double os1 os2 os3 os4 os5 os6 os7 os8, rstandard",
+      "summarize os1",
+      "di \"OS1_SD=\" r(sd)",
+      "gen int wt = 2",
+      "pca lft* rght* [fw=wt], comp(2)",
+      "di \"W_N=\" e(N)",
+      # 3. Modern MDS Kruskal stress-1 radial scaling
+      "use \"auto.dta\", clear",
+      "mds price mpg weight length in 1/12, id(make) method(modern) loss(stress) noplot",
+      "di \"MDS_ST=\" e(critval)",
+      # 4. Factor ML + estat residuals, sres
+      "use \"bg2.dta\", clear",
+      "factor bg2cost1-bg2cost6, ml factors(2)",
+      "estat residuals, sres",
+      "matrix SR = r(sres)",
+      "di \"SR12=\" SR[1,2]",
+      # 5. Cluster parsedistance s(), set/delete/note drop in, bare L1/L(1.5), kmeans Jaccard
+      "cluster parsedistance L(1.5)",
+      "di \"SDIST=\" s(dist) \" SDARG=\" s(darg) \" SDTYPE=\" s(dtype)",
+      "cluster parsedistance Jaccard",
+      "di \"SBIN=\" s(binary)",
+      "use \"auto.dta\", clear",
+      "cluster kmeans foreign in 1/15, k(2) measure(Jaccard) name(kj)",
+      "cluster set kj, method(custom_m) note(first note) note(second note) note(third note)",
+      "cluster note drop kj in 2/2",
+      "cluster query kj",
+      "di \"KN1=\" r(note1) \" KN2=\" r(note2)",
+      "cluster delete kj, method",
+      "cluster query kj",
+      "di \"KMETH=\" r(method)",
+      # 6. MCA JCA estat subinertia diagonal (Greenacre 2006)
+      "use \"issp93.dta\", clear",
+      "mca A-D, method(joint)",
+      "estat subinertia",
+      "matrix SUB = r(inertia_sub)",
+      "di \"SUB11=\" SUB[1,1] \" SUB22=\" SUB[2,2] \" SUB33=\" SUB[3,3] \" SUB44=\" SUB[4,4]",
+      # 7. QDA grdistances generalized + errorrate pp + biplot options
+      "use \"iris.dta\", clear",
+      "discrim qda sep* pet*, group(iris)",
+      "estat grdistances, generalized",
+      "matrix QG = r(G)",
+      "di \"QG11=\" QG[1,1] \" QG12=\" QG[1,2] \" QG21=\" QG[2,1]",
+      "estat errorrate, pp",
+      "matrix EP = r(erate_est)",
+      "di \"EP_TOT=\" EP[1,4]",
+      "biplot sep* pet* in 1/30, mahalanobis table stretch(2) xnegate ynegate negcol saving(\"bip.svg\", replace)",
+      "matrix BV = r(V)",
+      "matrix BVS = r(Vstretch)",
+      "di \"BSTR=\" BVS[1,1]/BV[1,1]",
+      # 8. .ster persistence round-trip
+      "estimates store qda_est",
+      "estimates save \"qda_test.ster\", replace",
+      "estimates clear",
+      "estimates use \"qda_test.ster\"",
+      "di \"STER_CMD=\" e(cmd)"
+    ),
+    data = c("jaw", "audiometric", "auto", "bg2", "issp93", "iris")
+  )
+  expect_identical(res$status, 0L, info = res$output)
+
+  # MANOVA jaw.dta Type III Wilks
+  expect_manual_num_approx(res, "JAW_GW", 0.7151, tol = 1e-3)
+  expect_manual_num_approx(res, "JAW_FW", 0.4492, tol = 1e-3)
+  expect_manual_num_approx(res, "JAW_IW", 0.5126, tol = 1e-3)
+  expect_manual_num_approx(res, "BAD_RC", 198, tol = 0)
+
+  # PCA + rotate variances match Stata 19 manual
+  expect_manual_num_approx(res, "REV1", 2.11361, tol = 1e-3)
+  expect_manual_num_approx(res, "REV2", 1.71316, tol = 1e-3)
+  expect_manual_num_approx(res, "REV3", 1.59511, tol = 1e-3)
+  expect_manual_num_approx(res, "REV4", 1.56756, tol = 1e-3)
+  expect_true(is.finite(manual_num(res, "OS1_SD")) && manual_num(res, "OS1_SD") > 0.1)
+  expect_manual_num_approx(res, "W_N", 200, tol = 0)
+
+  # MDS stress-1 finite & reasonable
+  st <- manual_num(res, "MDS_ST")
+  expect_true(is.finite(st) && st >= 0 && st < 0.25)
+
+  # Factor ML sres matrix finite
+  expect_true(is.finite(manual_num(res, "SR12")))
+
+  # Cluster s() & note drop in 2/2
+  expect_match(res$output, "SDIST=L\\s+SDARG=1\\.5\\s+SDTYPE=dissimilarity")
+  expect_match(res$output, "SBIN=binary")
+  expect_match(res$output, "KN1=first note\\s+KN2=third note")
+
+  # JCA subinertia diagonal strictly positive
+  expect_true(manual_num(res, "SUB11") > 0.001)
+  expect_true(manual_num(res, "SUB22") > 0.001)
+  expect_true(manual_num(res, "SUB33") > 0.001)
+  expect_true(manual_num(res, "SUB44") > 0.001)
+
+  # QDA generalized distances asymmetric & non-zero diagonal
+  qg12 <- manual_num(res, "QG12")
+  qg21 <- manual_num(res, "QG21")
+  expect_true(is.finite(manual_num(res, "QG11")) && manual_num(res, "QG11") != 0)
+  expect_true(is.finite(qg12) && is.finite(qg21) && abs(qg12 - qg21) > 0.1)
+  expect_true(is.finite(manual_num(res, "EP_TOT")) && manual_num(res, "EP_TOT") >= 0 && manual_num(res, "EP_TOT") < 0.2)
+  expect_manual_num_approx(res, "BSTR", 2.0, tol = 1e-6)
+  expect_manual_plot_saved(res, "bip.svg")
+  expect_match(res$output, "STER_CMD=discrim")
+})

@@ -15,7 +15,7 @@ use crate::mv::*;
 use crate::output::{print, println};
 use crate::regression::chi2_sf;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct DiscrimTermSpec {
     pub src_var: String,
     pub is_factor: bool,
@@ -24,7 +24,7 @@ pub(super) struct DiscrimTermSpec {
     pub level_val: Option<f64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct DiscrimFit {
     pub cmd: String,
     pub kind: String,
@@ -647,6 +647,7 @@ fn knn_distance(a: &[f64], b: &[f64], measure: &str, ranges: &[f64]) -> f64 {
 #[allow(clippy::too_many_arguments)]
 fn knn_predict(
     train: &[Vec<f64>],
+    train_weights: &[f64],
     train_groups: &[usize],
     k: usize,
     k_groups: usize,
@@ -672,37 +673,51 @@ fn knn_predict(
     let mut cls = Vec::with_capacity(test.len());
     let mut probs = Vec::with_capacity(test.len());
     for (ti, x) in w_test.iter().enumerate() {
-        let mut ds: Vec<(f64, usize)> = Vec::with_capacity(w_train.len());
+        let mut ds: Vec<(f64, usize, f64)> = Vec::with_capacity(w_train.len());
         let mut group_n = vec![0.0; k_groups];
         for (j, y) in w_train.iter().enumerate() {
-            if loo && ti == j {
+            let base_w = train_weights.get(j).copied().unwrap_or(1.0);
+            let eff_w = if loo && ti == j {
+                if base_w > 1.0 { base_w - 1.0 } else { continue; }
+            } else {
+                base_w
+            };
+            if eff_w <= 0.0 {
                 continue;
             }
-            group_n[train_groups[j]] += 1.0;
+            group_n[train_groups[j]] += eff_w;
             let d = if whiten.is_some() {
                 x.iter().zip(y).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
             } else {
                 knn_distance(x, y, measure, ranges)
             };
-            ds.push((d, j));
+            ds.push((d, j, eff_w));
         }
         ds.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let kk = k.min(ds.len());
-        if kk == 0 {
+        if ds.is_empty() || k == 0 {
             cls.push(None);
             probs.push(vec![1.0 / k_groups as f64; k_groups]);
             continue;
         }
+        // Find the k-th distance threshold using cumulative fweight.
+        let mut cum_w = 0.0;
+        let mut kth_d = ds.last().unwrap().0;
+        for &(d, _, ew) in &ds {
+            cum_w += ew;
+            if cum_w >= k as f64 - 1e-12 {
+                kth_d = d;
+                break;
+            }
+        }
         // Include ALL neighbors tied at the k-th distance (Stata's exact kNN rule).
-        let kth_d = ds[kk - 1].0;
         let mut votes = vec![0.0; k_groups];
         let mut min_dist = vec![f64::INFINITY; k_groups];
-        for &(d, j) in &ds {
+        for &(d, j, ew) in &ds {
             if d > kth_d + 1e-12 {
                 break;
             }
             let g = train_groups[j];
-            votes[g] += 1.0;
+            votes[g] += ew;
             if d < min_dist[g] {
                 min_dist[g] = d;
             }
@@ -1354,13 +1369,13 @@ fn parse_discrim_fit(interp: &mut Interpreter, kind: &str, rest: &str, quiet: bo
         }
         "knn" => {
             let (cls, probs) = knn_predict(
-                &rows, &group_assign, opts.knn_k, k, &priors, &rows, false,
+                &rows, &obs_weights, &group_assign, opts.knn_k, k, &priors, &rows, false,
                 &opts.measure, &opts.ties, knn_whiten.as_ref(), &knn_ranges, &interp.rng_state,
             );
             fit.class_resub = cls;
             fit.prob_resub = probs;
             let (lcls, lprobs) = knn_predict(
-                &rows, &group_assign, opts.knn_k, k, &priors, &rows, true,
+                &rows, &obs_weights, &group_assign, opts.knn_k, k, &priors, &rows, true,
                 &opts.measure, &opts.ties, knn_whiten.as_ref(), &knn_ranges, &interp.rng_state,
             );
             fit.class_loo = lcls;
@@ -1761,7 +1776,7 @@ pub(super) fn exec_discrim_predict(interp: &mut Interpreter, rest: &str) -> Resu
                     }
                 } else {
                     let (cls_all, pr_all) = knn_predict(
-                        &fit.train_rows, &fit.train_groups, fit.knn_k, k, &priors,
+                        &fit.train_rows, &fit.obs_weights, &fit.train_groups, fit.knn_k, k, &priors,
                         std::slice::from_ref(&x), false, &fit.knn_measure, &fit.ties,
                         fit.knn_whiten.as_ref(), &fit.knn_ranges, &interp.rng_state,
                     );
@@ -1921,11 +1936,69 @@ fn print_matrix_named(title: &str, row_names: &[String], col_names: &[String], m
 
 pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
     let fit = interp.mv_state.last_discrim.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
-    let (main, options) = split_comma(rest);
-    let low = main.trim().to_ascii_lowercase();
+    let (main_raw, options) = split_comma(rest);
+    let (main_part, qualifiers) = split_qualifiers(main_raw)?;
+    let low = main_part.trim().to_ascii_lowercase();
     let opt_low = options.to_ascii_lowercase();
     let p = fit.names.len();
     let k = fit.groups.len();
+    let has_priors_opt = opt_low.contains("priors(");
+    let has_qual = qualifiers.condition.is_some() || qualifiers.in_range.is_some();
+    let eval_subset_and_priors = |interp: &mut Interpreter, which: &str| -> Result<(Vec<usize>, Vec<f64>, Vec<Option<usize>>, Vec<Vec<f64>>), String> {
+        let eval_priors = if has_priors_opt {
+            parse_predict_priors(options, &fit)
+        } else {
+            fit.priors.clone()
+        };
+        let keep_idx: Vec<usize> = if has_qual {
+            let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(2000, "no data in memory"))?;
+            let mask = interp.selected_mask(ds, &qualifiers)?;
+            (0..fit.n)
+                .filter(|&i| fit.obs_indices.get(i).copied().is_some_and(|r| r < mask.len() && mask[r]))
+                .collect()
+        } else {
+            (0..fit.n).collect()
+        };
+        let (cls_all, pr_all) = if has_priors_opt {
+            match fit.kind.as_str() {
+                "lda" | "candisc" => {
+                    let inv = inverse(&fit.pooled_cov).unwrap_or_else(|_| eye(p));
+                    if which == "loo" {
+                        let pkind = if eval_priors.iter().all(|&x| (x - eval_priors[0]).abs() < 1e-12) { "equal" } else { "matrix" };
+                        lda_loo_predict(&fit.train_rows, &fit.obs_weights, &fit.train_groups, k, p, pkind, &eval_priors, &fit.ties, &interp.rng_state)
+                    } else {
+                        lda_predict_all(&fit.train_rows, &fit.means, &inv, &eval_priors, &fit.ties, &interp.rng_state)
+                    }
+                }
+                "qda" => {
+                    let inv_cov: Vec<Mat> = (0..k).map(|g| inverse(&fit.group_cov[g]).unwrap_or_else(|_| eye(p))).collect();
+                    let ld: Vec<f64> = (0..k).map(|g| log_det(&fit.group_cov[g])).collect();
+                    if which == "loo" {
+                        let pkind = if eval_priors.iter().all(|&x| (x - eval_priors[0]).abs() < 1e-12) { "equal" } else { "matrix" };
+                        qda_loo_predict(&fit.train_rows, &fit.obs_weights, &fit.train_groups, k, p, pkind, &eval_priors, &fit.ties, &interp.rng_state)
+                    } else {
+                        qda_predict_all(&fit.train_rows, &fit.means, &inv_cov, &ld, &eval_priors, &fit.ties, &interp.rng_state)
+                    }
+                }
+                "knn" => knn_predict(
+                    &fit.train_rows, &fit.obs_weights, &fit.train_groups, fit.knn_k, k, &eval_priors,
+                    &fit.train_rows, which == "loo", &fit.knn_measure, &fit.ties,
+                    fit.knn_whiten.as_ref(), &fit.knn_ranges, &interp.rng_state,
+                ),
+                _ => {
+                    let c = if which == "loo" { fit.class_loo.clone() } else { fit.class_resub.clone() };
+                    let pr = if which == "loo" { fit.prob_loo.clone() } else { fit.prob_resub.clone() };
+                    (c, pr)
+                }
+            }
+        } else {
+            let c = if which == "loo" { fit.class_loo.clone() } else { fit.class_resub.clone() };
+            let pr = if which == "loo" { fit.prob_loo.clone() } else { fit.prob_resub.clone() };
+            (c, pr)
+        };
+        Ok((keep_idx, eval_priors, cls_all, pr_all))
+    };
+    let _ = &eval_subset_and_priors;
     match low.as_str() {
         s if s.starts_with("summar") => {
             if !quiet {
@@ -2099,10 +2172,21 @@ pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bo
             Ok(())
         }
         s if s.starts_with("grdistance") => {
-            let inv = inverse(&fit.pooled_cov).unwrap_or_else(|_| eye(p));
+            let is_qda = fit.kind == "qda";
+            let pooled_inv = inverse(&fit.pooled_cov).unwrap_or_else(|_| eye(p));
+            let generalized = opt_low.contains("generalized");
+            let priors = if generalized { parse_predict_priors(options, &fit) } else { fit.priors.clone() };
             let mut dist = zeros(k, k);
             for i in 0..k {
                 for j in 0..k {
+                    let (inv, ld_j) = if is_qda {
+                        (
+                            inverse(&fit.group_cov[j]).unwrap_or_else(|_| eye(p)),
+                            log_det(&fit.group_cov[j]),
+                        )
+                    } else {
+                        (pooled_inv.clone(), 0.0)
+                    };
                     let d: Vec<f64> = (0..p).map(|t| fit.means[i][t] - fit.means[j][t]).collect();
                     let mut q = 0.0;
                     for a in 0..p {
@@ -2110,18 +2194,11 @@ pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bo
                             q += d[a] * inv[a][b] * d[b];
                         }
                     }
-                    dist[i][j] = q;
-                }
-            }
-            let generalized = opt_low.contains("generalized");
-            if generalized {
-                let priors = parse_predict_priors(options, &fit);
-                for i in 0..k {
-                    for j in 0..k {
-                        if i != j && priors[j] > 0.0 {
-                            dist[i][j] += -2.0 * priors[j].ln();
-                        }
+                    if generalized {
+                        let p_term = if priors[j] > 0.0 { -2.0 * priors[j].ln() } else { 0.0 };
+                        q += p_term + if is_qda && ld_j.is_finite() { ld_j } else { 0.0 };
                     }
+                    dist[i][j] = q;
                 }
             }
             if !quiet {
@@ -2293,21 +2370,69 @@ pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bo
         }
         s if s.starts_with("error") || s.starts_with("err") => {
             let which = if opt_low.contains("loo") { "loo" } else { "resub" };
-            let tbl = classification_counts(&fit, which);
+            let use_pp = opt_low.split(|c: char| !c.is_ascii_alphabetic()).any(|t| t == "pp");
+            let unstrat = opt_low.contains("unstrat");
+            let nopriors = opt_low.contains("noprior");
+            let (keep_idx, eval_priors, cls_all, pr_all) = eval_subset_and_priors(interp, which)?;
+            let mut tbl = vec![vec![0usize; k]; k];
+            let mut p_mat = zeros(k, k); // P_{j, i}: sum of assigned-group posterior prob over obs from true group j assigned to group i
+            let mut n_j = vec![0.0_f64; k];
+            let mut n_tot = 0.0_f64;
+            for &i in &keep_idx {
+                let true_g = fit.group_assign[i];
+                if let Some(pred_g) = cls_all.get(i).and_then(|x| *x) {
+                    if true_g < k && pred_g < k {
+                        tbl[true_g][pred_g] += 1;
+                        n_j[true_g] += 1.0;
+                        n_tot += 1.0;
+                        if let Some(prob_v) = pr_all.get(i).and_then(|pv| pv.get(pred_g)).copied() {
+                            if prob_v.is_finite() {
+                                p_mat[true_g][pred_g] += prob_v;
+                            }
+                        }
+                    }
+                }
+            }
+            let q_weights: Vec<f64> = if nopriors {
+                n_j.iter().map(|&c| c / n_tot.max(1.0)).collect()
+            } else {
+                eval_priors.clone()
+            };
             let mut rates = Vec::with_capacity(k + 1);
             let mut weighted_err = 0.0;
             for g in 0..k {
-                let tot: usize = tbl[g].iter().sum();
-                let err = tot - tbl[g][g];
-                let rate = if tot > 0 { err as f64 / tot as f64 } else { 0.0 };
+                let rate = if use_pp {
+                    if unstrat {
+                        let col_sum: f64 = (0..k).map(|j| p_mat[j][g]).sum();
+                        let den = n_tot * q_weights[g];
+                        if den > 0.0 { 1.0 - col_sum / den } else { 0.0 }
+                    } else {
+                        let mut acc = 0.0;
+                        for j in 0..k {
+                            if n_j[j] > 0.0 {
+                                acc += (q_weights[j] / n_j[j]) * p_mat[j][g];
+                            }
+                        }
+                        if q_weights[g] > 0.0 { 1.0 - acc / q_weights[g] } else { 0.0 }
+                    }
+                } else {
+                    let tot: usize = tbl[g].iter().sum();
+                    let err = tot - tbl[g][g];
+                    if tot > 0 { err as f64 / tot as f64 } else { 0.0 }
+                };
                 rates.push(rate);
-                weighted_err += fit.priors[g] * rate;
+                weighted_err += q_weights[g] * rate;
             }
             rates.push(weighted_err);
             if !quiet {
                 println!(
-                    "Error rate estimated by {}",
-                    if which == "loo" { "leave-one-out error count" } else { "error count" }
+                    "Error rate estimated by {}{}",
+                    if which == "loo" { "leave-one-out " } else { "" },
+                    if use_pp {
+                        if unstrat { "unstratified posterior probability" } else { "stratified posterior probability" }
+                    } else {
+                        "error count"
+                    }
                 );
                 print!("  {:>16}", fit.group_var);
                 for g in 0..k { print!("  {:>12}", fit.group_names[g]); }
@@ -2321,7 +2446,16 @@ pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bo
         }
         s if s.starts_with("class") => {
             let which = if opt_low.contains("loo") { "loo" } else { "resub" };
-            let tbl = classification_counts(&fit, which);
+            let (keep_idx, _eval_priors, cls_all, _pr_all) = eval_subset_and_priors(interp, which)?;
+            let mut tbl = vec![vec![0usize; k]; k];
+            for &i in &keep_idx {
+                let true_g = fit.group_assign[i];
+                if let Some(pred_g) = cls_all.get(i).and_then(|x| *x) {
+                    if true_g < k && pred_g < k {
+                        tbl[true_g][pred_g] += 1;
+                    }
+                }
+            }
             if !quiet {
                 print_classification_table(
                     &fit, &tbl,
@@ -2409,7 +2543,7 @@ pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bo
             }
             Ok(())
         }
-        _ => Err(rc_err(198, format!("estat {main} is not valid after discrim"))),
+        _ => Err(rc_err(198, format!("estat {main_part} is not valid after discrim"))),
     }
 }
 

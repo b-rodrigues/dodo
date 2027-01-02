@@ -14,7 +14,7 @@ use crate::regression::chi2_sf;
 const DEFAULT_MINEIGEN_PF: f64 = 5e-6;
 const HEYWOOD_FLOOR: f64 = 0.005;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct FactorFit {
     pub names: Vec<String>,
     pub means: Vec<f64>,
@@ -76,10 +76,11 @@ fn mtitle_for(method: &str) -> &'static str {
 fn extract_from_reduced(r_red: &Mat, p: usize, n_fac_req: Option<usize>, min_ev: f64) -> (Vec<f64>, Mat, Vec<f64>, usize) {
     let (evals, mut evecs) = eigen_symmetric(r_red);
     canonicalize_eigenvectors(&mut evecs);
-    let mut n_fac = evals.iter().filter(|&&ev| ev > min_ev).count();
-    if let Some(mf) = n_fac_req {
-        n_fac = mf.min(evals.iter().filter(|&&ev| ev > 0.0).count()).min(p);
-    }
+    let n_min = evals.iter().filter(|&&ev| ev >= min_ev).count();
+    let n_fac = match n_fac_req {
+        Some(mf) => mf.min(n_min).min(p),
+        None => n_min.min(p),
+    };
     let mut loadings = zeros(p, n_fac);
     let mut h2 = vec![0.0; p];
     for j in 0..p {
@@ -116,13 +117,15 @@ fn ml_eval_psi(r: &Mat, psi: &[f64], f: usize) -> Option<(f64, Mat, Vec<f64>, bo
     }
     let (theta, mut omega) = eigen_symmetric(&r_star);
     canonicalize_eigenvectors(&mut omega);
-    // Discrepancy at optimal L given Psi: sum_{k=f}^{p-1} (theta_k - ln(theta_k) - 1)
+    // Discrepancy at optimal L given Psi: sum over k >= f AND any clamped k < f with theta_k < 1.
     let mut disc = 0.0;
-    for &tk in theta.iter().skip(f) {
-        if tk <= 1e-12 {
-            return None;
+    for (k, &tk) in theta.iter().enumerate() {
+        if k >= f || tk < 1.0 {
+            if tk <= 1e-12 {
+                return None;
+            }
+            disc += tk - tk.ln() - 1.0;
         }
-        disc += tk - tk.ln() - 1.0;
     }
     let mut loadings = zeros(p, f);
     for k in 0..f {
@@ -739,38 +742,62 @@ pub(super) fn exec_factormat_cmd(interp: &mut Interpreter, rest: &str, quiet: bo
             raw
         }
         "lower" | "low" | "l" => {
-            let flat: Vec<f64> = raw.iter().flatten().copied().collect();
-            let p = (((1.0 + 8.0 * flat.len() as f64).sqrt() - 1.0) / 2.0).round() as usize;
-            if p < 2 || p * (p + 1) / 2 != flat.len() {
-                return Err(rc_err(503, "matrix is not a lower triangular vector"));
-            }
-            let mut m = zeros(p, p);
-            let mut k = 0;
-            for i in 0..p {
-                for j in 0..=i {
-                    m[i][j] = flat[k];
-                    m[j][i] = flat[k];
-                    k += 1;
+            let r_raw = raw.len();
+            let c_raw = raw.first().map_or(0, Vec::len);
+            if r_raw == c_raw && r_raw >= 2 && raw.iter().all(|r| r.len() == r_raw) {
+                let mut m = zeros(r_raw, r_raw);
+                for i in 0..r_raw {
+                    for j in 0..r_raw {
+                        m[i][j] = if j <= i { raw[i][j] } else { raw[j][i] };
+                    }
                 }
+                m
+            } else {
+                let flat: Vec<f64> = raw.iter().flatten().copied().collect();
+                let p = (((1.0 + 8.0 * flat.len() as f64).sqrt() - 1.0) / 2.0).round() as usize;
+                if p < 2 || p * (p + 1) / 2 != flat.len() {
+                    return Err(rc_err(503, "matrix is not a lower triangular vector"));
+                }
+                let mut m = zeros(p, p);
+                let mut k = 0;
+                for i in 0..p {
+                    for j in 0..=i {
+                        m[i][j] = flat[k];
+                        m[j][i] = flat[k];
+                        k += 1;
+                    }
+                }
+                m
             }
-            m
         }
         "upper" | "upp" | "u" => {
-            let flat: Vec<f64> = raw.iter().flatten().copied().collect();
-            let p = (((1.0 + 8.0 * flat.len() as f64).sqrt() - 1.0) / 2.0).round() as usize;
-            if p < 2 || p * (p + 1) / 2 != flat.len() {
-                return Err(rc_err(503, "matrix is not an upper triangular vector"));
-            }
-            let mut m = zeros(p, p);
-            let mut k = 0;
-            for i in 0..p {
-                for j in i..p {
-                    m[i][j] = flat[k];
-                    m[j][i] = flat[k];
-                    k += 1;
+            let r_raw = raw.len();
+            let c_raw = raw.first().map_or(0, Vec::len);
+            if r_raw == c_raw && r_raw >= 2 && raw.iter().all(|r| r.len() == r_raw) {
+                let mut m = zeros(r_raw, r_raw);
+                for i in 0..r_raw {
+                    for j in 0..r_raw {
+                        m[i][j] = if j >= i { raw[i][j] } else { raw[j][i] };
+                    }
                 }
+                m
+            } else {
+                let flat: Vec<f64> = raw.iter().flatten().copied().collect();
+                let p = (((1.0 + 8.0 * flat.len() as f64).sqrt() - 1.0) / 2.0).round() as usize;
+                if p < 2 || p * (p + 1) / 2 != flat.len() {
+                    return Err(rc_err(503, "matrix is not an upper triangular vector"));
+                }
+                let mut m = zeros(p, p);
+                let mut k = 0;
+                for i in 0..p {
+                    for j in i..p {
+                        m[i][j] = flat[k];
+                        m[j][i] = flat[k];
+                        k += 1;
+                    }
+                }
+                m
             }
-            m
         }
         other => return Err(rc_err(198, format!("unknown shape({other})"))),
     };
@@ -1022,6 +1049,24 @@ pub(super) fn exec_factor_estat(interp: &mut Interpreter, rest: &str, quiet: boo
         sm.row_names = fit.names.clone();
         sm.col_names = fit.names.clone();
         interp.r_matrices.insert("res".to_string(), sm);
+        if opt_low.contains("sres") {
+            let nf = (fit.n_obs as f64).sqrt();
+            let mut sres = zeros(p, p);
+            for i in 0..p {
+                for j in 0..p {
+                    let denom = (fitted[i][j] * fitted[i][j] + fitted[i][i] * fitted[j][j]).max(1e-30).sqrt();
+                    sres[i][j] = nf * (fit.corr[i][j] - fitted[i][j]) / denom;
+                }
+            }
+            if !quiet {
+                println!("Standardized residuals (Joreskog and Sorbom)");
+                print_named_mat(&fit.names, &sres);
+            }
+            let mut ssm = to_stata_matrix(p, p, &sres);
+            ssm.row_names = fit.names.clone();
+            ssm.col_names = fit.names.clone();
+            interp.r_matrices.insert("sres".to_string(), ssm);
+        }
         return Ok(());
     }
     if sub_low.starts_with("rotatecompare") {

@@ -33,28 +33,46 @@ fn set_str(map: &mut HashMap<String, Cell>, key: &str, v: &str) {
     map.insert(key.to_string(), Cell::String(v.to_string()));
 }
 
-/// Sample (n-1 divisor) covariance and full correlation matrix.
-fn sample_cov_corr(rows: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>, Mat, Mat, usize) {
-    let n = rows.len();
+/// Sample covariance and full correlation matrix, with optional weights.
+/// For `fweight`: effective `N = sum(w)` and divisor `N - 1`.
+/// For `aweight`: weights rescaled to sum to `n_obs` and divisor `n_obs - 1`.
+fn weighted_sample_cov_corr(
+    rows: &[Vec<f64>],
+    weights: Option<(&[f64], bool)>,
+) -> (Vec<f64>, Vec<f64>, Mat, Mat, usize) {
+    let n_obs = rows.len();
     let p = rows.first().map_or(0, Vec::len);
-    let mut means = vec![0.0; p];
-    if n > 0 {
-        for r in rows {
-            for j in 0..p {
-                means[j] += r[j];
-            }
+    if n_obs == 0 {
+        return (vec![0.0; p], vec![0.0; p], zeros(p, p), zeros(p, p), 0);
+    }
+    let (eff_w, eff_n, denom): (Vec<f64>, f64, f64) = match weights {
+        None => (vec![1.0; n_obs], n_obs as f64, if n_obs > 1 { (n_obs - 1) as f64 } else { 1.0 }),
+        Some((ws, true)) => {
+            let sw: f64 = ws.iter().sum();
+            (ws.to_vec(), sw, (sw - 1.0).max(1.0))
         }
-        for v in &mut means {
-            *v /= n as f64;
+        Some((ws, false)) => {
+            let sw: f64 = ws.iter().sum::<f64>().max(1e-30);
+            let scaled: Vec<f64> = ws.iter().map(|&w| w * n_obs as f64 / sw).collect();
+            (scaled, n_obs as f64, if n_obs > 1 { (n_obs - 1) as f64 } else { 1.0 })
+        }
+    };
+    let wsum: f64 = eff_w.iter().sum::<f64>().max(1e-30);
+    let mut means = vec![0.0; p];
+    for (r, &w) in rows.iter().zip(&eff_w) {
+        for j in 0..p {
+            means[j] += w * r[j];
         }
     }
-    let denom = if n > 1 { (n - 1) as f64 } else { 1.0 };
+    for v in &mut means {
+        *v /= wsum;
+    }
     let mut cov = zeros(p, p);
-    for r in rows {
+    for (r, &w) in rows.iter().zip(&eff_w) {
         for i in 0..p {
             let di = r[i] - means[i];
             for j in 0..p {
-                cov[i][j] += di * (r[j] - means[j]);
+                cov[i][j] += w * di * (r[j] - means[j]);
             }
         }
     }
@@ -65,14 +83,43 @@ fn sample_cov_corr(rows: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>, Mat, Mat, usize) {
     }
     let sds: Vec<f64> = (0..p).map(|i| cov[i][i].max(0.0).sqrt()).collect();
     let corr = covariance_to_corr(&cov);
-    (means, sds, cov, corr, n)
+    (means, sds, cov, corr, eff_n.round() as usize)
+}
+
+fn eval_mv_weights(
+    ds: &Dataset,
+    weight_clause: Option<&(crate::regression::WeightKind, String)>,
+) -> Result<Option<(Vec<f64>, bool)>, String> {
+    let Some((wk, wexpr)) = weight_clause else {
+        return Ok(None);
+    };
+    let is_fw = match wk {
+        crate::regression::WeightKind::FWeight => true,
+        crate::regression::WeightKind::AWeight => false,
+        crate::regression::WeightKind::PWeight => {
+            return Err(rc_err(101, "pweight weights are not allowed"));
+        }
+        crate::regression::WeightKind::IWeight => {
+            return Err(rc_err(101, "iweight weights are not allowed"));
+        }
+    };
+    let wcol = ds.column_index(wexpr.trim())?;
+    let mut out = Vec::with_capacity(ds.row_count());
+    for r in 0..ds.row_count() {
+        out.push(ds.rows[r][wcol].as_number().unwrap_or(f64::NAN));
+    }
+    Ok(Some((out, is_fw)))
+}
+
+fn sample_cov_corr(rows: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>, Mat, Mat, usize) {
+    weighted_sample_cov_corr(rows, None)
 }
 
 // ---------------------------------------------------------------------------
 // PCA / pcamat
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PcaFit {
     pub names: Vec<String>,
     pub means: Vec<f64>,
@@ -80,9 +127,21 @@ pub struct PcaFit {
     pub correlation: bool,
     pub evals: Vec<f64>,
     pub evecs: Mat,        // full p x p unrotated eigenvectors
+    #[serde(default)]
+    pub corr_cov: Mat,     // analyzed p x p matrix C
     pub f_retained: usize, // number of retained components
+    #[serde(default)]
     pub rot_l: Option<Mat>,
+    #[serde(default)]
     pub rot_t: Option<Mat>,
+    #[serde(default)]
+    pub rot_ev: Option<Vec<f64>>,
+    #[serde(default)]
+    pub rot_phi: Option<Mat>,
+    #[serde(default)]
+    pub rot_label: Option<String>,
+    #[serde(default)]
+    pub rot_class: Option<String>,
     pub n_obs: usize,
     pub sample_mask: Vec<bool>,
     pub rho: f64,
@@ -118,9 +177,26 @@ fn compute_pca_vce(
         }
     }
     let mut v = zeros(dim, dim);
-    // Eigenvalue variances: Var(lam_k) = 2 * lam_k^2 / n
-    for k in 0..f {
-        v[k][k] = 2.0 * evals[k] * evals[k] / nf;
+    // Eigenvalue variances/covariances including Girshick (1939) O(n^{-2}) terms
+    for i in 0..f {
+        let corr_sum: f64 = (0..p)
+            .filter(|&j| j != i && (evals[i] - evals[j]).abs() >= 1e-12)
+            .map(|j| {
+                let r = evals[j] / (evals[i] - evals[j]);
+                r * r
+            })
+            .sum();
+        let var_i = (2.0 * evals[i] * evals[i] / nf) * (1.0 - corr_sum / nf).max(0.0);
+        v[i][i] = var_i;
+        for j in (i + 1)..f {
+            let diff = evals[i] - evals[j];
+            if diff.abs() >= 1e-12 {
+                let r = (evals[i] * evals[j]) / diff;
+                let cov_ij = (2.0 / (nf * nf)) * r * r;
+                v[i][j] = cov_ij;
+                v[j][i] = cov_ij;
+            }
+        }
     }
     // Eigenvector blocks: Var(v_i) = (1/n) * sum_{j!=i} (lam_i lam_j / (lam_i - lam_j)^2) v_j v_j'
     // Cov(v_i, v_j) = -(1/n) * (lam_i lam_j / (lam_i - lam_j)^2) v_j v_i'
@@ -226,11 +302,11 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         let show_vce = fit.vce_normal && !novce;
         let f_show = n_components.unwrap_or(fit.f_retained).min(fit.names.len());
         if !quiet {
-            print_pca_fit(interp, &fit, f_show, mineigen, blanks, means_opt, covariance, correlation_opt, show_vce);
+            print_pca_fit(interp, &fit, f_show, mineigen, blanks, means_opt, covariance, correlation_opt, show_vce, norotated);
         }
         return Ok(());
     }
-    let (main_no_w, _weight) = split_weight_clause(main)?;
+    let (main_no_w, weight_clause) = split_weight_clause(main)?;
     let (var_part_raw, qualifiers) = split_qualifiers(&main_no_w)?;
     let var_part = var_part_raw.replace(" - ", "-");
     let (names, rows, used, _first) = complete_matrix(interp, &var_part, &qualifiers)?;
@@ -238,7 +314,27 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
     if p == 0 {
         return Err(rc_err(100, "varlist required"));
     }
-    let (means, sds, cov, corr, n) = sample_cov_corr(&rows);
+    let (means, sds, cov, corr, n) = if let Some(ref wc) = weight_clause {
+        let ds_w = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
+        let w_info = eval_mv_weights(&ds_w, Some(wc))?;
+        let (ws_all, is_fw) = w_info.unwrap();
+        let mut ws_used = Vec::with_capacity(rows.len());
+        let mut rows_w = Vec::with_capacity(rows.len());
+        let mut row_pos = 0usize;
+        for (ri, &ok) in used.iter().enumerate() {
+            if ok {
+                let w = ws_all[ri];
+                if w.is_finite() && w > 0.0 {
+                    ws_used.push(w);
+                    rows_w.push(rows[row_pos].clone());
+                }
+                row_pos += 1;
+            }
+        }
+        weighted_sample_cov_corr(&rows_w, Some((&ws_used, is_fw)))
+    } else {
+        sample_cov_corr(&rows)
+    };
     if n <= 1 {
         return Err(rc_err(2001, "insufficient observations"));
     }
@@ -353,18 +449,26 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         correlation: !use_cov,
         evals: evals.clone(),
         evecs,
+        corr_cov: c.clone(),
         f_retained: f,
         rot_l: None,
         rot_t: None,
+        rot_ev: None,
+        rot_phi: None,
+        rot_label: None,
+        rot_class: None,
         n_obs: n,
         sample_mask: used,
         rho,
         trace,
         vce_normal: use_vce,
     });
-    let _ = (norotated, level);
+    let _ = level;
     if !quiet {
-        print_pca_fit(interp, interp.mv_state.last_pca.as_ref().unwrap(), f, None, blanks, means_opt, false, false, use_vce);
+        if use_vce && !use_cov {
+            println!("Note: vce(normal) standard errors assume multivariate normality for a covariance matrix.");
+        }
+        print_pca_fit(interp, interp.mv_state.last_pca.as_ref().unwrap(), f, None, blanks, means_opt, false, false, use_vce, true);
     }
     Ok(())
 }
@@ -379,9 +483,16 @@ fn print_pca_fit(
     _cov_flag: bool,
     _corr_flag: bool,
     _estimation: bool,
+    norotated: bool,
 ) {
     let p = fit.names.len();
     let ctype = if fit.correlation { "correlation" } else { "covariance" };
+    let use_rot = !norotated && fit.rot_l.is_some();
+    let rot_txt = if use_rot {
+        fit.rot_label.as_deref().unwrap_or("rotated")
+    } else {
+        "(unrotated = principal)"
+    };
     println!(
         "Principal components/{}                    Number of obs      = {:>9}",
         ctype, fit.n_obs
@@ -395,57 +506,110 @@ fn print_pca_fit(
         fit.trace
     );
     println!(
-        "      Rotation: (unrotated = principal)             Rho                = {:>9.4}",
-        fit.rho
+        "      Rotation: {:<35} Rho                = {:>9.4}",
+        rot_txt, fit.rho
     );
     println!();
-    println!("      Component       Eigenvalue     Difference           Proportion    Cumulative");
-    println!();
-    let mut cum = 0.0;
-    for k in 0..p {
-        let ev = fit.evals[k];
-        let diff = if k + 1 < p { format!("{:.6}", ev - fit.evals[k + 1]) } else { ".".to_string() };
-        let prop = if fit.trace > 0.0 { ev / fit.trace } else { 0.0 };
-        cum += prop;
-        println!(
-            "           Comp{:<2}      {:>10}     {:>10}           {:>9.4}     {:>9.4}",
-            k + 1,
-            fmt(ev, 6),
-            diff,
-            prop,
-            cum
-        );
-    }
-    println!();
-    println!("      Principal components (eigenvectors)");
-    println!();
-    print!("               Variable");
-    for k in 0..f {
-        print!("   Comp{}", k + 1);
-    }
-    println!("   Unexplained");
-    println!();
-    for i in 0..p {
-        print!("  {:>18}", fit.names[i]);
-        let mut explained = 0.0;
+    if use_rot {
+        let rev = fit.rot_ev.as_deref().unwrap_or(&fit.evals);
+        let k = rev.len().min(f);
+        println!("      Component        Variance     Difference           Proportion    Cumulative");
+        println!();
+        let mut cum = 0.0;
+        for j in 0..k {
+            let ev = rev[j];
+            let diff = if j + 1 < k { format!("{:.6}", ev - rev[j + 1]) } else { ".".to_string() };
+            let prop = if fit.trace > 0.0 { ev / fit.trace } else { 0.0 };
+            cum += prop;
+            println!(
+                "           Comp{:<2}      {:>10}     {:>10}           {:>9.4}     {:>9.4}",
+                j + 1,
+                fmt(ev, 6),
+                diff,
+                prop,
+                cum
+            );
+        }
+        println!();
+        println!("      Rotated components");
+        println!();
+        let rl = fit.rot_l.as_ref().unwrap();
+        let kr = rl.first().map_or(0, Vec::len);
+        let (ltl_inv, _) = pinv_symmetric(&matmul(&transpose(rl), rl));
+        let p_l = matmul(&matmul(rl, &ltl_inv), &transpose(rl));
+        let c_mat = if fit.corr_cov.len() == p { fit.corr_cov.clone() } else { eye(p) };
+        let expl_mat = matmul(&matmul(&p_l, &c_mat), &p_l);
+        print!("               Variable");
+        for j in 0..kr {
+            print!("   Comp{}", j + 1);
+        }
+        println!("   Unexplained");
+        println!();
+        for i in 0..p {
+            print!("  {:>18}", fit.names[i]);
+            for j in 0..kr {
+                let l = rl[i][j];
+                if let Some(b) = blanks {
+                    if l.abs() < b {
+                        print!("        .");
+                        continue;
+                    }
+                }
+                print!("   {:>8.4}", l);
+            }
+            let diag = c_mat[i][i];
+            let unexpl = if diag > 0.0 { (1.0 - expl_mat[i][i] / diag).max(0.0) } else { 0.0 };
+            println!("      {:>7.4}", unexpl);
+        }
+    } else {
+        println!("      Component       Eigenvalue     Difference           Proportion    Cumulative");
+        println!();
+        let mut cum = 0.0;
+        for k in 0..p {
+            let ev = fit.evals[k];
+            let diff = if k + 1 < p { format!("{:.6}", ev - fit.evals[k + 1]) } else { ".".to_string() };
+            let prop = if fit.trace > 0.0 { ev / fit.trace } else { 0.0 };
+            cum += prop;
+            println!(
+                "           Comp{:<2}      {:>10}     {:>10}           {:>9.4}     {:>9.4}",
+                k + 1,
+                fmt(ev, 6),
+                diff,
+                prop,
+                cum
+            );
+        }
+        println!();
+        println!("      Principal components (eigenvectors)");
+        println!();
+        print!("               Variable");
         for k in 0..f {
-            let l = fit.evecs.get(i).and_then(|r| r.get(k)).copied().unwrap_or(0.0);
-            if let Some(b) = blanks {
-                if l.abs() < b {
-                    print!("        .");
+            print!("   Comp{}", k + 1);
+        }
+        println!("   Unexplained");
+        println!();
+        for i in 0..p {
+            print!("  {:>18}", fit.names[i]);
+            let mut explained = 0.0;
+            for k in 0..f {
+                let l = fit.evecs.get(i).and_then(|r| r.get(k)).copied().unwrap_or(0.0);
+                if let Some(b) = blanks {
+                    if l.abs() < b {
+                        print!("        .");
+                    } else {
+                        print!("   {:>8.4}", l);
+                    }
                 } else {
                     print!("   {:>8.4}", l);
                 }
-            } else {
-                print!("   {:>8.4}", l);
+                explained += fit.evals[k] * l * l;
             }
-            explained += fit.evals[k] * l * l;
+            let diag = if fit.correlation { 1.0 } else {
+                fit.sds[i] * fit.sds[i]
+            };
+            let unexpl = if diag > 0.0 { (1.0 - explained / diag).max(0.0) } else { 0.0 };
+            println!("      {:>7.4}", unexpl);
         }
-        let diag = if fit.correlation { 1.0 } else {
-            fit.sds[i] * fit.sds[i]
-        };
-        let unexpl = if diag > 0.0 { (1.0 - explained / diag).max(0.0) } else { 0.0 };
-        println!("      {:>7.4}", unexpl);
     }
     if means_opt {
         println!();
@@ -519,20 +683,27 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         return Err(rc_err(2001, "insufficient observations"));
     }
     let raw = parse_matrix_arg(interp, mat_name)?;
-    let p = if shape == "full" {
-        raw.len()
+    let r_raw = raw.len();
+    let c_raw = raw.first().map_or(0, Vec::len);
+    let is_sq = r_raw == c_raw && r_raw >= 1 && raw.iter().all(|r| r.len() == r_raw);
+    let p = if shape == "full" || is_sq {
+        r_raw
     } else {
-        let len = raw.len() * raw.first().map_or(0, Vec::len);
+        let len = r_raw * c_raw;
         (((1.0 + 8.0 * len as f64).sqrt() - 1.0) / 2.0).round() as usize
     };
     let mut mat = zeros(p, p);
-    if shape == "full" {
-        if raw.len() != p || raw.iter().any(|r| r.len() != p) {
+    if shape == "full" || (is_sq && matches!(shape.as_str(), "lower" | "low" | "upper" | "upp" | "u")) {
+        if !is_sq {
             return Err(rc_err(503, "matrix must be square"));
         }
         for i in 0..p {
             for j in 0..p {
-                mat[i][j] = raw[i][j];
+                mat[i][j] = match shape.as_str() {
+                    "lower" | "low" => if j <= i { raw[i][j] } else { raw[j][i] },
+                    "upper" | "upp" | "u" => if j >= i { raw[i][j] } else { raw[j][i] },
+                    _ => raw[i][j],
+                };
             }
         }
     } else {
@@ -662,9 +833,14 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         correlation: !use_cov,
         evals,
         evecs,
+        corr_cov: c.clone(),
         f_retained: f,
         rot_l: None,
         rot_t: None,
+        rot_ev: None,
+        rot_phi: None,
+        rot_label: None,
+        rot_class: None,
         n_obs: n,
         sample_mask: Vec::new(),
         rho,
@@ -673,7 +849,10 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     };
     interp.mv_state.last_pca = Some(fit.clone());
     if !quiet {
-        print_pca_fit(interp, &fit, f, None, blanks, false, false, false, use_vce);
+        if use_vce && !use_cov {
+            println!("Note: vce(normal) standard errors assume multivariate normality for a covariance matrix.");
+        }
+        print_pca_fit(interp, &fit, f, None, blanks, false, false, false, use_vce, true);
     }
     Ok(())
 }
@@ -735,6 +914,13 @@ pub(super) fn exec_predict_pca(interp: &mut Interpreter, rest: &str) -> Result<(
         (0..p).map(|i| (0..f).map(|k| fit.evecs[i][k]).collect()).collect()
     };
     let n_ret = loadings.first().map_or(0, Vec::len);
+    // Stata exact OLS projection formula: B = L (L' L)^+, P_L = B L' = L (L' L)^+ L'.
+    // Exact for both orthogonal and oblique rotations.
+    let (ltl_inv, _) = pinv_symmetric(&matmul(&transpose(&loadings), &loadings));
+    let b_score = matmul(&loadings, &ltl_inv); // p x n_ret
+    let p_l = matmul(&b_score, &transpose(&loadings)); // p x p
+    let c_mat = if fit.corr_cov.len() == p { fit.corr_cov.clone() } else { eye(p) };
+    let pl_c_pl = matmul(&matmul(&p_l, &c_mat), &p_l);
     let newvars: Vec<String> = if raw_vars.len() == 1 && raw_vars[0].ends_with('*') {
         let prefix = raw_vars[0].trim_end_matches('*');
         let lim = if mode == "score" { n_ret } else if mode == "q" { 1 } else { p };
@@ -779,9 +965,9 @@ pub(super) fn exec_predict_pca(interp: &mut Interpreter, rest: &str) -> Result<(
         if !ok {
             continue;
         }
-        // Stata PC scores: s_k = z' * v_k (unit-norm eigenvectors, variance = lambda_k)
+        // Stata PC scores: A_hat = Z * B where B = L (L'L)^+ (unit-norm unrotated => B = V_f)
         let scores: Vec<f64> = (0..n_ret)
-            .map(|k| (0..p).map(|i| xs[i] * loadings[i][k]).sum())
+            .map(|k| (0..p).map(|i| xs[i] * b_score[i][k]).sum())
             .collect();
         match mode {
             "score" => {
@@ -814,9 +1000,7 @@ pub(super) fn exec_predict_pca(interp: &mut Interpreter, rest: &str) -> Result<(
             "rstandard" => {
                 for j in 0..n_out {
                     let zhat: f64 = (0..n_ret).map(|k| scores[k] * loadings[j][k]).sum();
-                    let diag = if fit.correlation { 1.0 } else { fit.sds[j] * fit.sds[j] };
-                    let expl: f64 = (0..n_ret).map(|k| fit.evals[k] * loadings[j][k] * loadings[j][k]).sum();
-                    let psi_j = (diag - expl).max(1e-12);
+                    let psi_j = (c_mat[j][j] - pl_c_pl[j][j]).max(1e-12);
                     let raw_res = xs[j] - zhat;
                     out[j][r] = Cell::Number(raw_res / psi_j.sqrt());
                 }
@@ -843,7 +1027,7 @@ pub(super) fn exec_predict_pca(interp: &mut Interpreter, rest: &str) -> Result<(
 // Canonical correlation
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CanonFit {
     pub u_names: Vec<String>,
     pub v_names: Vec<String>,
@@ -912,7 +1096,7 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
         }
         return Ok(());
     }
-    let (main_no_w, _weight) = split_weight_clause(main)?;
+    let (main_no_w, weight_clause) = split_weight_clause(main)?;
     let (spec, qualifiers) = split_qualifiers(&main_no_w)?;
     let find_eq = |s: &str| -> Option<(usize, usize)> {
         let mut depth = 0i32;
@@ -957,11 +1141,13 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
     let (v_names, _v_rows_unsel, _, _) = complete_matrix(interp, &groups[1], &qualifiers)?;
     // Extract both sets on the combined complete rows.
     let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
+    let w_info = eval_mv_weights(&ds, weight_clause.as_ref())?;
     let u_cols = expand_varlist_columns(&ds, &groups[0])?;
     let v_cols = expand_varlist_columns(&ds, &groups[1])?;
     let mask = interp.selected_mask(&ds, &qualifiers)?;
     let mut rows_u = Vec::new();
     let mut rows_v = Vec::new();
+    let mut ws_used = Vec::new();
     let mut used_all = vec![false; ds.row_count()];
     for r in 0..ds.row_count() {
         if !mask[r] {
@@ -991,32 +1177,52 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
             }
         }
         if ok {
+            if let Some((ref ws, _)) = w_info {
+                let w = ws[r];
+                if !w.is_finite() || w <= 0.0 {
+                    continue;
+                }
+                ws_used.push(w);
+            }
             rows_u.push(u);
             rows_v.push(v);
             used_all[r] = true;
         }
     }
-    
-    let (means_u, sds_u, cov_u, _corr_u, n) = sample_cov_corr(&rows_u);
-    let (means_v, sds_v, cov_v, _corr_v, _nv) = sample_cov_corr(&rows_v);
+    let w_slice = w_info.as_ref().map(|(_, is_fw)| (ws_used.as_slice(), *is_fw));
+    let (means_u, sds_u, cov_u, _corr_u, n) = weighted_sample_cov_corr(&rows_u, w_slice);
+    let (means_v, sds_v, cov_v, _corr_v, _nv) = weighted_sample_cov_corr(&rows_v, w_slice);
     let p = rows_u.first().map_or(0, Vec::len);
     let q = rows_v.first().map_or(0, Vec::len);
     if n <= p + q {
         return Err(rc_err(2001, "insufficient observations"));
     }
-    // Cross covariance U'V/(n-1)
+    // Cross covariance U'V (weighted if weights provided)
     let mut cov_uv = zeros(p, q);
-    for r in 0..n {
+    let (eff_w_uv, denom_uv): (Vec<f64>, f64) = match w_slice {
+        None => (vec![1.0; rows_u.len()], (rows_u.len() - 1).max(1) as f64),
+        Some((ws, true)) => {
+            let sw: f64 = ws.iter().sum();
+            (ws.to_vec(), (sw - 1.0).max(1.0))
+        }
+        Some((ws, false)) => {
+            let sw: f64 = ws.iter().sum::<f64>().max(1e-30);
+            let n_o = rows_u.len();
+            (ws.iter().map(|&w| w * n_o as f64 / sw).collect(), (n_o - 1).max(1) as f64)
+        }
+    };
+    for r in 0..rows_u.len() {
+        let w = eff_w_uv[r];
         for i in 0..p {
             let du = rows_u[r][i] - means_u[i];
             for j in 0..q {
-                cov_uv[i][j] += du * (rows_v[r][j] - means_v[j]);
+                cov_uv[i][j] += w * du * (rows_v[r][j] - means_v[j]);
             }
         }
     }
     for i in 0..p {
         for j in 0..q {
-            cov_uv[i][j] /= (n - 1) as f64;
+            cov_uv[i][j] /= denom_uv;
         }
     }
     // Correlations of the two variable sets and the cross-correlation matrix.
@@ -1401,19 +1607,29 @@ pub(super) fn exec_predict_canon(interp: &mut Interpreter, rest: &str) -> Result
 // MANOVA
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct ManovaFit {
     pub dep_names: Vec<String>,
     pub term_names: Vec<String>,
     pub term_cols: Vec<Vec<usize>>,
+    #[serde(default)]
+    pub term_eff_cols: Vec<Vec<usize>>,
     pub term_error_idx: Vec<Option<usize>>,
     pub b: Mat,
     pub param_names: Vec<String>,
     pub vcov: Mat,
     pub xpxinv: Mat,
+    #[serde(default)]
+    pub xtx_full: Mat,
     pub over_param_names: Vec<String>,
     pub b_over: Mat,
     pub xpxinv_over: Mat,
+    #[serde(default)]
+    pub xtx_over: Mat,
+    #[serde(default)]
+    pub b_eff: Mat,
+    #[serde(default)]
+    pub xpxinv_eff: Mat,
     pub e: Mat,
     pub h_model: Mat,
     pub h_terms: Vec<Mat>,
@@ -1485,6 +1701,48 @@ fn dummy_coding_columns(
         for (ri, &r) in est_rows.iter().enumerate() {
             if ds.rows[r][var_col].as_number() == Some(lvl) {
                 vals[ri] = 1.0;
+            }
+        }
+        cols.push(vals);
+        labels.push(format!("{}.{}", fmt_level(lvl), vname));
+    }
+    (cols, labels)
+}
+
+/// Sum-to-zero effect coding for Type III marginal main effects & interactions:
+/// emits `L - 1` columns `1_{x=lvl_k} - 1_{x=lvl_0}` (or a single 1s column when `keep_single && L == 1`).
+fn effect_coding_columns(
+    ds: &Dataset,
+    var_col: usize,
+    est_rows: &[usize],
+    vname: &str,
+    keep_single: bool,
+) -> (Vec<Vec<f64>>, Vec<String>) {
+    let mut levels: Vec<f64> = Vec::new();
+    for &r in est_rows {
+        if let Some(v) = ds.rows[r][var_col].as_number() {
+            if !levels.contains(&v) {
+                levels.push(v);
+            }
+        }
+    }
+    levels.sort_by(|a, b| a.total_cmp(b));
+    if levels.is_empty() || (levels.len() == 1 && !keep_single) {
+        return (Vec::new(), Vec::new());
+    }
+    if levels.len() == 1 {
+        return (vec![vec![1.0; est_rows.len()]], vec![format!("{}.{}", fmt_level(levels[0]), vname)]);
+    }
+    let base_lvl = levels[0];
+    let mut cols = Vec::with_capacity(levels.len() - 1);
+    let mut labels = Vec::with_capacity(levels.len() - 1);
+    for &lvl in levels.iter().skip(1) {
+        let mut vals = vec![0.0; est_rows.len()];
+        for (ri, &r) in est_rows.iter().enumerate() {
+            match ds.rows[r][var_col].as_number() {
+                Some(v) if v == lvl => vals[ri] = 1.0,
+                Some(v) if v == base_lvl => vals[ri] = -1.0,
+                _ => {}
             }
         }
         cols.push(vals);
@@ -1625,6 +1883,87 @@ fn nested_all_level_coding_columns(
     nested_coding_columns_inner(ds, b_col, parent_cols, est_rows, b_name, parent_names, true)
 }
 
+fn nested_effect_coding_columns(
+    ds: &Dataset,
+    b_col: usize,
+    parent_cols: &[usize],
+    est_rows: &[usize],
+    b_name: &str,
+    parent_names: &[String],
+) -> (Vec<Vec<f64>>, Vec<String>) {
+    let mut parent_tuples: Vec<Vec<f64>> = Vec::new();
+    for &r in est_rows {
+        let mut tup = Vec::with_capacity(parent_cols.len());
+        let mut ok = true;
+        for &pc in parent_cols {
+            if let Some(v) = ds.rows[r][pc].as_number() {
+                tup.push(v);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && !parent_tuples.contains(&tup) {
+            parent_tuples.push(tup);
+        }
+    }
+    parent_tuples.sort_by(|x, y| {
+        for (a, b) in x.iter().zip(y) {
+            let ord = a.total_cmp(b);
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
+    let mut cols = Vec::new();
+    let mut labels = Vec::new();
+    for ptup in &parent_tuples {
+        let mut b_levels: Vec<f64> = Vec::new();
+        for &r in est_rows {
+            let matches_parent = parent_cols
+                .iter()
+                .zip(ptup)
+                .all(|(&pc, &pv)| ds.rows[r][pc].as_number() == Some(pv));
+            if matches_parent {
+                if let Some(bv) = ds.rows[r][b_col].as_number() {
+                    if !b_levels.contains(&bv) {
+                        b_levels.push(bv);
+                    }
+                }
+            }
+        }
+        b_levels.sort_by(|x, y| x.total_cmp(y));
+        if b_levels.len() <= 1 {
+            continue;
+        }
+        let base_bl = b_levels[0];
+        for &bl in b_levels.iter().skip(1) {
+            let mut vals = vec![0.0; est_rows.len()];
+            for (ri, &r) in est_rows.iter().enumerate() {
+                let matches_parent = parent_cols
+                    .iter()
+                    .zip(ptup)
+                    .all(|(&pc, &pv)| ds.rows[r][pc].as_number() == Some(pv));
+                if matches_parent {
+                    match ds.rows[r][b_col].as_number() {
+                        Some(v) if v == bl => vals[ri] = 1.0,
+                        Some(v) if v == base_bl => vals[ri] = -1.0,
+                        _ => {}
+                    }
+                }
+            }
+            cols.push(vals);
+            let mut parts = vec![format!("{}.{}", fmt_level(bl), b_name)];
+            for (pv, pn) in ptup.iter().zip(parent_names) {
+                parts.push(format!("{}.{}", fmt_level(*pv), pn));
+            }
+            labels.push(parts.join("#"));
+        }
+    }
+    (cols, labels)
+}
+
 fn base_term_variables(token: &str) -> Vec<(String, bool)> {
     token
         .split('#')
@@ -1680,17 +2019,19 @@ struct ManovaRhsParsed {
     term_labels: Vec<Vec<String>>,
     term_over_columns: Vec<Vec<Vec<f64>>>,
     term_over_labels: Vec<Vec<String>>,
+    term_eff_columns: Vec<Vec<Vec<f64>>>,
     term_error_idx: Vec<Option<usize>>,
 }
 
 /// Build Cartesian product columns for an interaction child `a#b|parents`.
+/// `mode`: 0 = dummy coding, 1 = all-level overparameterized, 2 = sum-to-zero effect coding.
 fn interaction_child_coding(
     ds: &Dataset,
     c_names: &[String],
     p_cols: &[usize],
     p_names: &[String],
     est_rows: &[usize],
-    keep_all: bool,
+    mode: u8,
 ) -> Result<(Vec<Vec<f64>>, Vec<String>), String> {
     let mut parent_tuples: Vec<Vec<f64>> = Vec::new();
     for &r in est_rows {
@@ -1724,10 +2065,10 @@ fn interaction_child_coding(
         let mut sub_lbls: Vec<String> = vec![String::new()];
         for cn in c_names {
             let c_col = ds.column_index(cn)?;
-            let (dc, dl) = if keep_all {
-                all_level_coding_columns(ds, c_col, &sub_rows, cn)
-            } else {
-                dummy_coding_columns(ds, c_col, &sub_rows, cn, false)
+            let (dc, dl) = match mode {
+                1 => all_level_coding_columns(ds, c_col, &sub_rows, cn),
+                2 => effect_coding_columns(ds, c_col, &sub_rows, cn, false),
+                _ => dummy_coding_columns(ds, c_col, &sub_rows, cn, false),
             };
             if dc.is_empty() {
                 sub_cols.clear();
@@ -1818,6 +2159,7 @@ fn parse_manova_rhs(
     let mut term_labels: Vec<Vec<String>> = Vec::new();
     let mut term_over_columns: Vec<Vec<Vec<f64>>> = Vec::new();
     let mut term_over_labels: Vec<Vec<String>> = Vec::new();
+    let mut term_eff_columns: Vec<Vec<Vec<f64>>> = Vec::new();
     let mut term_error_idx: Vec<Option<usize>> = Vec::new();
     // Track terms belonging to the current stratum before a `/`.
     let mut pending_terms: Vec<usize> = Vec::new();
@@ -1856,24 +2198,29 @@ fn parse_manova_rhs(
                 let c_col = ds.column_index(&c_names[0])?;
                 let (cols, lbls) = nested_coding_columns(ds, c_col, &p_cols, est_rows, &c_names[0], &p_names);
                 let (ocols, olbls) = nested_all_level_coding_columns(ds, c_col, &p_cols, est_rows, &c_names[0], &p_names);
+                let (ecols, _) = nested_effect_coding_columns(ds, c_col, &p_cols, est_rows, &c_names[0], &p_names);
                 term_names.push(raw.to_string());
                 term_columns.push(cols);
                 term_labels.push(lbls);
                 term_over_columns.push(ocols);
                 term_over_labels.push(olbls);
+                term_eff_columns.push(ecols);
             } else {
-                let (cols, lbls) = interaction_child_coding(ds, c_names, &p_cols, &p_names, est_rows, false)?;
-                let (ocols, olbls) = interaction_child_coding(ds, c_names, &p_cols, &p_names, est_rows, true)?;
+                let (cols, lbls) = interaction_child_coding(ds, c_names, &p_cols, &p_names, est_rows, 0)?;
+                let (ocols, olbls) = interaction_child_coding(ds, c_names, &p_cols, &p_names, est_rows, 1)?;
+                let (ecols, _) = interaction_child_coding(ds, c_names, &p_cols, &p_names, est_rows, 2)?;
                 term_names.push(raw.to_string());
                 term_columns.push(cols);
                 term_labels.push(lbls);
                 term_over_columns.push(ocols);
                 term_over_labels.push(olbls);
+                term_eff_columns.push(ecols);
             }
         } else {
             let vars = base_term_variables(raw);
             let mut factor_blocks: Vec<(Vec<Vec<f64>>, Vec<String>)> = Vec::new();
             let mut over_blocks: Vec<(Vec<Vec<f64>>, Vec<String>)> = Vec::new();
+            let mut eff_blocks: Vec<(Vec<Vec<f64>>, Vec<String>)> = Vec::new();
             for (vname, is_cont) in &vars {
                 let col = ds.column_index(vname)?;
                 if *is_cont {
@@ -1882,7 +2229,8 @@ fn parse_manova_rhs(
                         .map(|&r| ds.rows[r][col].as_number().unwrap_or(f64::NAN))
                         .collect();
                     factor_blocks.push((vec![v.clone()], vec![vname.clone()]));
-                    over_blocks.push((vec![v], vec![vname.clone()]));
+                    over_blocks.push((vec![v.clone()], vec![vname.clone()]));
+                    eff_blocks.push((vec![v], vec![vname.clone()]));
                 } else {
                     let (cols, lbls) = dummy_coding_columns(ds, col, est_rows, vname, noconstant);
                     if !cols.is_empty() {
@@ -1892,10 +2240,15 @@ fn parse_manova_rhs(
                     if !ocols.is_empty() {
                         over_blocks.push((ocols, olbls));
                     }
+                    let (ecols, elbls) = effect_coding_columns(ds, col, est_rows, vname, noconstant);
+                    if !ecols.is_empty() {
+                        eff_blocks.push((ecols, elbls));
+                    }
                 }
             }
             let (cols, lbls) = cartesian_factor_blocks(factor_blocks, est_rows.len());
             let (ocols, olbls) = cartesian_factor_blocks(over_blocks, est_rows.len());
+            let (ecols, _) = cartesian_factor_blocks(eff_blocks, est_rows.len());
             let display_name = vars
                 .iter()
                 .map(|(v, is_c)| if *is_c { format!("c.{v}") } else { v.clone() })
@@ -1906,6 +2259,7 @@ fn parse_manova_rhs(
             term_labels.push(lbls);
             term_over_columns.push(ocols);
             term_over_labels.push(olbls);
+            term_eff_columns.push(ecols);
         }
         term_error_idx.push(None);
         if expect_error {
@@ -1923,6 +2277,7 @@ fn parse_manova_rhs(
         term_labels,
         term_over_columns,
         term_over_labels,
+        term_eff_columns,
         term_error_idx,
     })
 }
@@ -2007,6 +2362,7 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         term_labels: term_param_labels,
         term_over_columns: term_over_cols_lists,
         term_over_labels: term_over_param_labels,
+        term_eff_columns: term_eff_cols_lists,
         term_error_idx,
     } = parse_manova_rhs(&rhs_part, &ds, &est_rows, noconstant)?;
     let mut x_cols: Vec<Vec<f64>> = Vec::new();
@@ -2021,6 +2377,16 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         }
         term_col_idx.push(idxs);
     }
+    let mut x_eff_cols: Vec<Vec<f64>> = Vec::new();
+    let mut term_eff_col_idx: Vec<Vec<usize>> = Vec::new();
+    for cols in &term_eff_cols_lists {
+        let mut idxs = Vec::new();
+        for col in cols {
+            idxs.push(x_eff_cols.len());
+            x_eff_cols.push(col.clone());
+        }
+        term_eff_col_idx.push(idxs);
+    }
     let mut x_over_cols: Vec<Vec<f64>> = Vec::new();
     let mut over_param_names: Vec<String> = Vec::new();
     for (ti, cols) in term_over_cols_lists.iter().enumerate() {
@@ -2032,6 +2398,7 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     if !noconstant {
         x_cols.push(vec![1.0; n]);
         param_names.push("_cons".to_string());
+        x_eff_cols.push(vec![1.0; n]);
         x_over_cols.push(vec![1.0; n]);
         over_param_names.push("_cons".to_string());
     }
@@ -2040,6 +2407,13 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     for ri in 0..n {
         for cj in 0..p_design {
             x[ri][cj] = x_cols[cj][ri];
+        }
+    }
+    let p_eff = x_eff_cols.len();
+    let mut x_eff = zeros(n, p_eff);
+    for ri in 0..n {
+        for cj in 0..p_eff {
+            x_eff[ri][cj] = x_eff_cols[cj][ri];
         }
     }
     let p_over = x_over_cols.len();
@@ -2061,8 +2435,13 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     let (xtx_inv, x_rank) = pinv_symmetric(&xtx);
     let xty = matmul(&xt, &y);
     let b = matmul(&xtx_inv, &xty); // p_design x py
+    // Sum-to-zero effect-coded fit for exact Type III marginal main effects & interactions.
+    let xet = transpose(&x_eff);
+    let (xpxinv_eff, _) = pinv_symmetric(&matmul(&xet, &x_eff));
+    let b_eff = matmul(&xpxinv_eff, &matmul(&xet, &y));
     let xot = transpose(&x_over);
-    let (xpxinv_over, _) = pinv_symmetric(&matmul(&xot, &x_over));
+    let xtx_over = matmul(&xot, &x_over);
+    let (xpxinv_over, _) = pinv_symmetric(&xtx_over);
     let b_over = matmul(&xpxinv_over, &matmul(&xot, &y));
     let yb = matmul(&x, &b);
     let resid = sub(&y, &yb);
@@ -2095,10 +2474,10 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     };
     let h_model = sub(&total_sscp, &e);
     let df_model = x_rank.saturating_sub(usize::from(!noconstant));
-    // First compute H_term and df_term for every term.
+    // First compute Type III H_term and df_term for every term using effect-coded design.
     let mut h_terms: Vec<Mat> = Vec::new();
     let mut df_terms: Vec<usize> = Vec::new();
-    for idxs in &term_col_idx {
+    for idxs in &term_eff_col_idx {
         if idxs.is_empty() {
             h_terms.push(zeros(py, py));
             df_terms.push(0);
@@ -2108,14 +2487,14 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         let mut sub_inv = zeros(df_cand, df_cand);
         for (a, &ia) in idxs.iter().enumerate() {
             for (bb, &ib) in idxs.iter().enumerate() {
-                sub_inv[a][bb] = xtx_inv[ia][ib];
+                sub_inv[a][bb] = xpxinv_eff[ia][ib];
             }
         }
         let (inv_sub, rk) = pinv_symmetric(&sub_inv);
         let mut cb = zeros(df_cand, py);
         for (a, &ia) in idxs.iter().enumerate() {
             for j in 0..py {
-                cb[a][j] = b[ia][j];
+                cb[a][j] = b_eff[ia][j];
             }
         }
         let h = matmul(&transpose(&cb), &matmul(&inv_sub, &cb));
@@ -2157,18 +2536,44 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             }
         }
     }
-    let mut b_names = Vec::with_capacity(p_design * py);
-    let mut b_vals = Vec::with_capacity(p_design * py);
-    let mut ses_flat = Vec::with_capacity(p_design * py);
-    let mut stripe_eqs = Vec::with_capacity(p_design * py);
-    let mut stripe_names = Vec::with_capacity(p_design * py);
+    // Build full overparameterized e(b)/e(V) & FittedRegression with 0.0 entries for omitted base levels
+    // so `test [y3]3.rootstock = ([y3]1.rootstock + [y3]2.rootstock)/2` resolves base levels natively.
+    let full_param_names = &over_param_names;
+    let p_full = full_param_names.len();
+    let param_to_dummy: Vec<Option<usize>> = full_param_names
+        .iter()
+        .map(|nm| param_names.iter().position(|pn| pn == nm))
+        .collect();
+    let mut vcov_full = zeros(p_full * py, p_full * py);
+    for ei in 0..py {
+        for ej in 0..py {
+            for a in 0..p_full {
+                if let Some(da) = param_to_dummy[a] {
+                    for bb in 0..p_full {
+                        if let Some(db) = param_to_dummy[bb] {
+                            vcov_full[ei * p_full + a][ej * p_full + bb] = vcov[ei * p_design + da][ej * p_design + db];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut b_names = Vec::with_capacity(p_full * py);
+    let mut b_vals = Vec::with_capacity(p_full * py);
+    let mut ses_flat = Vec::with_capacity(p_full * py);
+    let mut stripe_eqs = Vec::with_capacity(p_full * py);
+    let mut stripe_names = Vec::with_capacity(p_full * py);
     for j in 0..py {
-        for a in 0..p_design {
-            b_names.push(format!("{}:{}", dep_names[j], param_names[a]));
-            b_vals.push(b[a][j]);
-            ses_flat.push(vcov[j * p_design + a][j * p_design + a].max(0.0).sqrt());
+        for a in 0..p_full {
+            b_names.push(format!("{}:{}", dep_names[j], full_param_names[a]));
+            let (cv, sv) = match param_to_dummy[a] {
+                Some(da) => (b[da][j], vcov[j * p_design + da][j * p_design + da].max(0.0).sqrt()),
+                None => (0.0, 0.0),
+            };
+            b_vals.push(cv);
+            ses_flat.push(sv);
             stripe_eqs.push(dep_names[j].clone());
-            stripe_names.push(param_names[a].clone());
+            stripe_names.push(full_param_names[a].clone());
         }
     }
     let mut e_map = HashMap::new();
@@ -2229,7 +2634,7 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     let mut b_sm = with_names(to_stata(p_design, py, &b), &param_names, &dep_names);
     b_sm.row_eqs = vec!["_".to_string(); p_design];
     interp.e_matrices.insert("B".to_string(), b_sm);
-    let mut v_sm = to_stata(p_design * py, p_design * py, &vcov);
+    let mut v_sm = to_stata(p_full * py, p_full * py, &vcov_full);
     v_sm.row_names = stripe_names.clone();
     v_sm.col_names = stripe_names;
     v_sm.row_eqs = stripe_eqs.clone();
@@ -2252,7 +2657,7 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         terms: Vec::new(),
         coefs: b_vals,
         ses: ses_flat,
-        vcov: vcov.clone(),
+        vcov: vcov_full,
         noconstant: true,
         sample_mask: sample_mask.clone(),
         n_obs: n,
@@ -2286,14 +2691,19 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         dep_names,
         term_names,
         term_cols: term_col_idx,
+        term_eff_cols: term_eff_col_idx,
         term_error_idx,
         b,
         param_names,
         vcov,
         xpxinv: xtx_inv,
+        xtx_full: xtx,
         over_param_names,
         b_over,
         xpxinv_over,
+        xtx_over,
+        b_eff,
+        xpxinv_eff,
         e,
         h_model,
         h_terms,
@@ -2371,7 +2781,7 @@ fn print_manova_rows(label: &str, stats: &[QuartetStat], dfh: usize) {
     }
     for (i, s) in stats.iter().enumerate() {
         let l = if i == 0 { label } else { "" };
-        let code = s.name;
+        let code = &s.name;
         if i == 0 {
             println!(
                 "{:>26}   {} {:>9} {:>8}   {:>6.1} {:>9.1} {:>9.2} {:>7.4} {}",
@@ -2387,46 +2797,95 @@ fn print_manova_rows(label: &str, stats: &[QuartetStat], dfh: usize) {
     let _ = print_quartet_lines;
 }
 
-pub(super) fn exec_mvreg_after_manova(interp: &mut Interpreter) -> Result<(), String> {
+pub(super) fn exec_mvreg_after_manova(interp: &mut Interpreter, options: &str, quiet_cmd: bool) -> Result<(), String> {
     let fit = interp
         .mv_state
         .last_manova
         .clone()
         .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-    if interp.options.quiet {
+    let mut show_corr = false;
+    let mut noheader = false;
+    let mut notable = false;
+    let mut level = interp.level;
+    for opt in split_option_tokens(options) {
+        let low = opt.to_ascii_lowercase();
+        if low == "corr" || low == "cor" {
+            show_corr = true;
+        } else if low == "noheader" || low == "nohead" {
+            noheader = true;
+        } else if low == "notable" || low == "notab" {
+            notable = true;
+        } else if let Some(inner) = parse_paren_option(&opt, &["level", "lev"]) {
+            level = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
+        }
+    }
+    if quiet_cmd || interp.options.quiet {
         return Ok(());
     }
     let p = fit.param_names.len();
-    let level = interp.level;
     let tc = crate::regression::t_inv_two_sided(1.0 - level / 100.0, fit.df_r as f64);
-    println!("{:<18} {:>7} {:>7} {:>11} {:>10} {:>11} {:>10}", "Equation", "Obs", "Parms", "RMSE", "\"R-sq\"", "F", "P>F");
-    for (j, dep) in fit.dep_names.iter().enumerate() {
-        let mean: f64 = fit.y.iter().map(|r| r[j]).sum::<f64>() / fit.n_obs as f64;
-        let tss: f64 = if fit.noconstant {
-            fit.y.iter().map(|r| r[j] * r[j]).sum()
-        } else {
-            fit.y.iter().map(|r| (r[j] - mean).powi(2)).sum()
-        };
-        let rss: f64 = fit.resid.iter().map(|r| r[j].powi(2)).sum();
-        let dfm = p.saturating_sub(usize::from(!fit.noconstant));
-        let rmse = (rss / fit.df_r as f64).sqrt();
-        let r2 = if tss > 0.0 { (tss - rss) / tss } else { 0.0 };
-        let f = if rss > 0.0 && dfm > 0 { ((tss - rss) / dfm as f64) / (rss / fit.df_r as f64) } else { f64::NAN };
-        let pf = if f.is_finite() { crate::regression::f_sf(f, dfm as f64, fit.df_r as f64) } else { f64::NAN };
-        println!("{:<18} {:>7} {:>7} {:>11.6} {:>10.4} {:>11.4} {:>10.4}", dep, fit.n_obs, p, rmse, r2, f, pf);
-    }
-    println!();
-    println!("{:>16} {:>12} {:>12} {:>7} {:>8}   [{:.0}% conf. interval]", "", "Coefficient", "Std. err.", "t", "P>|t|", level);
-    for (j, dep) in fit.dep_names.iter().enumerate() {
-        println!("{dep}");
-        for a in 0..p {
-            let coef = fit.b[a][j];
-            let se = fit.vcov[j * p + a][j * p + a].max(0.0).sqrt();
-            let t = if se > 0.0 { coef / se } else { 0.0 };
-            let pv = if se > 0.0 { crate::regression::t_two_sided_p(t.abs(), fit.df_r as f64) } else { f64::NAN };
-            println!("{:>16} {:>12} {:>12} {:>7.2} {:>8.3} {:>12} {:>12}", fit.param_names[a], fmt(coef, 6), fmt(se, 6), t, pv, fmt(coef - tc * se, 6), fmt(coef + tc * se, 6));
+    if !noheader {
+        println!("{:<18} {:>7} {:>7} {:>11} {:>10} {:>11} {:>10}", "Equation", "Obs", "Parms", "RMSE", "\"R-sq\"", "F", "P>F");
+        for (j, dep) in fit.dep_names.iter().enumerate() {
+            let mean: f64 = fit.y.iter().map(|r| r[j]).sum::<f64>() / fit.n_obs as f64;
+            let tss: f64 = if fit.noconstant {
+                fit.y.iter().map(|r| r[j] * r[j]).sum()
+            } else {
+                fit.y.iter().map(|r| (r[j] - mean).powi(2)).sum()
+            };
+            let rss: f64 = fit.resid.iter().map(|r| r[j].powi(2)).sum();
+            let dfm = p.saturating_sub(usize::from(!fit.noconstant));
+            let rmse = (rss / fit.df_r as f64).sqrt();
+            let r2 = if tss > 0.0 { (tss - rss) / tss } else { 0.0 };
+            let f = if rss > 0.0 && dfm > 0 { ((tss - rss) / dfm as f64) / (rss / fit.df_r as f64) } else { f64::NAN };
+            let pf = if f.is_finite() { crate::regression::f_sf(f, dfm as f64, fit.df_r as f64) } else { f64::NAN };
+            println!("{:<18} {:>7} {:>7} {:>11.6} {:>10.4} {:>11.4} {:>10.4}", dep, fit.n_obs, p, rmse, r2, f, pf);
         }
         println!();
+    }
+    if !notable {
+        println!("{:>16} {:>12} {:>12} {:>7} {:>8}   [{:.0}% conf. interval]", "", "Coefficient", "Std. err.", "t", "P>|t|", level);
+        for (j, dep) in fit.dep_names.iter().enumerate() {
+            println!("{dep}");
+            for a in 0..p {
+                let coef = fit.b[a][j];
+                let se = fit.vcov[j * p + a][j * p + a].max(0.0).sqrt();
+                let t = if se > 0.0 { coef / se } else { 0.0 };
+                let pv = if se > 0.0 { crate::regression::t_two_sided_p(t.abs(), fit.df_r as f64) } else { f64::NAN };
+                println!("{:>16} {:>12} {:>12} {:>7.2} {:>8.3} {:>12} {:>12}", fit.param_names[a], fmt(coef, 6), fmt(se, 6), t, pv, fmt(coef - tc * se, 6), fmt(coef + tc * se, 6));
+            }
+            println!();
+        }
+    }
+    if show_corr {
+        let py = fit.dep_names.len();
+        let mut rmat = zeros(py, py);
+        let mut bp_chi2 = 0.0;
+        for i in 0..py {
+            for j in 0..py {
+                let den = (fit.e[i][i] * fit.e[j][j]).max(1e-30).sqrt();
+                rmat[i][j] = fit.e[i][j] / den;
+                if j < i {
+                    bp_chi2 += (fit.n_obs as f64) * rmat[i][j] * rmat[i][j];
+                }
+            }
+        }
+        let df_bp = py * (py - 1) / 2;
+        let p_bp = crate::regression::chi2_sf(bp_chi2, df_bp as f64);
+        println!("Correlation matrix of residuals:");
+        print!("{:>14}", "");
+        for dep in &fit.dep_names {
+            print!(" {:>10}", dep);
+        }
+        println!();
+        for i in 0..py {
+            print!("{:>14}", fit.dep_names[i]);
+            for j in 0..=i {
+                print!(" {:>10.4}", rmat[i][j]);
+            }
+            println!();
+        }
+        println!("Breusch-Pagan test of independence: chi2({df_bp}) = {bp_chi2:.3}, Pr = {p_bp:.4}");
     }
     Ok(())
 }
@@ -2435,7 +2894,7 @@ pub(super) fn exec_mvreg_after_manova(interp: &mut Interpreter) -> Result<(), St
 // Procrustes
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProcrustesFit {
     pub x_names: Vec<String>,
     pub y_names: Vec<String>,
@@ -3193,13 +3652,31 @@ pub(super) fn exec_manovatest(interp: &mut Interpreter, rest: &str, quiet: bool)
         if c.is_empty() {
             return Err(rc_err(503, format!("test({tname}) must have {p_over} columns")));
         }
-        let (b_use, xpx_use) = if c[0].len() == p_over {
-            (&fit.b_over, &fit.xpxinv_over)
+        let (b_use, xpx_use, xtx_use) = if c[0].len() == p_over {
+            (&fit.b_over, &fit.xpxinv_over, &fit.xtx_over)
         } else if c[0].len() == p_design {
-            (&fit.b, &fit.xpxinv)
+            (&fit.b, &fit.xpxinv, &fit.xtx_full)
         } else {
             return Err(rc_err(503, format!("test({tname}) must have {p_over} columns")));
         };
+        // Verify estimability: C * (X'X)^+ * (X'X) == C
+        if !xtx_use.is_empty() {
+            let proj = matmul(xpx_use, xtx_use);
+            let c_proj = matmul(&c, &proj);
+            let c_max = c.iter().flatten().map(|v| v.abs()).fold(0.0_f64, f64::max).max(1.0);
+            let mut max_err = 0.0_f64;
+            for i in 0..c.len() {
+                for j in 0..c[0].len() {
+                    let d = (c[i][j] - c_proj[i][j]).abs();
+                    if d > max_err {
+                        max_err = d;
+                    }
+                }
+            }
+            if max_err > 1e-7 * c_max {
+                return Err(rc_err(198, format!("test({tname}) is not testable")));
+            }
+        }
         let cb = matmul(&c, b_use);
         let cxct = matmul(&matmul(&c, xpx_use), &transpose(&c));
         let (cxct_inv, rk) = pinv_symmetric(&cxct);
@@ -3214,12 +3691,18 @@ pub(super) fn exec_manovatest(interp: &mut Interpreter, rest: &str, quiet: bool)
         } else {
             (main.trim(), None)
         };
+        // Use effect-coded Type III design when available (fallback to dummy design for older snapshots).
+        let (b_t3, xpx_t3, tcols_t3) = if !fit.b_eff.is_empty() && fit.term_eff_cols.len() == fit.term_names.len() {
+            (&fit.b_eff, &fit.xpxinv_eff, &fit.term_eff_cols)
+        } else {
+            (&fit.b, &fit.xpxinv, &fit.term_cols)
+        };
         let mut h_cols: Vec<usize> = Vec::new();
         let mut h_names: Vec<String> = Vec::new();
         for tok in term_part.split_whitespace() {
             let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
                 .ok_or_else(|| rc_err(111, format!("term {tok} not found in last manova")))?;
-            h_cols.extend(&fit.term_cols[tidx]);
+            h_cols.extend(&tcols_t3[tidx]);
             h_names.push(fit.term_names[tidx].clone());
         }
         if h_cols.is_empty() {
@@ -3228,14 +3711,14 @@ pub(super) fn exec_manovatest(interp: &mut Interpreter, rest: &str, quiet: bool)
         let mut sub_inv = zeros(h_cols.len(), h_cols.len());
         for (a, &ia) in h_cols.iter().enumerate() {
             for (bb, &ib) in h_cols.iter().enumerate() {
-                sub_inv[a][bb] = fit.xpxinv[ia][ib];
+                sub_inv[a][bb] = xpx_t3[ia][ib];
             }
         }
         let (inv_sub, df_h) = pinv_symmetric(&sub_inv);
         let mut cb = zeros(h_cols.len(), py);
         for (a, &ia) in h_cols.iter().enumerate() {
             for j in 0..py {
-                cb[a][j] = fit.b[ia][j];
+                cb[a][j] = b_t3[ia][j];
             }
         }
         let h = matmul(&transpose(&cb), &matmul(&inv_sub, &cb));
@@ -3244,19 +3727,19 @@ pub(super) fn exec_manovatest(interp: &mut Interpreter, rest: &str, quiet: bool)
             for tok in ep.split_whitespace() {
                 let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
                     .ok_or_else(|| rc_err(111, format!("error term {tok} not found in last manova")))?;
-                e_cols.extend(&fit.term_cols[tidx]);
+                e_cols.extend(&tcols_t3[tidx]);
             }
             let mut sub_e = zeros(e_cols.len(), e_cols.len());
             for (a, &ia) in e_cols.iter().enumerate() {
                 for (bb, &ib) in e_cols.iter().enumerate() {
-                    sub_e[a][bb] = fit.xpxinv[ia][ib];
+                    sub_e[a][bb] = xpx_t3[ia][ib];
                 }
             }
             let (inv_e, rk_e) = pinv_symmetric(&sub_e);
             let mut eb = zeros(e_cols.len(), py);
             for (a, &ia) in e_cols.iter().enumerate() {
                 for j in 0..py {
-                    eb[a][j] = fit.b[ia][j];
+                    eb[a][j] = b_t3[ia][j];
                 }
             }
             (matmul(&transpose(&eb), &matmul(&inv_e, &eb)), rk_e.max(1))

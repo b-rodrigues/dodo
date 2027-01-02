@@ -7,7 +7,7 @@ test_that("MV manual mvmanovapostestimation: examples", {
     c(
       "use \"rootstock.dta\"",
       "manova y1 y2 y3 y4 = rootstock",
-      "test [y3]3.rootstock = [y3]2.rootstock/2",
+      "test [y3]3.rootstock = ([y3]1.rootstock + [y3]2.rootstock)/2",
       "lincom [y3]4.rootstock - [y1]4.rootstock",
       "use \"metabolic.dta\"",
       "manova y1 y2 = group",

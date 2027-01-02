@@ -3127,11 +3127,11 @@ impl Interpreter {
 
     #[allow(clippy::needless_range_loop)]
     pub(super) fn exec_mvreg(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (mv_main, _mv_opts) = split_comma(rest);
+        let (mv_main, mv_opts) = split_comma(rest);
         if mv_main.trim().is_empty()
             && matches!(self.e_results.get("cmd"), Some(crate::dataset::Cell::String(c)) if c == "manova")
         {
-            return crate::interpreter::mv_models::exec_mvreg_after_manova(self);
+            return crate::interpreter::mv_models::exec_mvreg_after_manova(self, mv_opts, quiet);
         }
         let (main, options) = split_comma(rest);
         let mut noconstant = false;

@@ -12,7 +12,7 @@ use super::mv_cmds::parse_matrix_arg;
 use crate::mv::*;
 use crate::output::{print, println};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct MdsFit {
     pub cmd: String,
     pub method: String,
@@ -564,18 +564,27 @@ fn run_modern_mds(
     let is_mono = transform.starts_with("mono");
     let is_power = transform.starts_with("pow");
 
-    // Pre-rescale initial Y to match dist norm for stable convergence
+    // Pre-rescale initial Y to match dist norm for stable convergence.
+    // For Kruskal stress-1 (`loss == "stress"`), optimal scale is D2 / C (not C / B2).
     if !is_mono {
-        let mut num = 0.0;
-        let mut den = 0.0;
+        let mut c_sum = 0.0;
+        let mut b2_sum = 0.0;
+        let mut d2_sum = 0.0;
         for i in 0..n {
             for j in (i + 1)..n {
-                num += w[i][j] * dist[i][j] * fitted[i][j];
-                den += w[i][j] * fitted[i][j] * fitted[i][j];
+                c_sum += w[i][j] * dist[i][j] * fitted[i][j];
+                b2_sum += w[i][j] * fitted[i][j] * fitted[i][j];
+                d2_sum += w[i][j] * dist[i][j] * dist[i][j];
             }
         }
-        if num > 0.0 && den > 0.0 {
-            let sc = num / den;
+        let sc = if loss == "stress" {
+            if c_sum > 1e-15 && d2_sum > 0.0 { d2_sum / c_sum } else { 1.0 }
+        } else if c_sum > 0.0 && b2_sum > 0.0 {
+            c_sum / b2_sum
+        } else {
+            1.0
+        };
+        if (sc - 1.0).abs() > 1e-12 && sc.is_finite() && sc > 0.0 {
             for row in &mut y {
                 for v in row {
                     *v *= sc;
@@ -661,18 +670,18 @@ fn run_modern_mds(
             }
         }
         let mut fitted_next = dist_from_config(&y_cand);
-        // For stress-1 (non-monotonic), optimal radial rescale matches fitted norm
+        // For Kruskal stress-1 (`loss == "stress"`), exact radial minimizer is c* = D2 / C.
         if matches!(loss, "stress") && !is_mono {
-            let mut num = 0.0;
-            let mut den = 0.0;
+            let mut c_sum = 0.0;
+            let mut d2_sum = 0.0;
             for i in 0..n {
                 for j in (i + 1)..n {
-                    num += w[i][j] * disp[i][j] * fitted_next[i][j];
-                    den += w[i][j] * fitted_next[i][j] * fitted_next[i][j];
+                    c_sum += w[i][j] * disp[i][j] * fitted_next[i][j];
+                    d2_sum += w[i][j] * disp[i][j] * disp[i][j];
                 }
             }
-            if num > 0.0 && den > 0.0 {
-                let sc = num / den;
+            if c_sum > 1e-15 && d2_sum > 0.0 {
+                let sc = d2_sum / c_sum;
                 for row in &mut y_cand {
                     for v in row {
                         *v *= sc;
@@ -1455,6 +1464,14 @@ pub(super) fn exec_mdsmat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             ((8.0 * len as f64 + 1.0).sqrt() - 1.0) / 2.0
         };
         let n = p.round() as usize;
+        let expected_len = if strict {
+            n.saturating_mul(n.saturating_sub(1)) / 2
+        } else {
+            n.saturating_mul(n + 1) / 2
+        };
+        if n < 2 || len != expected_len {
+            return Err(rc_err(503, "matrix is not a valid triangular vector"));
+        }
         let mut mat = zeros(n, n);
         let flat: Vec<f64> = raw.iter().flatten().copied().collect();
         let mut k = 0;
