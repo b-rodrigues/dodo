@@ -56,14 +56,17 @@
             KFAS
             betareg
             censReg
+            cmprsk
             did
             difR
             dplyr
             flexmix
+            flexsurv
             geigen
             glmnet
             glmmTMB
             haven
+            icenReg
             jsonlite
             lme4
             lmerTest

@@ -5417,13 +5417,15 @@ impl Interpreter {
                 let chi2_p = crate::regression::chi2_sf(chi2_v, fitted.df_m as f64);
                 let r2_p = fitted.r2_p.unwrap_or(0.0);
                 let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
+                let is_wald = is_rob || fitted.noconstant;
                 println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
-                if is_rob {
+                if is_wald {
                     println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
                     println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
+                    let ll_lbl = if is_rob { "Log pseudolikelihood" } else { "Log likelihood" };
                     println!(
                         "{:<48}Pseudo R2     = {r2_p:.4}",
-                        format!("Log pseudolikelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+                        format!("{ll_lbl} = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
                     );
                 } else {
                     println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);
@@ -5663,8 +5665,9 @@ impl Interpreter {
             let chi2_p = crate::regression::chi2_sf(chi2_v, fitted.df_m as f64);
             let r2_p = fitted.r2_p.unwrap_or(0.0);
             let is_rob = !matches!(fitted.vce, VceMode::Oim | VceMode::Ols);
+            let is_wald = is_rob || fitted.noconstant;
             println!("{:<48}Number of obs = {obs_s}", "Poisson regression");
-            if is_rob {
+            if is_wald {
                 let rank_def = matches!(fitted.vce, VceMode::Cluster(_))
                     && fitted
                         .n_clust
@@ -5677,9 +5680,10 @@ impl Interpreter {
                     println!("{:<48}Wald chi2({}) = {chi2_v:.2}", "", fitted.df_m);
                     println!("{:<48}Prob > chi2   = {chi2_p:.4}", "");
                 }
+                let ll_lbl = if is_rob { "Log pseudolikelihood" } else { "Log likelihood" };
                 println!(
                     "{:<48}Pseudo R2     = {r2_p:.4}",
-                    format!("Log pseudolikelihood = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
+                    format!("{ll_lbl} = {}", coef_table::fmt_g(fitted.ll.unwrap_or(0.0), 10))
                 );
             } else {
                 println!("{:<48}LR chi2({})   = {chi2_v:.2}", "", fitted.df_m);

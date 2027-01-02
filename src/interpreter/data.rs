@@ -4842,8 +4842,14 @@ impl Interpreter {
                         {
                             return coef_table::fmt_int_commas(num.round() as usize);
                         }
+                        if vfmt == "%8.0g" && num.is_finite() {
+                            return coef_table::fmt_g(*num, 8);
+                        }
                         if vfmt == "%9.0g" && num.is_finite() {
                             return coef_table::fmt_g(*num, 9);
+                        }
+                        if vfmt == "%10.0g" && num.is_finite() {
+                            return coef_table::fmt_g(*num, 10);
                         }
                         if vfmt == "%12.0g" && num.is_finite() {
                             return coef_table::fmt_g(*num, 12);
