@@ -164,6 +164,9 @@ impl Interpreter {
         if self.exec_xtstreg_margins(rest, quiet)? {
             return Ok(());
         }
+        if self.exec_stintreg_margins(rest, quiet)? {
+            return Ok(());
+        }
         if self.exec_xtheckman_margins(rest, quiet)? {
             return Ok(());
         }
@@ -6365,7 +6368,27 @@ impl Interpreter {
             "durbinalt" | "durbina" | "durbin" => return self.exec_estat_durbina(&full_after, quiet),
             "gof" => return self.exec_estat_gof(rest, quiet),
             "icc" => return self.exec_estat_icc(quiet),
-            "phtest" | "pht" => return self.exec_estat_phtest(&full_after, quiet),
+            "phtest" | "pht" => {
+                if let Some(crate::st::StModelState::Stcox(ref m)) = self.last_st_model.clone() {
+                    return self.exec_estat_phtest_v2(m, &full_after, quiet);
+                }
+                return self.exec_estat_phtest(&full_after, quiet);
+            }
+            "concordance" | "concord" | "concor" | "conc" => {
+                if let Some(crate::st::StModelState::Stcox(ref m)) = self.last_st_model.clone() {
+                    return self.exec_estat_concordance(m, &full_after, quiet);
+                }
+                return Err(rc_err(321, "estat concordance not appropriate"));
+            }
+            "gofplot" => return self.exec_estat_gofplot(&full_after, quiet),
+            "common" | "commo" | "comm" | "com" => {
+                if let Some(crate::st::StModelState::Stmgintcox(ref m)) =
+                    self.last_st_model.clone()
+                {
+                    return self.exec_estat_common(m, &full_after, quiet);
+                }
+                return Err(rc_err(321, "estat common not appropriate"));
+            }
             "classification" | "classif" | "classi" | "class" | "clas" | "cla" => {
                 return self.exec_estat_classification(&full_after, quiet)
             }
@@ -12784,6 +12807,21 @@ impl Interpreter {
                         }
                     }
                 }
+                if let Ok(eq_idx) = t.parse::<usize>() {
+                    if eq_idx >= 1 {
+                        let mut seen: Vec<String> = Vec::new();
+                        for nm in &param_names {
+                            if let Some((eq, _)) = nm.split_once(':') {
+                                if !seen.iter().any(|e| e == eq) {
+                                    seen.push(eq.to_string());
+                                }
+                            }
+                        }
+                        if let Some(lbl) = seen.get(eq_idx - 1) {
+                            return lbl.clone();
+                        }
+                    }
+                }
                 t.to_string()
             }
         };
@@ -16469,6 +16507,9 @@ impl Interpreter {
         if self.active_me().is_some() {
             return self.exec_predict_me(rest);
         }
+        if self.exec_st_predict(rest)? {
+            return Ok(());
+        }
         if let Some(Cell::String(c)) = self.e_results.get("cmd").cloned() {
             if matches!(
                 c.as_str(),
@@ -19283,6 +19324,8 @@ impl Interpreter {
                 let mut b_fmt: Option<String> = None;
                 let mut se_fmt: Option<String> = None;
                 let mut show_se = false;
+                let mut show_t = false;
+                let mut show_p = false;
                 let mut varlabel = false;
                 let mut eform = false;
                 let mut keep_vars: Vec<String> = Vec::new();
@@ -19329,6 +19372,10 @@ impl Interpreter {
                         se_fmt = Some(inner.trim().to_string());
                     } else if low == "se" {
                         show_se = true;
+                    } else if low == "t" {
+                        show_t = true;
+                    } else if low == "p" {
+                        show_p = true;
                     } else if low == "varlabel" || low == "varlabels" {
                         varlabel = true;
                     } else if low == "eform" {
@@ -19342,6 +19389,17 @@ impl Interpreter {
                     for tok in split_names(main.trim()) {
                         if tok == "_all" || tok == "*" {
                             expanded.extend(self.stored_eclass_order.iter().cloned());
+                        } else if tok.contains('*') || tok.contains('?') {
+                            let mut matched = false;
+                            for nm in &self.stored_eclass_order {
+                                if super::wildcard_match(&tok, nm) {
+                                    expanded.push(nm.clone());
+                                    matched = true;
+                                }
+                            }
+                            if !matched {
+                                return Err(rc_err(111, format!("estimation result {tok} not found")));
+                            }
                         } else {
                             expanded.push(tok);
                         }
@@ -19720,6 +19778,43 @@ impl Interpreter {
                             }
                             println!();
                         }
+                        if show_t {
+                            print!("{:>lbl_w$}  ", "");
+                            for (m, (_, _, reg, _)) in regs.iter().enumerate() {
+                                let pnames = &reg_pnames[m];
+                                if let Some(pos) = pnames.iter().position(|n| n == v) {
+                                    let se = reg.ses[pos];
+                                    let tv = if se.is_finite() && se > 0.0 { reg.coefs[pos] / se } else { f64::NAN };
+                                    print!(" {:>col_w$}", if tv.is_finite() { format!("{tv:.2}") } else { String::new() });
+                                } else {
+                                    print!(" {:>col_w$}", "");
+                                }
+                            }
+                            println!();
+                        }
+                        if show_p {
+                            print!("{:>lbl_w$}  ", "");
+                            for (m, (_, _, reg, _)) in regs.iter().enumerate() {
+                                let pnames = &reg_pnames[m];
+                                if let Some(pos) = pnames.iter().position(|n| n == v) {
+                                    let se = reg.ses[pos];
+                                    let pv = if se.is_finite() && se > 0.0 {
+                                        let stat = (reg.coefs[pos] / se).abs();
+                                        if matches!(reg.kind, ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress) && reg.df_r > 0 {
+                                            crate::regression::t_two_sided_p(stat, reg.df_r as f64)
+                                        } else {
+                                            2.0 * (1.0 - normal_cdf(stat))
+                                        }
+                                    } else {
+                                        f64::NAN
+                                    };
+                                    print!(" {:>col_w$}", if pv.is_finite() { format!("{pv:.4}") } else { String::new() });
+                                } else {
+                                    print!(" {:>col_w$}", "");
+                                }
+                            }
+                            println!();
+                        }
                     }
                     if !stat_names.is_empty() {
                         if any_eq {
@@ -19738,10 +19833,18 @@ impl Interpreter {
                             println!();
                         }
                     }
-                    if show_se && star_cutoffs.is_none() {
-                        println!("Legend: b/se");
+                    let mut legend_parts = vec!["b"];
+                    if show_se { legend_parts.push("se"); }
+                    if show_t { legend_parts.push("t"); }
+                    if show_p { legend_parts.push("p"); }
+                    if legend_parts.len() > 1 && star_cutoffs.is_none() {
+                        println!("Legend: {}", legend_parts.join("/"));
                     } else if let Some(cutoffs) = star_cutoffs {
-                        let base = if show_se { "b/se; " } else { "" };
+                        let base = if legend_parts.len() > 1 {
+                            format!("{}; ", legend_parts.join("/"))
+                        } else {
+                            String::new()
+                        };
                         println!(
                             "Legend: {base}* p<{}; ** p<{}; *** p<{}",
                             cutoffs[0], cutoffs[1], cutoffs[2]
@@ -20430,6 +20533,17 @@ impl Interpreter {
                     for tok in split_names(main.trim()) {
                         if tok == "_all" || tok == "*" {
                             expanded.extend(self.stored_eclass_order.iter().cloned());
+                        } else if tok.contains('*') || tok.contains('?') {
+                            let mut matched = false;
+                            for nm in &self.stored_eclass_order {
+                                if super::wildcard_match(&tok, nm) {
+                                    expanded.push(nm.clone());
+                                    matched = true;
+                                }
+                            }
+                            if !matched {
+                                return Err(rc_err(111, format!("estimation result {tok} not found")));
+                            }
                         } else {
                             expanded.push(tok);
                         }
@@ -25678,6 +25792,7 @@ mod xt_ster_tests {
             last_xtmlogit: None,
             last_xt_count_cens: None,
             last_xtstreg: None,
+            last_st_model: None,
             last_xtheckman: Some(xt::surv_heckman::XtheckmanMeta {
                 depvar: "wage".to_string(),
                 depvar_col: 0,

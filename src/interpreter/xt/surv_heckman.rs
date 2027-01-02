@@ -426,6 +426,7 @@ impl Interpreter {
     // 1. `stset` no-arg display (used by `[XT] xtstreg` Example 1)
     // -----------------------------------------------------------------------
 
+    #[allow(dead_code)]
     pub(in crate::interpreter) fn exec_stset_display(&self, quiet: bool) -> Result<(), String> {
         let ds = self.dataset.as_ref().ok_or_else(|| rc_err(3, "no variables defined"))?;
         let st_col = ds.variable_index("_st");

@@ -65,6 +65,9 @@
 # Stata Press Multilevel Mixed-Effects manual example datasets (downloaded on demand)
 /tests/r/manual-me/data/*.dta
 
+# Stata Press Survival Analysis manual example datasets (downloaded on demand)
+/tests/r/manual-st/data/*.dta
+
 # Stata Press Multiple-Imputation manual example datasets (downloaded on demand)
 /tests/r/manual-mi/data/*
 !/tests/r/manual-mi/data/README.md

@@ -3872,6 +3872,8 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
                 .trim();
             if !eq.is_empty() && !var.is_empty() {
                 Some(format!("{eq}:{var}"))
+            } else if !eq.is_empty() {
+                Some(eq.to_string())
             } else {
                 None
             }
@@ -3942,6 +3944,15 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
         .position(|p| p.eq_ignore_ascii_case(target) || canon_factor(p) == target_canon)
     {
         return Ok(pos);
+    }
+    if let Some(bare) = target.strip_prefix('/') {
+        let bare = bare.trim();
+        if let Some(pos) = param_names
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(bare))
+        {
+            return Ok(pos);
+        }
     }
     if let Some(alt) = alt_target.as_deref() {
         let alt_canon = canon_factor(alt);

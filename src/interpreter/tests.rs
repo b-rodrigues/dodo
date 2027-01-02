@@ -4604,7 +4604,7 @@ assert abs(r(risk) - 210) < 1e-8
 strate trt, per(100)
 sts list, at(5 10)
 sts test grp, trend
-assert r(df) == 1 & r(chi2) >= 0
+assert r(df) == 2 & r(chi2) >= 0 & r(df_tr) == 1 & r(chi2_tr) >= 0
 stmh trt, compare(2, 1)
 assert r(rr) > 0
 stcox i.trt i.grp

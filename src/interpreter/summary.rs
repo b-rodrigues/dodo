@@ -1699,15 +1699,52 @@ impl Interpreter {
                     } else {
                         grp_lbl.as_str()
                     };
-                    println!("{:>12}          Mean    Std. dev.       Freq.", grp_hdr);
+                    let mut hdr = format!("{:>12}", grp_hdr);
+                    if show_m {
+                        hdr.push_str("          Mean");
+                    }
+                    if show_s {
+                        hdr.push_str("    Std. dev.");
+                    }
+                    if show_f {
+                        hdr.push_str("       Freq.");
+                    }
+                    println!("{hdr}");
                     grouped.sort_by(|left, right| crate::dataset::compare_cells(&left.0, &right.0));
+                    let print_oneway_row = |lbl: &str, vals: &[f64], w_opt: Option<&[f64]>| {
+                        if show_m && show_s && show_f {
+                            let trunc: String = lbl.chars().take(9).collect();
+                            print_tab_summary_row(&trunc, vals, w_opt);
+                        } else {
+                            let trunc: String = lbl.chars().take(9).collect();
+                            let kind = w_opt.map(|_| WeightKind::FWeight);
+                            let stats = summary_stats(vals, w_opt, kind);
+                            let count = stats.n.round() as usize;
+                            let mut row = format!("{trunc:>12}");
+                            if show_m {
+                                row.push_str(&format!("   {:>10}", super::coef_table::fmt_g(stats.mean, 10)));
+                            }
+                            if show_s {
+                                let sd_s = stats
+                                    .var
+                                    .filter(|v| v.is_finite() && *v >= 0.0)
+                                    .map(|v| super::coef_table::fmt_g(v.sqrt(), 10))
+                                    .unwrap_or_else(|| ".".to_string());
+                                row.push_str(&format!(" {sd_s:>10}"));
+                            }
+                            if show_f {
+                                row.push_str(&format!(" {count:>10}"));
+                            }
+                            println!("{row}");
+                        }
+                    };
                     for (_, key, vals, ws) in grouped {
                         let w_opt = weight_index.map(|_| ws.as_slice());
-                        print_tab_summary_row(&key, &vals, w_opt);
+                        print_oneway_row(&key, &vals, w_opt);
                     }
                     if !all_values.is_empty() {
                         let w_opt = weight_index.map(|_| all_weights.as_slice());
-                        print_tab_summary_row("Total", &all_values, w_opt);
+                        print_oneway_row("Total", &all_values, w_opt);
                     }
                 }
             }

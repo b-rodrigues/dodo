@@ -33,6 +33,7 @@ mod repl;
 mod rng;
 mod sas7bdat;
 mod sem;
+mod st;
 mod xt;
 mod ts_models;
 

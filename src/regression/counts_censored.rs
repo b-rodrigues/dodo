@@ -299,8 +299,8 @@ pub fn fit_poisson_mle(
     };
 
     let ses = diag_sqrt(&vcov);
-    let is_rob = !matches!(vce, VceMode::Ols | VceMode::Oim);
-    let chi2 = if is_rob {
+    let is_wald = noconstant || !matches!(vce, VceMode::Ols | VceMode::Oim);
+    let chi2 = if is_wald {
         let slope_cols: Vec<usize> = active_cols
             .iter()
             .copied()
@@ -323,7 +323,7 @@ pub fn fit_poisson_mle(
     let mut extra_e = HashMap::new();
     extra_e.insert(
         "chi2type".to_string(),
-        Cell::String(if is_rob { "Wald" } else { "LR" }.to_string()),
+        Cell::String(if is_wald { "Wald" } else { "LR" }.to_string()),
     );
     let r2_p = if ll_0.abs() > 0.0 {
         1.0 - current_ll / ll_0

@@ -22,7 +22,7 @@ use crate::regression::{
     fit_fractional_mle,
     fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
-    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle,
+    fit_qreg, fit_rreg, fit_sureg, fit_tobit_mle, fit_truncreg_mle,
     fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
     t_two_sided_p, FittedRegression, ModelKind, SuregEqSpec, VceMode, WeightKind, WeightSpec,
 };
@@ -69,6 +69,7 @@ mod irf_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
+mod st;
 mod xt;
 mod lasso_cmds;
 mod spatial_cmds;
@@ -313,6 +314,7 @@ pub(super) struct XtEstState {
     last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
     last_xt_count_cens: Option<xt::count_cens::XtCountCensMeta>,
     last_xtstreg: Option<xt::surv_heckman::XtstregMeta>,
+    last_st_model: Option<crate::st::StModelState>,
     last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
@@ -326,6 +328,7 @@ impl XtEstState {
             && self.last_xtmlogit.is_none()
             && self.last_xt_count_cens.is_none()
             && self.last_xtstreg.is_none()
+            && self.last_st_model.is_none()
             && self.last_xtheckman.is_none()
             && self.last_dpd.is_none()
             && self.last_xtvar.is_none()
@@ -344,6 +347,17 @@ impl XtEstState {
         }
         if let Some(ref m) = self.last_xtstreg {
             return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_st_model {
+            let mask = match m {
+                crate::st::StModelState::Stcox(x) => x.sample_mask.clone(),
+                crate::st::StModelState::Streg(x) => x.sample_mask.clone(),
+                crate::st::StModelState::Stcrreg(x) => x.sample_mask.clone(),
+                crate::st::StModelState::Stintreg(x) => x.sample_mask.clone(),
+                crate::st::StModelState::Stintcox(x) => x.sample_mask.clone(),
+                crate::st::StModelState::Stmgintcox(x) => x.sample_mask.clone(),
+            };
+            return Some(mask);
         }
         if let Some(ref m) = self.last_xtheckman {
             return Some(m.sample_mask.clone());
@@ -640,6 +654,7 @@ pub struct Interpreter {
     last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
     last_xt_count_cens: Option<xt::count_cens::XtCountCensMeta>,
     last_xtstreg: Option<xt::surv_heckman::XtstregMeta>,
+    last_st_model: Option<crate::st::StModelState>,
     last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
     last_dpd: Option<crate::xt::dynamic::DpdResult>,
     last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
@@ -886,6 +901,7 @@ impl Interpreter {
             last_xtmlogit: None,
             last_xt_count_cens: None,
             last_xtstreg: None,
+            last_st_model: None,
             last_xtheckman: None,
             last_dpd: None,
             last_xtvar: None,
@@ -1867,6 +1883,11 @@ impl Interpreter {
                 | "gnbreg"
                 | "tobit"
                 | "stcox"
+                | "streg"
+                | "stcrreg"
+                | "stintreg"
+                | "stintcox"
+                | "stmgintcox"
                 | "xtlogit"
                 | "xtprobit"
                 | "xtcloglog"
@@ -4076,6 +4097,8 @@ impl Interpreter {
             "stcurve" => {
                 if self.active_me().is_some() {
                     self.exec_stcurve_me(rest, quiet)?;
+                } else if self.last_st_model.is_some() {
+                    self.exec_stcurve_st(rest, quiet)?;
                 } else {
                     self.exec_stcurve_xt(rest, quiet)?;
                 }
@@ -4322,19 +4345,107 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "sts" => {
-                self.exec_sts(rest, quiet)?;
+                self.exec_sts_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ltable" => {
+                self.exec_ltable(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stci" => {
+                self.exec_stci(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stir" => {
+                self.exec_stir(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stmc" => {
+                self.exec_stmc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stptime" => {
+                self.exec_stptime(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stcoxkm" => {
+                self.exec_stcoxkm(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "stdes" | "stdescribe" => {
-                self.exec_stdes(rest, quiet)?;
+                self.exec_stdescribe_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "stsum" => {
-                self.exec_stsum(rest, quiet)?;
+                self.exec_stsum_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "st" => {
+                self.exec_st_display(quiet)?;
+                Ok(Flow::Normal)
+            }
+            "streset" => {
+                self.exec_streset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "st_is" => {
+                self.exec_st_is(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "st_show" => {
+                self.exec_st_show(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "st_ct" => {
+                self.exec_st_ct(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stvary" => {
+                self.exec_stvary(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stfill" => {
+                self.exec_stfill(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stgen" => {
+                self.exec_stgen(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stjoin" => {
+                self.exec_stjoin(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stbase" => {
+                self.exec_stbase(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ct" => {
+                self.exec_ct_display(quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ctset" => {
+                self.exec_ctset(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "cttost" => {
+                self.exec_cttost(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "snapspan" => {
+                self.exec_snapspan(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sttocc" => {
+                self.exec_sttocc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sttoct" => {
+                self.exec_sttoct(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "strate" => {
-                self.exec_strate(rest, quiet)?;
+                self.exec_strate_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lrtest" => {
@@ -4342,25 +4453,16 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "stmh" => {
-                self.exec_stmh(rest, quiet)?;
+                self.exec_stmh_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "stsplit" => {
-                self.exec_stsplit(rest, quiet)?;
+                self.exec_stsplit_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "stphplot" => {
-                if self.options.allow_gui_noop {
-                    if !quiet {
-                        println!("[dodo] skipping GUI/graph command: stphplot");
-                    }
-                    Ok(Flow::Normal)
-                } else {
-                    Err(rc_err(
-                        198,
-                        "GUI/graph command 'stphplot' is not supported in headless mode (pass --allow-gui-noop to skip)",
-                    ))
-                }
+                self.exec_stphplot(rest, quiet)?;
+                Ok(Flow::Normal)
             }
             "estat" => {
                 if self.exec_spatial_estat(rest, quiet)? {
@@ -4849,11 +4951,39 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "stset" => {
-                self.exec_stset(rest, quiet)?;
+                self.exec_stset_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "stcox" => {
-                self.exec_stcox(rest, quiet)?;
+                self.exec_stcox_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "streg" => {
+                self.exec_streg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stcrreg" => {
+                self.exec_stcrreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stintreg" => {
+                self.exec_stintreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stintcox" => {
+                self.exec_stintcox(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stmgintcox" => {
+                self.exec_stmgintcox(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stintphplot" => {
+                self.exec_stintphplot(rest, false, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stintcoxnp" => {
+                self.exec_stintphplot(rest, true, quiet)?;
                 Ok(Flow::Normal)
             }
             "mixed" | "xtmixed" => {
@@ -6337,6 +6467,7 @@ impl Interpreter {
         self.last_xtmlogit = None;
         self.last_xt_count_cens = None;
         self.last_xtstreg = None;
+        self.last_st_model = None;
         self.last_xtheckman = None;
         self.last_dpd = None;
         self.last_xtvar = None;
@@ -6350,6 +6481,7 @@ impl Interpreter {
             last_xtmlogit: self.last_xtmlogit.clone(),
             last_xt_count_cens: self.last_xt_count_cens.clone(),
             last_xtstreg: self.last_xtstreg.clone(),
+            last_st_model: self.last_st_model.clone(),
             last_xtheckman: self.last_xtheckman.clone(),
             last_dpd: self.last_dpd.clone(),
             last_xtvar: self.last_xtvar.clone(),
@@ -6363,6 +6495,7 @@ impl Interpreter {
         self.last_xtmlogit = st.last_xtmlogit;
         self.last_xt_count_cens = st.last_xt_count_cens;
         self.last_xtstreg = st.last_xtstreg;
+        self.last_st_model = st.last_st_model;
         self.last_xtheckman = st.last_xtheckman;
         self.last_dpd = st.last_dpd;
         self.last_xtvar = st.last_xtvar;
