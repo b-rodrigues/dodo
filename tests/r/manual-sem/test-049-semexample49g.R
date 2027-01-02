@@ -33,6 +33,10 @@ test_that("SEM Example 49g: multiple-group Weibull survival model", {
   expect_manual_row_approx(f, "ln_p", c(0.9413477, 0.2943728), tol = 2e-2, occurrence = 2L, label = "g2 ln_p")
   expect_manual_row_approx(f, "ln_p", c(0.6735495, 0.369625), tol = 2e-2, occurrence = 3L, label = "g3 ln_p")
 
+  bp <- manual_section(res, "EX49_BP", "EX49_TEST")
+  expect_manual_output_match(bp, "age")
+  expect_manual_output_match(bp, "ln_p")
+
   expect_manual_num_approx(res, "T_CHI2", 5.49, tol = 0.1)
   expect_manual_num_approx(res, "T_DF", 2, tol = 0)
   expect_manual_num_approx(res, "T_P", 0.0641, tol = 5e-3)

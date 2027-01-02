@@ -9,8 +9,9 @@ use crate::regression::{
 };
 use crate::sem::ssd::{extract_ssd_data, SsdData};
 use crate::sem::{
-    CovStructureKind, MlmvPattern, ParamConstraint, SemFitResult, SemGroupData, SemGroupMatrices,
-    SemMethod, SemModelSpec, SemParamKind, SemParamMeta, SemVce,
+    compute_svy_linearized_vce, CovStructureKind, MlmvPattern, ParamConstraint, SemFitResult,
+    SemGroupData, SemGroupMatrices, SemMethod, SemModelSpec, SemParamKind, SemParamMeta, SemVce,
+    SvySemDesign,
 };
 
 const LN_2PI: f64 = 1.8378770664093453;
@@ -966,7 +967,19 @@ fn build_reparam(
     init_vals: &[f64],
     extra_cns: &[(Vec<f64>, f64)],
 ) -> (Vec<Vec<f64>>, Vec<f64>, Vec<f64>, Vec<Vec<f64>>) {
-    let m = params.len();
+    let fixed_flags: Vec<(bool, Option<f64>, Option<String>)> = params
+        .iter()
+        .map(|pm| (pm.is_fixed, pm.fixed_val, pm.cns_label.clone()))
+        .collect();
+    build_reparam_from_extra(params.len(), &fixed_flags, init_vals, extra_cns)
+}
+
+pub(crate) fn build_reparam_from_extra(
+    m: usize,
+    fixed_flags: &[(bool, Option<f64>, Option<String>)],
+    init_vals: &[f64],
+    extra_cns: &[(Vec<f64>, f64)],
+) -> (Vec<Vec<f64>>, Vec<f64>, Vec<f64>, Vec<Vec<f64>>) {
     // Union-find for named equality constraints
     let mut parent: Vec<usize> = (0..m).collect();
     fn find(parent: &mut [usize], mut x: usize) -> usize {
@@ -979,13 +992,13 @@ fn build_reparam(
     let mut label_rep: HashMap<String, usize> = HashMap::new();
     let mut fixed_map: HashMap<usize, f64> = HashMap::new();
 
-    for (i, pm) in params.iter().enumerate() {
-        if pm.is_fixed {
-            if let Some(fv) = pm.fixed_val {
+    for (i, (is_fixed, fixed_val, cns_label)) in fixed_flags.iter().enumerate() {
+        if *is_fixed {
+            if let Some(fv) = *fixed_val {
                 fixed_map.insert(i, fv);
             }
         }
-        if let Some(ref lbl) = pm.cns_label {
+        if let Some(ref lbl) = cns_label {
             if let Some(&rep) = label_rep.get(lbl) {
                 let ra = find(&mut parent, rep);
                 let rb = find(&mut parent, i);
@@ -1546,17 +1559,43 @@ fn compute_eim_full(
 pub fn fit_linear_sem(
     ds: &Dataset,
     mask: &[bool],
-    spec: SemModelSpec,
+    mut spec: SemModelSpec,
     lookup_mat: impl Fn(&str) -> Option<StataMatrix>,
     raw_constraints: &[(usize, String)],
+    svy: Option<&SvySemDesign>,
 ) -> Result<SemFitResult, String> {
+        // Default pweight to vce(robust) unless user explicitly supplied vce()
+        if let Some((WeightKind::PWeight, _)) = spec.weight {
+            if !spec.svy_vce_explicit && svy.is_none() {
+                spec.vce = SemVce::Robust;
+            }
+        }
         let ssd_opt = extract_ssd_data(ds)?;
 
-        // Collect dataset variable names
-        let ds_vars: HashSet<String> = if let Some(ref ssd) = ssd_opt {
-            ssd.vars.iter().cloned().collect()
+        // Collect dataset variable names in order for hyphenated range expansion
+        let ordered_vars: Vec<String> = if let Some(ref ssd) = ssd_opt {
+            ssd.vars.clone()
         } else {
             ds.variables.iter().map(|v| v.name.clone()).collect()
+        };
+        let ds_vars: HashSet<String> = ordered_vars.iter().cloned().collect();
+        let expand_sem_range = |tok: &str| -> Vec<String> {
+            let t = tok.trim();
+            if let Some((a, b)) = t.split_once('-') {
+                let a = a.trim();
+                let b = b.trim();
+                if !a.is_empty() && !b.is_empty() && !b.contains('-') {
+                    if let (Some(ia), Some(ib)) = (
+                        ordered_vars.iter().position(|v| v == a),
+                        ordered_vars.iter().position(|v| v == b),
+                    ) {
+                        if ia <= ib {
+                            return ordered_vars[ia..=ib].to_vec();
+                        }
+                    }
+                }
+            }
+            vec![t.to_string()]
         };
 
         // Determine all variables referenced in paths & whether endogenous/exogenous
@@ -1566,7 +1605,11 @@ pub fn fit_linear_sem(
         let mut cons_overrides: HashMap<(Option<String>, String), (ParamConstraint, Option<f64>)> = HashMap::new();
 
         for p in &spec.paths {
+            let mut exp_lhs: Vec<String> = Vec::new();
             for lhs in &p.lhs {
+                exp_lhs.extend(expand_sem_range(lhs));
+            }
+            for lhs in &exp_lhs {
                 all_vars.insert(lhs.clone());
                 is_endog_set.insert(lhs.clone());
                 if let Some(ref cc) = p.opts.cons_constraint {
@@ -1574,15 +1617,17 @@ pub fn fit_linear_sem(
                 }
             }
             for rhs in &p.rhs {
-                all_vars.insert(rhs.name.clone());
-                for lhs in &p.lhs {
-                    path_edges.push((
-                        p.selector.clone(),
-                        lhs.clone(),
-                        rhs.name.clone(),
-                        rhs.constraint.clone(),
-                        rhs.init,
-                    ));
+                for rname in expand_sem_range(&rhs.name) {
+                    all_vars.insert(rname.clone());
+                    for lhs in &exp_lhs {
+                        path_edges.push((
+                            p.selector.clone(),
+                            lhs.clone(),
+                            rname.clone(),
+                            rhs.constraint.clone(),
+                            rhs.init,
+                        ));
+                    }
                 }
             }
         }
@@ -1600,10 +1645,14 @@ pub fn fit_linear_sem(
         };
         for p in &spec.paths {
             for l in &p.lhs {
-                push_var(l);
+                for v in expand_sem_range(l) {
+                    push_var(&v);
+                }
             }
             for r in &p.rhs {
-                push_var(&r.name);
+                for v in expand_sem_range(&r.name) {
+                    push_var(&v);
+                }
             }
         }
 
@@ -1653,6 +1702,9 @@ pub fn fit_linear_sem(
             if spec.method == SemMethod::Adf {
                 return Err(rc_err(198, "method(adf) not allowed with summary statistics data"));
             }
+            if svy.is_some() {
+                return Err(rc_err(198, "svy: sem not allowed with summary statistics data"));
+            }
             if matches!(spec.vce, SemVce::Robust | SemVce::Cluster(_) | SemVce::Sbentler | SemVce::Opg) {
                 return Err(rc_err(198, "robust/cluster/sbentler/opg VCE not allowed with SSD"));
             }
@@ -1661,7 +1713,7 @@ pub fn fit_linear_sem(
             let es = vec![false; ds.row_count()];
             (groups, es, true, has_m)
         } else {
-            let (groups, es) = build_groups_from_raw(ds, mask, &obs_vars, &spec)?;
+            let (groups, es) = build_groups_from_raw(ds, mask, &obs_vars, &spec, svy)?;
             let has_m = !spec.nomeans && !spec.nomes;
             (groups, es, false, has_m)
         };
@@ -1734,21 +1786,26 @@ pub fn fit_linear_sem(
         // Helper for finding default covariance override
         let mut cov_struct_exog = CovStructureKind::Unstructured;
         let mut cov_struct_e_oe = CovStructureKind::Diagonal;
-        let mut explicit_e_covs: HashSet<(String, String)> = HashSet::new();
-        for cs in &spec.cov_structures {
+        let mut e_var_struct: HashMap<String, (CovStructureKind, usize)> = HashMap::new();
+        let mut e_cov_struct: HashMap<(String, String), (CovStructureKind, usize)> = HashMap::new();
+        for (cs_idx, cs) in spec.cov_structures.iter().enumerate() {
+            if matches!(cs.structure, CovStructureKind::Pattern(_)) {
+                return Err(rc_err(198, "covstructure(..., pattern) is not supported"));
+            }
             let tlow = cs.target.to_ascii_lowercase();
             if tlow.starts_with("exog") {
                 cov_struct_exog = cs.structure;
             } else if tlow.starts_with("e._oen") || tlow.starts_with("e._endog") || tlow == "_oen" {
                 cov_struct_e_oe = cs.structure;
-            } else if matches!(cs.structure, CovStructureKind::Unstructured | CovStructureKind::Exchangeable) {
+            } else {
                 let toks: Vec<&str> = cs.target.split_whitespace().collect();
                 for a in 0..toks.len() {
                     let (ba, _) = strip_e_prefix(toks[a]);
+                    e_var_struct.insert(ba.to_string(), (cs.structure, cs_idx));
                     for b in (a + 1)..toks.len() {
                         let (bb, _) = strip_e_prefix(toks[b]);
-                        explicit_e_covs.insert((ba.to_string(), bb.to_string()));
-                        explicit_e_covs.insert((bb.to_string(), ba.to_string()));
+                        e_cov_struct.insert((ba.to_string(), bb.to_string()), (cs.structure, cs_idx));
+                        e_cov_struct.insert((bb.to_string(), ba.to_string()), (cs.structure, cs_idx));
                     }
                 }
             }
@@ -2059,6 +2116,37 @@ pub fn fit_linear_sem(
                     .unwrap_or(1.0);
                 let mut init_v = (0.5 * obs_var).max(1e-3);
 
+                // Apply covstructure() for endogenous error variances (before explicit var() overrides)
+                let eff_e_var = e_var_struct
+                    .get(yv)
+                    .copied()
+                    .or({
+                        if is_obs {
+                            Some((cov_struct_e_oe, usize::MAX))
+                        } else {
+                            None
+                        }
+                    });
+                if let Some((st, idx)) = eff_e_var {
+                    match st {
+                        CovStructureKind::Identity => {
+                            is_fixed = true;
+                            fixed_val = Some(1.0);
+                            init_v = 1.0;
+                        }
+                        CovStructureKind::Zero => {
+                            is_fixed = true;
+                            fixed_val = Some(0.0);
+                            init_v = 0.0;
+                        }
+                        CovStructureKind::Exchangeable => {
+                            let tag = if idx == usize::MAX { "e_oe".to_string() } else { format!("e_{idx}") };
+                            cns_label = Some(format!("covstruct_exch_{tag}_var_g{g}"));
+                        }
+                        _ => {}
+                    }
+                }
+
                 // Reliability constraint
                 for rs in &spec.reliability_specs {
                     if rs.var == *yv && is_obs {
@@ -2149,6 +2237,12 @@ pub fn fit_linear_sem(
                     is_fixed = true;
                     fixed_val = Some(1.0);
                     init_v = 1.0;
+                } else if matches!(cov_struct_exog, CovStructureKind::Zero) {
+                    is_fixed = true;
+                    fixed_val = Some(0.0);
+                    init_v = 0.0;
+                } else if matches!(cov_struct_exog, CovStructureKind::Exchangeable) {
+                    cns_label = Some(format!("covstruct_exch_exog_var_g{g}"));
                 }
                 for vs in &spec.var_specs {
                     let (base, has_e) = strip_e_prefix(&vs.var);
@@ -2243,6 +2337,9 @@ pub fn fit_linear_sem(
                         }
                     }
                     if include {
+                        if !is_fixed && cns_label.is_none() && matches!(cov_struct_exog, CovStructureKind::Exchangeable) {
+                            cns_label = Some(format!("covstruct_exch_exog_cov_g{g}"));
+                        }
                         if !is_fixed && cns_label.is_none() && n_groups > 1 && ginv_set.contains("covex") {
                             cns_label = Some(format!("ginv_covex_{v1}_{v2}"));
                         }
@@ -2278,13 +2375,36 @@ pub fn fit_linear_sem(
                     let v1 = &endog_vars[i];
                     let v2 = &endog_vars[j];
                     let both_obs = i < n_oy && j < n_oy;
-                    let mut include = (both_obs
-                        && matches!(cov_struct_e_oe, CovStructureKind::Unstructured | CovStructureKind::Exchangeable))
-                        || explicit_e_covs.contains(&(v1.clone(), v2.clone()));
+                    let eff_e_cov = e_cov_struct
+                        .get(&(v1.clone(), v2.clone()))
+                        .copied()
+                        .or({
+                            if both_obs {
+                                Some((cov_struct_e_oe, usize::MAX))
+                            } else {
+                                None
+                            }
+                        });
+                    let mut include = false;
                     let mut is_fixed = false;
                     let mut fixed_val = None;
                     let mut cns_label = None;
                     let mut init_cv = 0.0;
+                    if let Some((st, idx)) = eff_e_cov {
+                        match st {
+                            CovStructureKind::Unstructured => {
+                                include = true;
+                            }
+                            CovStructureKind::Exchangeable => {
+                                include = true;
+                                let tag = if idx == usize::MAX { "e_oe".to_string() } else { format!("e_{idx}") };
+                                cns_label = Some(format!("covstruct_exch_{tag}_cov_g{g}"));
+                            }
+                            _ => {
+                                include = false;
+                            }
+                        }
+                    }
                     for cs in &spec.cov_specs {
                         let (b1, _) = strip_e_prefix(&cs.var1);
                         let (b2, _) = strip_e_prefix(&cs.var2);
@@ -2356,7 +2476,7 @@ pub fn fit_linear_sem(
         }
 
         // Parse any referenced `constraint define` equations
-        let extra_cns = parse_user_constraints(raw_constraints, &params);
+        let extra_cns = parse_user_constraints(raw_constraints, &params)?;
 
         // Build linear constraint reparameterization theta = T * free + c
         let (t_mat, c_vec, mut free_theta, cns_mat) =
@@ -2605,81 +2725,251 @@ pub fn fit_linear_sem(
             Vec::new()
         };
 
-        let v_free = match &spec.vce {
-            SemVce::Oim => v_free_oim.clone(),
-            SemVce::Eim => {
-                let eim_free = mat_mul(&mat_mul(&mat_t(&t_mat), &eim_full), &t_mat);
-                invert_matrix(&eim_free).unwrap_or_else(|_| v_free_oim.clone())
+        let is_xcond = spec.xconditional
+            && !spec.noxconditional_explicit
+            && n_oy > 0
+            && n_ox > 0
+            && spec.method == SemMethod::Ml
+            && spec.mean_specs.is_empty()
+            && spec.var_specs.is_empty()
+            && spec.cov_specs.is_empty()
+            && extra_cns.is_empty();
+        let is_ox_moment_param = |pm: &SemParamMeta| -> bool {
+            match pm.kind {
+                SemParamKind::ExogMean | SemParamKind::ExogVar => pm.row_idx < n_ox,
+                SemParamKind::ExogCov => pm.row_idx < n_ox && pm.col_idx < n_ox,
+                _ => false,
             }
-            SemVce::Opg | SemVce::Robust | SemVce::Cluster(_) | SemVce::Sbentler => {
-                if !is_ssd && n_free > 0 {
-                    // Build cluster-summed scores in free space
-                    let mut cluster_scores: HashMap<(usize, i64), Vec<f64>> = HashMap::new();
-                    for (g, gd) in groups.iter().enumerate() {
-                        if let Some(sc_full) = compute_obs_scores_ml(
-                            gd,
-                            &params,
-                            &theta,
-                            g,
-                            n_oy,
-                            n_ly,
-                            n_ox,
-                            n_lx,
-                            mean_structure,
-                        ) {
-                            for (ri, sf) in sc_full.iter().enumerate() {
-                                let cid = if matches!(spec.vce, SemVce::Cluster(_)) {
-                                    gd.row_clusters[ri]
-                                } else {
-                                    ri as i64
-                                };
-                                let entry = cluster_scores
-                                    .entry((g, cid))
-                                    .or_insert_with(|| vec![0.0; n_free]);
-                                for j in 0..n_free {
-                                    let mut val = 0.0;
-                                    for i in 0..m {
-                                        val += t_mat[i][j] * sf[i];
+        };
+        let v_free = if let Some(sd) = svy {
+            if !is_ssd && n_free > 0 {
+                let mut obs_scores_free: Vec<Vec<f64>> = Vec::new();
+                let mut obs_strata: Vec<i64> = Vec::new();
+                let mut obs_psus: Vec<i64> = Vec::new();
+                for (g, gd) in groups.iter().enumerate() {
+                    if let Some(sc_full) = compute_obs_scores_ml(
+                        gd,
+                        &params,
+                        &theta,
+                        g,
+                        n_oy,
+                        n_ly,
+                        n_ox,
+                        n_lx,
+                        mean_structure,
+                    ) {
+                        for (ri, sf) in sc_full.iter().enumerate() {
+                            let orig_r = gd.sample_indices[ri];
+                            let mut sfree = vec![0.0; n_free];
+                            for j in 0..n_free {
+                                let mut val = 0.0;
+                                for i in 0..m {
+                                    val += t_mat[i][j] * sf[i];
+                                }
+                                sfree[j] = val;
+                            }
+                            obs_scores_free.push(sfree);
+                            obs_strata.push(sd.strata_ids.get(orig_r).copied().unwrap_or(1));
+                            obs_psus.push(sd.psu_ids.get(orig_r).copied().unwrap_or(orig_r as i64));
+                        }
+                    }
+                }
+                compute_svy_linearized_vce(
+                    &v_free_oim,
+                    &obs_scores_free,
+                    &obs_strata,
+                    &obs_psus,
+                    &sd.design_psus,
+                )
+            } else {
+                v_free_oim.clone()
+            }
+        } else {
+            match &spec.vce {
+                SemVce::Oim => v_free_oim.clone(),
+                SemVce::Eim => {
+                    let eim_free = mat_mul(&mat_mul(&mat_t(&t_mat), &eim_full), &t_mat);
+                    invert_matrix(&eim_free).unwrap_or_else(|_| v_free_oim.clone())
+                }
+                SemVce::Opg | SemVce::Robust | SemVce::Cluster(_) | SemVce::Sbentler => {
+                    if !is_ssd && n_free > 0 {
+                        let is_fw = matches!(spec.weight, Some((WeightKind::FWeight, _)));
+                        let is_cl = matches!(spec.vce, SemVce::Cluster(_));
+                        // Build cluster-summed scores in free space
+                        let mut cluster_scores: HashMap<(usize, i64), (f64, Vec<f64>)> =
+                            HashMap::new();
+                        for (g, gd) in groups.iter().enumerate() {
+                            if let Some(sc_full) = compute_obs_scores_ml(
+                                gd,
+                                &params,
+                                &theta,
+                                g,
+                                n_oy,
+                                n_ly,
+                                n_ox,
+                                n_lx,
+                                mean_structure,
+                            ) {
+                                for (ri, sf) in sc_full.iter().enumerate() {
+                                    let cid = if is_cl {
+                                        gd.row_clusters[ri]
+                                    } else {
+                                        ri as i64
+                                    };
+                                    let wi = if is_fw && !is_cl {
+                                        gd.row_weights[ri]
+                                    } else {
+                                        1.0
+                                    };
+                                    let entry = cluster_scores
+                                        .entry((g, cid))
+                                        .or_insert_with(|| (wi, vec![0.0; n_free]));
+                                    for j in 0..n_free {
+                                        let mut val = 0.0;
+                                        for i in 0..m {
+                                            val += t_mat[i][j] * sf[i];
+                                        }
+                                        entry.1[j] += val;
                                     }
-                                    entry[j] += val;
                                 }
                             }
                         }
-                    }
-                    let mut meat = vec![vec![0.0; n_free]; n_free];
-                    for u in cluster_scores.values() {
-                        for i in 0..n_free {
-                            for j in 0..n_free {
-                                meat[i][j] += u[i] * u[j];
+                        let mut meat = vec![vec![0.0; n_free]; n_free];
+                        for (wi, u) in cluster_scores.values() {
+                            let mult = if is_fw && !is_cl && *wi > 0.0 {
+                                1.0 / *wi
+                            } else {
+                                1.0
+                            };
+                            for i in 0..n_free {
+                                for j in 0..n_free {
+                                    meat[i][j] += mult * u[i] * u[j];
+                                }
                             }
                         }
-                    }
-                    if matches!(spec.vce, SemVce::Opg) {
-                        invert_matrix(&meat).unwrap_or_else(|_| v_free_oim.clone())
-                    } else {
-                        let k_c = cluster_scores.len() as f64;
-                        let scale = if k_c > 1.0 && matches!(spec.vce, SemVce::Cluster(_)) {
-                            k_c / (k_c - 1.0)
-                        } else if n_total > 1 {
-                            n_total as f64 / (n_total as f64 - 1.0)
+                        if matches!(spec.vce, SemVce::Opg) {
+                            if is_xcond {
+                                let keep: Vec<usize> = (0..n_free)
+                                    .filter(|&j| {
+                                        !(0..m).any(|i| t_mat[i][j].abs() > 1e-12 && is_ox_moment_param(&params[i]))
+                                    })
+                                    .collect();
+                                let nk = keep.len();
+                                let mut sub = vec![vec![0.0; nk]; nk];
+                                for a in 0..nk {
+                                    for b in 0..nk {
+                                        sub[a][b] = meat[keep[a]][keep[b]];
+                                    }
+                                }
+                                if let Ok(si) = invert_matrix(&sub) {
+                                    let mut out = vec![vec![0.0; n_free]; n_free];
+                                    for a in 0..nk {
+                                        for b in 0..nk {
+                                            out[keep[a]][keep[b]] = si[a][b];
+                                        }
+                                    }
+                                    out
+                                } else {
+                                    v_free_oim.clone()
+                                }
+                            } else {
+                                invert_matrix(&meat).unwrap_or_else(|_| v_free_oim.clone())
+                            }
                         } else {
-                            1.0
-                        };
-                        let sw = mat_mul(&mat_mul(&v_free_oim, &meat), &v_free_oim);
-                        sw.into_iter()
-                            .map(|r| r.into_iter().map(|v| v * scale).collect())
-                            .collect()
+                            let k_c = cluster_scores.len() as f64;
+                            let n_eff: f64 = if is_fw {
+                                groups.iter().map(|g| g.w_sum).sum()
+                            } else {
+                                n_total as f64
+                            };
+                            let scale = if k_c > 1.0 && is_cl {
+                                k_c / (k_c - 1.0)
+                            } else if n_eff > 1.0 {
+                                n_eff / (n_eff - 1.0)
+                            } else {
+                                1.0
+                            };
+                            let sw = mat_mul(&mat_mul(&v_free_oim, &meat), &v_free_oim);
+                            sw.into_iter()
+                                .map(|r| r.into_iter().map(|v| v * scale).collect())
+                                .collect()
+                        }
+                    } else {
+                        v_free_oim.clone()
                     }
-                } else {
-                    v_free_oim.clone()
                 }
             }
         };
 
-        let vce_mat = if n_free > 0 {
+        let mut vce_mat = if n_free > 0 {
             mat_mul(&mat_mul(&t_mat, &v_free), &mat_t(&t_mat))
         } else {
             vec![vec![0.0; m]; m]
+        };
+        // Under xconditional ML with observed exogenous variables, zero out the
+        // conditioned observed-exogenous VCE block unless explicitly constrained.
+        let mut n_xcond_params = 0usize;
+        if is_xcond {
+            for (i, pm) in params.iter().enumerate() {
+                if is_ox_moment_param(pm) && !pm.is_fixed {
+                    n_xcond_params += 1;
+                    for j in 0..m {
+                        vce_mat[i][j] = 0.0;
+                        vce_mat[j][i] = 0.0;
+                    }
+                }
+            }
+        }
+        let n_free_eff = n_free.saturating_sub(n_xcond_params);
+        let v_modelbased = if n_free > 0 {
+            mat_mul(&mat_mul(&t_mat, &v_free_oim), &mat_t(&t_mat))
+        } else {
+            vec![vec![0.0; m]; m]
+        };
+        let gradient = if spec.noestimate || m == 0 {
+            vec![0.0; m]
+        } else {
+            let mut g_full = vec![0.0; m];
+            if n_free > 0 {
+                let mut g_free = vec![0.0; n_free];
+                let mut fp_buf = opt_free.clone();
+                for fi in 0..n_free {
+                    let h = 1e-6 * opt_free[fi].abs().max(1.0);
+                    fp_buf[fi] = opt_free[fi] + h;
+                    let lp = obj(&fp_buf).unwrap_or(ll_opt);
+                    fp_buf[fi] = opt_free[fi] - h;
+                    let lm = obj(&fp_buf).unwrap_or(ll_opt);
+                    fp_buf[fi] = opt_free[fi];
+                    g_free[fi] = (lp - lm) / (2.0 * h);
+                }
+                for i in 0..m {
+                    let mut s = 0.0;
+                    for fi in 0..n_free {
+                        s += t_mat[i][fi] * g_free[fi];
+                    }
+                    g_full[i] = s;
+                }
+            }
+            g_full
+        };
+        let n_clust = if matches!(spec.vce, SemVce::Cluster(_)) && !is_ssd {
+            let mut cset: HashSet<(usize, i64)> = HashSet::new();
+            for (g, gd) in groups.iter().enumerate() {
+                for &cid in &gd.row_clusters {
+                    cset.insert((g, cid));
+                }
+            }
+            Some(cset.len())
+        } else {
+            None
+        };
+        let n_missing = if is_ssd {
+            0
+        } else {
+            mask.iter()
+                .zip(e_sample.iter())
+                .filter(|(&mk, &es)| mk && !es)
+                .count()
         };
 
         // Saturated and baseline models & chi2 tests
@@ -2709,17 +2999,29 @@ pub fn fit_linear_sem(
 
         let df_ms = (df_s as f64 - n_free as f64).max(0.0);
         let df_bs = (df_s as f64 - df_b as f64).max(0.0);
+        let is_pw_or_svy = svy.is_some()
+            || matches!(spec.weight, Some((WeightKind::PWeight, _)));
+        let chi2_scale = if is_pw_or_svy {
+            let total_w: f64 = groups.iter().map(|g| g.w_sum).sum();
+            if total_w > 0.0 {
+                (n_total as f64) / total_w
+            } else {
+                1.0
+            }
+        } else {
+            1.0
+        };
         let chi2_ms = if spec.method == SemMethod::Adf {
             (-2.0 * ll_opt).max(0.0)
         } else {
-            (2.0 * (ll_s - ll_opt)).max(0.0)
+            (2.0 * (ll_s - ll_opt) * chi2_scale).max(0.0)
         };
         let p_ms = if df_ms > 0.0 {
             chi2_sf(chi2_ms, df_ms)
         } else {
             f64::NAN
         };
-        let chi2_bs = (2.0 * (ll_s - ll_b)).max(0.0);
+        let chi2_bs = (2.0 * (ll_s - ll_b) * chi2_scale).max(0.0);
         let p_bs = if df_bs > 0.0 {
             chi2_sf(chi2_bs, df_bs)
         } else {
@@ -2754,6 +3056,22 @@ pub fn fit_linear_sem(
             0.0
         };
 
+        let svy_info = svy.map(|sd| {
+            let mut strata_set = HashSet::new();
+            for &(h, _c) in &sd.design_psus {
+                strata_set.insert(h);
+            }
+            let mut pop_size = 0.0;
+            for (ri, &keep) in e_sample.iter().enumerate() {
+                if !keep {
+                    continue;
+                }
+                pop_size += sd.weights.get(ri).copied().unwrap_or(1.0);
+            }
+            let ns = strata_set.len().max(1);
+            let np = sd.design_psus.len().max(1);
+            (ns, np, pop_size, np.saturating_sub(ns))
+        });
         Ok(SemFitResult {
             spec,
             oy_vars,
@@ -2767,8 +3085,10 @@ pub fn fit_linear_sem(
             params,
             theta,
             vce_mat,
+            v_modelbased,
             theta_std,
             vce_std,
+            gradient,
             t_mat,
             c_vec,
             free_theta: opt_free,
@@ -2778,7 +3098,9 @@ pub fn fit_linear_sem(
             eim_full,
             n_total,
             n_free,
-            rank: n_free,
+            rank: n_free_eff,
+            n_clust,
+            n_missing,
             ll: ll_opt,
             ll_s,
             ll_b,
@@ -2795,6 +3117,10 @@ pub fn fit_linear_sem(
             c_sb,
             cd,
             critvalue: if df_ms >= 0.0 { -ll_opt } else { 0.0 },
+            df_b: df_b as f64,
+            df_s: df_s as f64,
+            critvalue_b: if df_bs >= 0.0 { -ll_b } else { 0.0 },
+            critvalue_s: if df_s > 0 { -ll_s } else { 0.0 },
             iterations,
             converged,
             mean_structure,
@@ -2802,6 +3128,7 @@ pub fn fit_linear_sem(
             e_sample,
             cns_notes: Vec::new(),
             cns_mat,
+            svy_info,
         })
     }
 
@@ -2810,6 +3137,7 @@ pub fn fit_linear_sem(
         mask: &[bool],
         obs_vars: &[String],
         spec: &SemModelSpec,
+        svy: Option<&SvySemDesign>,
     ) -> Result<(Vec<SemGroupData>, Vec<bool>), String> {
         let p = obs_vars.len();
         let cols: Vec<usize> = obs_vars
@@ -2851,7 +3179,21 @@ pub fn fit_linear_sem(
             if !spec.select_groups.is_empty() && !spec.select_groups.contains(&gid) {
                 continue;
             }
-            let wt = if let Some((wc, _)) = w_col {
+            if let Some(sd) = svy {
+                if let Some(ref sm) = sd.subpop_mask {
+                    if !sm.get(ri).copied().unwrap_or(false) {
+                        continue;
+                    }
+                }
+            }
+            let wt = if let Some(sd) = svy {
+                let w = sd.weights.get(ri).copied().unwrap_or(0.0);
+                if w > 0.0 && w.is_finite() {
+                    w
+                } else {
+                    continue;
+                }
+            } else if let Some((wc, _)) = w_col {
                 match cell_f64(&row[wc]) {
                     Some(v) if v > 0.0 => v,
                     _ => continue,
@@ -2893,7 +3235,13 @@ pub fn fit_linear_sem(
             } else {
                 entries.len()
             };
-            let w_sum: f64 = entries.iter().map(|x| x.2).sum();
+            let raw_w_sum: f64 = entries.iter().map(|x| x.2).sum();
+            let aw_scale = if matches!(w_col, Some((_, WeightKind::AWeight))) && raw_w_sum > 0.0 {
+                (entries.len() as f64) / raw_w_sum
+            } else {
+                1.0
+            };
+            let w_sum: f64 = raw_w_sum * aw_scale;
             let mut raw_rows = Vec::with_capacity(entries.len());
             let mut row_weights = Vec::with_capacity(entries.len());
             let mut row_clusters = Vec::with_capacity(entries.len());
@@ -2902,6 +3250,7 @@ pub fn fit_linear_sem(
             let mut mlmv_order: Vec<Vec<usize>> = Vec::new();
 
             for (ri, vals, wt, cid) in entries {
+                let wt_eff = wt * aw_scale;
                 if spec.method == SemMethod::Mlmv {
                     let obs_cols: Vec<usize> = vals
                         .iter()
@@ -2915,11 +3264,11 @@ pub fn fit_linear_sem(
                     mlmv_map
                         .entry(obs_cols)
                         .or_default()
-                        .push((*ri, present_vals, *wt));
+                        .push((*ri, present_vals, wt_eff));
                 }
                 let dense: Vec<f64> = vals.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
                 raw_rows.push(dense);
-                row_weights.push(*wt);
+                row_weights.push(wt_eff);
                 row_clusters.push(*cid);
                 sample_indices.push(*ri);
             }
@@ -3049,10 +3398,57 @@ pub fn fit_linear_sem(
         init_vals: &mut [f64],
         lookup_mat: &impl Fn(&str) -> Option<StataMatrix>,
     ) {
-        let mat_name = from_s.split(',').next().unwrap_or("").trim();
-        if let Some(m) = lookup_mat(mat_name) {
-            if m.rows == 1 && m.cols == params.len() {
-                init_vals[..m.cols].copy_from_slice(&m.data[..m.cols]);
+        let pnames: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+        apply_from_spec_by_names(from_s, &pnames, init_vals, lookup_mat);
+    }
+
+    pub(crate) fn apply_from_spec_by_names(
+        from_s: &str,
+        param_names: &[String],
+        init_vals: &mut [f64],
+        lookup_mat: &impl Fn(&str) -> Option<StataMatrix>,
+    ) {
+        let mut parts = from_s.splitn(2, ',');
+        let main = parts.next().unwrap_or("").trim();
+        let skip = parts
+            .next()
+            .map(|o| o.to_ascii_lowercase().contains("skip"))
+            .unwrap_or(false);
+        if let Some(m) = lookup_mat(main) {
+            if m.rows == 1 {
+                let mut matched = 0usize;
+                for (j, val) in m.data.iter().enumerate() {
+                    let eq = m.col_eqs.get(j).map(|s| s.as_str()).unwrap_or("");
+                    let col = m.col_names.get(j).map(|s| s.as_str()).unwrap_or("");
+                    let full = if !eq.is_empty() && eq != "_" {
+                        format!("{eq}:{col}")
+                    } else {
+                        col.to_string()
+                    };
+                    if let Some(pi) = param_names.iter().position(|n| n == &full || n == col) {
+                        init_vals[pi] = *val;
+                        matched += 1;
+                    }
+                }
+                if matched == 0 && !skip && m.cols == param_names.len() {
+                    init_vals[..m.cols].copy_from_slice(&m.data[..m.cols]);
+                }
+            }
+            return;
+        }
+        // Parse named initial values: `x1:X = 0.8 x2:X = 0.5`
+        for tok in main.split_whitespace() {
+            if let Some((lhs, rhs)) = tok.split_once('=') {
+                if let Ok(v) = rhs.trim().parse::<f64>() {
+                    let key = lhs
+                        .trim()
+                        .strip_prefix("_b[")
+                        .and_then(|s| s.strip_suffix(']'))
+                        .unwrap_or(lhs.trim());
+                    if let Some(pi) = param_names.iter().position(|n| n == key) {
+                        init_vals[pi] = v;
+                    }
+                }
             }
         }
     }
@@ -3062,7 +3458,12 @@ pub fn fit_linear_sem(
         let coefs = if use_std { &fit.theta_std } else { &fit.theta };
         let vce = if use_std { &fit.vce_std } else { &fit.vce_mat };
         let level = opts.level;
-        let zcrit = normal_inv_cdf(0.5 + level / 200.0);
+        let svy_df = fit.svy_info.and_then(|(_, _, _, df)| if df > 0 { Some(df as f64) } else { None });
+        let crit = if let Some(df) = svy_df {
+            crate::regression::t_inv_two_sided(1.0 - level / 100.0, df)
+        } else {
+            normal_inv_cdf(0.5 + level / 200.0)
+        };
         let m = fit.params.len();
         let mut flat = vec![f64::NAN; 9 * m];
         for i in 0..m {
@@ -3073,10 +3474,16 @@ pub fn fit_linear_sem(
             if se > 0.0 {
                 let z = b / se;
                 flat[2 * m + i] = z;
-                flat[3 * m + i] = 2.0 * (1.0 - normal_cdf(z.abs()));
-                flat[4 * m + i] = b - zcrit * se;
-                flat[5 * m + i] = b + zcrit * se;
+                flat[3 * m + i] = if let Some(df) = svy_df {
+                    crate::regression::t_two_sided_p(z.abs(), df)
+                } else {
+                    2.0 * (1.0 - normal_cdf(z.abs()))
+                };
+                flat[4 * m + i] = b - crit * se;
+                flat[5 * m + i] = b + crit * se;
             }
+            flat[6 * m + i] = svy_df.unwrap_or(f64::NAN);
+            flat[7 * m + i] = crit;
             flat[8 * m + i] = 0.0;
         }
         let col_names: Vec<String> = fit.params.iter().map(|p| p.col.clone()).collect();
@@ -3100,7 +3507,12 @@ pub fn fit_linear_sem(
         let coefs = if use_std { &fit.theta_std } else { &fit.theta };
         let vce = if use_std { &fit.vce_std } else { &fit.vce_mat };
         let level = opts.level;
-        let zcrit = normal_inv_cdf(0.5 + level / 200.0);
+        let svy_df = fit.svy_info.and_then(|(_, _, _, df)| if df > 0 { Some(df as f64) } else { None });
+        let zcrit = if let Some(df) = svy_df {
+            crate::regression::t_inv_two_sided(1.0 - level / 100.0, df)
+        } else {
+            normal_inv_cdf(0.5 + level / 200.0)
+        };
 
         if !opts.noheader {
             let est_lbl = match fit.spec.method {
@@ -3123,22 +3535,27 @@ pub fn fit_linear_sem(
         }
 
         if !opts.notable {
-            let vce_lbl = match &fit.spec.vce {
-                SemVce::Oim => "OIM",
-                SemVce::Eim => "EIM",
-                SemVce::Opg => "OPG",
-                SemVce::Robust | SemVce::Cluster(_) => "Robust",
-                SemVce::Sbentler => "Satorra-Bentler",
+            let vce_lbl = if fit.svy_info.is_some() {
+                "Linearized"
+            } else {
+                match &fit.spec.vce {
+                    SemVce::Oim => "OIM",
+                    SemVce::Eim => "EIM",
+                    SemVce::Opg => "OPG",
+                    SemVce::Robust | SemVce::Cluster(_) => "Robust",
+                    SemVce::Sbentler => "Satorra-Bentler",
+                }
             };
             let hdr_coef = if use_std { "Std. coef." } else { "Coefficient" };
+            let (stat_hdr, p_hdr) = if svy_df.is_some() { ("t", "P>|t|") } else { ("z", "P>|z|") };
             println!("------------------------------------------------------------------------------");
             println!(
                 "{:<16} | {:>11} {:>10} {:>7} {:>6} {:>11} {:>11}",
                 "",
                 hdr_coef,
                 format!("{vce_lbl} std. err."),
-                "z",
-                "P>|z|",
+                stat_hdr,
+                p_hdr,
                 format!("[{level:.0}% conf."),
                 "interval]"
             );
@@ -3226,7 +3643,11 @@ pub fn fit_linear_sem(
                 let se = vce[i][i].max(0.0).sqrt();
                 let z_str = if se > 0.0 && !pm.is_fixed {
                     let z = b / se;
-                    let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                    let pv = if let Some(df) = svy_df {
+                        crate::regression::t_two_sided_p(z.abs(), df)
+                    } else {
+                        2.0 * (1.0 - normal_cdf(z.abs()))
+                    };
                     let lo = b - zcrit * se;
                     let hi = b + zcrit * se;
                     format!("{:>10.7} {:>7.2} {:>6.3} {:>11.7} {:>11.7}", se, z, pv, lo, hi)
@@ -3234,6 +3655,13 @@ pub fn fit_linear_sem(
                     let lo = b - zcrit * se;
                     let hi = b + zcrit * se;
                     format!("{:>10.7} {:>7} {:>6} {:>11.7} {:>11.7}", se, "", "", lo, hi)
+                } else if !pm.is_fixed
+                    && matches!(
+                        pm.kind,
+                        SemParamKind::ExogMean | SemParamKind::ExogVar | SemParamKind::ExogCov
+                    )
+                {
+                    String::new()
                 } else {
                     "(constrained)".to_string()
                 };
@@ -3314,8 +3742,19 @@ pub fn fit_linear_sem(
 fn parse_user_constraints(
     raw_constraints: &[(usize, String)],
     params: &[SemParamMeta],
-) -> Vec<(Vec<f64>, f64)> {
-    let m = params.len();
+) -> Result<Vec<(Vec<f64>, f64)>, String> {
+    let pnames: Vec<(String, String, String)> = params
+        .iter()
+        .map(|p| (p.name.clone(), p.eq.clone(), p.col.clone()))
+        .collect();
+    parse_user_constraints_by_names(raw_constraints, &pnames)
+}
+
+pub(crate) fn parse_user_constraints_by_names(
+    raw_constraints: &[(usize, String)],
+    param_names: &[(String, String, String)],
+) -> Result<Vec<(Vec<f64>, f64)>, String> {
+    let m = param_names.len();
     let mut out = Vec::new();
     let find_p = |tok: &str| -> Option<usize> {
         let t = tok.trim();
@@ -3323,41 +3762,83 @@ fn parse_user_constraints(
             .strip_prefix("_b[")
             .and_then(|s| s.strip_suffix(']'))
             .unwrap_or(t);
-        params
-            .iter()
-            .position(|p| p.name == inner || format!("[{}]{}", p.eq, p.col) == inner || format!("{}:{}", p.eq, p.col) == inner)
+        param_names.iter().position(|(name, eq, col)| {
+            name == inner || format!("[{eq}]{col}") == inner || format!("{eq}:{col}") == inner
+        })
     };
-    for (_id, expr) in raw_constraints {
-        if let Some((lhs, rhs)) = expr.split_once('=') {
-            let mut row = vec![0.0; m];
-            let mut rhs_val = 0.0;
-            // Support simple `p1 = p2`, `p1 = num`, or `p1 - p2 = 0`
-            let lhs_t = lhs.trim();
-            let rhs_t = rhs.trim();
-            let mut ok = false;
-            if let Some(i1) = find_p(lhs_t) {
-                row[i1] += 1.0;
-                if let Ok(v) = rhs_t.parse::<f64>() {
-                    rhs_val = v;
-                    ok = true;
-                } else if let Some(i2) = find_p(rhs_t) {
-                    row[i2] -= 1.0;
-                    ok = true;
+    let parse_linear_side = |side: &str, row: &mut [f64], rhs_val: &mut f64, side_sign: f64| -> Result<(), String> {
+        let s = side.trim();
+        if s.is_empty() {
+            return Err(rc_err(198, "empty side in constraint"));
+        }
+        // Split top-level '+' and '-' outside brackets/parens
+        let mut terms: Vec<(f64, String)> = Vec::new();
+        let mut cur = String::new();
+        let mut cur_sign = 1.0f64;
+        let mut depth = 0usize;
+        for ch in s.chars() {
+            match ch {
+                '[' | '(' => {
+                    depth += 1;
+                    cur.push(ch);
                 }
-            } else if let Some((a, b)) = lhs_t.split_once('-') {
-                if let (Some(i1), Some(i2), Ok(v)) = (find_p(a), find_p(b), rhs_t.parse::<f64>()) {
-                    row[i1] += 1.0;
-                    row[i2] -= 1.0;
-                    rhs_val = v;
-                    ok = true;
+                ']' | ')' => {
+                    depth = depth.saturating_sub(1);
+                    cur.push(ch);
                 }
-            }
-            if ok {
-                out.push((row, rhs_val));
+                '+' | '-' if depth == 0 && !cur.trim().is_empty() => {
+                    terms.push((cur_sign, cur.trim().to_string()));
+                    cur.clear();
+                    cur_sign = if ch == '-' { -1.0 } else { 1.0 };
+                }
+                '+' | '-' if depth == 0 && cur.trim().is_empty() => {
+                    if ch == '-' {
+                        cur_sign = -cur_sign;
+                    }
+                }
+                _ => cur.push(ch),
             }
         }
+        if !cur.trim().is_empty() {
+            terms.push((cur_sign, cur.trim().to_string()));
+        }
+        if terms.is_empty() {
+            return Err(rc_err(198, format!("invalid constraint expression '{side}'")));
+        }
+        for (tsign, raw_t) in terms {
+            let eff_sign = side_sign * tsign;
+            if let Ok(c) = raw_t.parse::<f64>() {
+                *rhs_val -= eff_sign * c;
+                continue;
+            }
+            let (coef, pname) = if let Some((a, b)) = raw_t.split_once('*') {
+                if let Ok(c) = a.trim().parse::<f64>() {
+                    (c, b.trim())
+                } else if let Ok(c) = b.trim().parse::<f64>() {
+                    (c, a.trim())
+                } else {
+                    return Err(rc_err(198, format!("invalid constraint term '{raw_t}'")));
+                }
+            } else {
+                (1.0, raw_t.as_str())
+            };
+            let idx = find_p(pname)
+                .ok_or_else(|| rc_err(111, format!("parameter '{pname}' not found in constraint")))?;
+            row[idx] += eff_sign * coef;
+        }
+        Ok(())
+    };
+    for (id, expr) in raw_constraints {
+        let Some((lhs, rhs)) = expr.split_once('=') else {
+            return Err(rc_err(198, format!("constraint {id} must contain '='")));
+        };
+        let mut row = vec![0.0; m];
+        let mut rhs_val = 0.0;
+        parse_linear_side(lhs, &mut row, &mut rhs_val, 1.0)?;
+        parse_linear_side(rhs, &mut row, &mut rhs_val, -1.0)?;
+        out.push((row, rhs_val));
     }
-    out
+    Ok(out)
 }
 
 fn build_groups_from_ssd(
@@ -3521,7 +4002,7 @@ fn expand_ginvariant(opt: &Option<Vec<String>>, n_groups: usize) -> HashSet<Stri
     s
 }
 
-/// Satorra-Bentler (1994) scaling factor c = tr(U * Gamma) / df_ms.
+/// Satorra-Bentler (1994) scaling factor c = tr(U * Gamma) / df_ms (supports single and multiple groups).
 fn compute_sbentler_scaled(
     groups: &[SemGroupData],
     params: &[SemParamMeta],
@@ -3536,67 +4017,90 @@ fn compute_sbentler_scaled(
     chi2_ms: f64,
     df_ms: f64,
 ) -> (f64, f64) {
-    let gd = &groups[0];
-    let p = gd.cov_ml.len();
-    let Some(gm) = eval_group_matrices(params, theta, 0, n_oy, n_ly, n_ox, n_lx) else {
+    let n_groups = groups.len();
+    if n_groups == 0 {
         return (1.0, chi2_ms);
-    };
-    let Some((sinv, _)) = spd_inv_logdet(&gm.sigma) else {
-        return (1.0, chi2_ms);
-    };
-    let nv = p * (p + 1) / 2;
-    let dim = nv + if mean_structure { p } else { 0 };
-    let mut pairs = Vec::with_capacity(nv);
-    for i in 0..p {
-        for j in 0..=i {
-            pairs.push((i, j));
-        }
     }
-
-    // Asymptotic weight matrix W_NT of vech(S) [+ mu] under normality:
-    // For covariance block: 0.5 * D' (Sigma^{-1} \otimes Sigma^{-1}) D
-    let mut w_nt = vec![vec![0.0; dim]; dim];
-    for (r, &(i, j)) in pairs.iter().enumerate() {
-        for (c, &(k, l)) in pairs.iter().enumerate() {
-            let mult_i = if i == j { 1.0 } else { 2.0 };
-            let mult_k = if k == l { 1.0 } else { 2.0 };
-            let val = 0.25 * mult_i * mult_k * (sinv[i][k] * sinv[j][l] + sinv[i][l] * sinv[j][k]);
-            w_nt[r][c] = val;
-        }
-    }
-    if mean_structure {
-        for i in 0..p {
-            for j in 0..p {
-                w_nt[nv + i][nv + j] = sinv[i][j];
-            }
-        }
-    }
-
-    // Sample fourth-order covariance matrix Gamma of vech(S) [+ mu]
-    let (gamma, _) = compute_adf_weight_matrix(gd, mean_structure);
-
-    // Jacobian Delta = d [vech(Sigma), mu] / d free_theta
+    let total_w: f64 = groups.iter().map(|g| g.w_sum).sum::<f64>().max(1.0);
     let n_free = if t_mat.is_empty() { 0 } else { t_mat[0].len() };
-    let mut delta = vec![vec![0.0; n_free]; dim];
-    let mut tp = theta.to_vec();
-    let mut tm = theta.to_vec();
     let m = params.len();
-    for fi in 0..n_free {
-        let h = 1e-6;
-        for i in 0..m {
-            tp[i] = theta[i] + h * t_mat[i][fi];
-            tm[i] = theta[i] - h * t_mat[i][fi];
-        }
-        if let (Some(gmp), Some(gmm)) = (
-            eval_group_matrices(params, &tp, 0, n_oy, n_ly, n_ox, n_lx),
-            eval_group_matrices(params, &tm, 0, n_oy, n_ly, n_ox, n_lx),
-        ) {
-            for (r, &(i, j)) in pairs.iter().enumerate() {
-                delta[r][fi] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / (2.0 * h);
+
+    let mut group_dims = Vec::with_capacity(n_groups);
+    let mut offsets = Vec::with_capacity(n_groups);
+    let mut total_dim = 0usize;
+    for gd in groups {
+        let p = gd.cov_ml.len();
+        let nv = p * (p + 1) / 2;
+        let dim = nv + if mean_structure { p } else { 0 };
+        offsets.push(total_dim);
+        group_dims.push((p, nv, dim));
+        total_dim += dim;
+    }
+
+    let mut w_nt = vec![vec![0.0; total_dim]; total_dim];
+    let mut gamma = vec![vec![0.0; total_dim]; total_dim];
+    let mut delta = vec![vec![0.0; n_free]; total_dim];
+
+    for (g, gd) in groups.iter().enumerate() {
+        let (p, nv, dim) = group_dims[g];
+        let off = offsets[g];
+        let w_frac = if n_groups == 1 { 1.0 } else { gd.w_sum / total_w };
+        let Some(gm) = eval_group_matrices(params, theta, g, n_oy, n_ly, n_ox, n_lx) else {
+            return (1.0, chi2_ms);
+        };
+        let Some((sinv, _)) = spd_inv_logdet(&gm.sigma) else {
+            return (1.0, chi2_ms);
+        };
+        let mut pairs = Vec::with_capacity(nv);
+        for i in 0..p {
+            for j in 0..=i {
+                pairs.push((i, j));
             }
-            if mean_structure {
-                for i in 0..p {
-                    delta[nv + i][fi] = (gmp.mu[i] - gmm.mu[i]) / (2.0 * h);
+        }
+        // Block-diagonal asymptotic weight matrix W_NT weighted by group fraction
+        for (r, &(i, j)) in pairs.iter().enumerate() {
+            for (c, &(k, l)) in pairs.iter().enumerate() {
+                let mult_i = if i == j { 1.0 } else { 2.0 };
+                let mult_k = if k == l { 1.0 } else { 2.0 };
+                let val = 0.25 * mult_i * mult_k * (sinv[i][k] * sinv[j][l] + sinv[i][l] * sinv[j][k]);
+                w_nt[off + r][off + c] = w_frac * val;
+            }
+        }
+        if mean_structure {
+            for i in 0..p {
+                for j in 0..p {
+                    w_nt[off + nv + i][off + nv + j] = w_frac * sinv[i][j];
+                }
+            }
+        }
+        // Group fourth-order covariance matrix Gamma scaled by 1/w_frac for block combination
+        let (gamma_g, _) = compute_adf_weight_matrix(gd, mean_structure);
+        let inv_w = if w_frac > 0.0 { 1.0 / w_frac } else { 1.0 };
+        for r in 0..dim {
+            for c in 0..dim {
+                gamma[off + r][off + c] = inv_w * gamma_g[r][c];
+            }
+        }
+        // Jacobian Delta_g = d [vech(Sigma_g), mu_g] / d free_theta
+        let mut tp = theta.to_vec();
+        let mut tm = theta.to_vec();
+        for fi in 0..n_free {
+            let h = 1e-6;
+            for i in 0..m {
+                tp[i] = theta[i] + h * t_mat[i][fi];
+                tm[i] = theta[i] - h * t_mat[i][fi];
+            }
+            if let (Some(gmp), Some(gmm)) = (
+                eval_group_matrices(params, &tp, g, n_oy, n_ly, n_ox, n_lx),
+                eval_group_matrices(params, &tm, g, n_oy, n_ly, n_ox, n_lx),
+            ) {
+                for (r, &(i, j)) in pairs.iter().enumerate() {
+                    delta[off + r][fi] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / (2.0 * h);
+                }
+                if mean_structure {
+                    for i in 0..p {
+                        delta[off + nv + i][fi] = (gmp.mu[i] - gmm.mu[i]) / (2.0 * h);
+                    }
                 }
             }
         }
@@ -3608,8 +4112,8 @@ fn compute_sbentler_scaled(
     let u = if let Ok(dwd_inv) = invert_matrix(&dwd) {
         let proj = mat_mul(&mat_mul(&wd, &dwd_inv), &mat_t(&wd));
         let mut uu = w_nt.clone();
-        for i in 0..dim {
-            for j in 0..dim {
+        for i in 0..total_dim {
+            for j in 0..total_dim {
                 uu[i][j] -= proj[i][j];
             }
         }

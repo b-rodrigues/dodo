@@ -155,7 +155,7 @@ pub fn estat_gof(
     let mut r_sc = HashMap::new();
     let r_mat = HashMap::new();
     let n = fit.n_total as f64;
-    let k = fit.n_free as f64;
+    let k = fit.rank as f64;
     let g = fit.groups.len() as f64;
     let df_ms = fit.df_ms;
     let df_bs = fit.df_bs;
@@ -361,8 +361,8 @@ pub fn estat_eqgof(
 ) -> (HashMap<String, Cell>, HashMap<String, StataMatrix>) {
     let mut r_sc = HashMap::new();
     let mut r_mat = HashMap::new();
-    let gm = &fit.group_mats[0];
     let n_oy = fit.oy_vars.len();
+    let ng = fit.groups.len();
     let mut rows = Vec::new();
     let mut rnames = Vec::new();
 
@@ -376,24 +376,35 @@ pub fn estat_eqgof(
         );
         println!("---------------+--------------------------------------------------------------");
     }
-    for (i, yname) in fit.oy_vars.iter().enumerate() {
-        let fitted = gm.sigma[i][i].max(0.0);
-        let resid = gm.psi[i][i].max(0.0);
-        let pred = (fitted - resid).max(0.0);
-        let r2 = if fitted > 1e-12 {
-            (pred / fitted).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let mc = r2.sqrt();
-        if !quiet {
-            println!(
-                "  {:<12} | {:>10.4} {:>10.4} {:>10.4} {:>10.7} {:>10.7} {:>10.7}",
-                yname, fitted, pred, resid, r2, mc, r2
-            );
+    for gi in 0..ng {
+        let gm = &fit.group_mats[gi];
+        let gid = fit.groups[gi].group_id;
+        if !quiet && ng > 1 {
+            println!("Group {gid}:");
         }
-        rows.push(vec![fitted, pred, resid, r2, mc, r2]);
-        rnames.push(yname.clone());
+        for (i, yname) in fit.oy_vars.iter().enumerate() {
+            let fitted = gm.sigma[i][i].max(0.0);
+            let resid = gm.psi[i][i].max(0.0);
+            let pred = (fitted - resid).max(0.0);
+            let r2 = if fitted > 1e-12 {
+                (pred / fitted).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mc = r2.sqrt();
+            if !quiet {
+                println!(
+                    "  {:<12} | {:>10.4} {:>10.4} {:>10.4} {:>10.7} {:>10.7} {:>10.7}",
+                    yname, fitted, pred, resid, r2, mc, r2
+                );
+            }
+            rows.push(vec![fitted, pred, resid, r2, mc, r2]);
+            if ng > 1 {
+                rnames.push(format!("{yname}:g{gid}"));
+            } else {
+                rnames.push(yname.clone());
+            }
+        }
     }
     let cd = fit.cd;
     if !quiet {
@@ -498,55 +509,65 @@ pub fn estat_framework(
     let mut r_mat = HashMap::new();
     let low = args.to_ascii_lowercase();
     let show_fitted = low.contains("fitted");
-    let gm = &fit.group_mats[0];
-
+    let ng = fit.groups.len();
     let en = fit.endog_vars.clone();
     let ex = fit.exog_vars.clone();
     let ob = fit.obs_vars.clone();
 
-    if !en.is_empty() {
-        r_mat.insert("Beta".to_string(), mat2d_to_stata(&gm.beta, en.clone(), en.clone()));
-        r_mat.insert("Psi".to_string(), mat2d_to_stata(&gm.psi, en.clone(), en.clone()));
-        r_mat.insert(
-            "alpha".to_string(),
-            mat2d_to_stata(std::slice::from_ref(&gm.alpha), vec!["y1".to_string()], en.clone()),
-        );
-    }
-    if !en.is_empty() && !ex.is_empty() {
-        r_mat.insert("Gamma".to_string(), mat2d_to_stata(&gm.gamma, en.clone(), ex.clone()));
-    }
-    if !ex.is_empty() {
-        r_mat.insert("Phi".to_string(), mat2d_to_stata(&gm.phi, ex.clone(), ex.clone()));
-        r_mat.insert(
-            "kappa".to_string(),
-            mat2d_to_stata(std::slice::from_ref(&gm.kappa), vec!["y1".to_string()], ex.clone()),
-        );
-    }
-    if show_fitted || !ob.is_empty() {
-        r_mat.insert("Sigma".to_string(), mat2d_to_stata(&gm.sigma, ob.clone(), ob.clone()));
-        r_mat.insert(
-            "mu".to_string(),
-            mat2d_to_stata(std::slice::from_ref(&gm.mu), vec!["y1".to_string()], ob.clone()),
-        );
-    }
+    for gi in 0..ng {
+        let gm = &fit.group_mats[gi];
+        let sfx = if gi == 0 {
+            String::new()
+        } else {
+            format!("_{}", gi + 1)
+        };
+        if !en.is_empty() {
+            r_mat.insert(format!("Beta{sfx}"), mat2d_to_stata(&gm.beta, en.clone(), en.clone()));
+            r_mat.insert(format!("Psi{sfx}"), mat2d_to_stata(&gm.psi, en.clone(), en.clone()));
+            r_mat.insert(
+                format!("alpha{sfx}"),
+                mat2d_to_stata(std::slice::from_ref(&gm.alpha), vec!["y1".to_string()], en.clone()),
+            );
+        }
+        if !en.is_empty() && !ex.is_empty() {
+            r_mat.insert(format!("Gamma{sfx}"), mat2d_to_stata(&gm.gamma, en.clone(), ex.clone()));
+        }
+        if !ex.is_empty() {
+            r_mat.insert(format!("Phi{sfx}"), mat2d_to_stata(&gm.phi, ex.clone(), ex.clone()));
+            r_mat.insert(
+                format!("kappa{sfx}"),
+                mat2d_to_stata(std::slice::from_ref(&gm.kappa), vec!["y1".to_string()], ex.clone()),
+            );
+        }
+        if show_fitted || !ob.is_empty() {
+            r_mat.insert(format!("Sigma{sfx}"), mat2d_to_stata(&gm.sigma, ob.clone(), ob.clone()));
+            r_mat.insert(
+                format!("mu{sfx}"),
+                mat2d_to_stata(std::slice::from_ref(&gm.mu), vec!["y1".to_string()], ob.clone()),
+            );
+        }
 
-    if !quiet {
-        println!();
-        println!("Endogenous variables on endogenous variables (Beta):");
-        print_small_mat(&gm.beta, &en, &en);
-        if !ex.is_empty() {
-            println!("\nEndogenous variables on exogenous variables (Gamma):");
-            print_small_mat(&gm.gamma, &en, &ex);
-        }
-        println!("\nCovariances of error variables (Psi):");
-        print_small_mat(&gm.psi, &en, &en);
-        if !ex.is_empty() {
-            println!("\nCovariances of exogenous variables (Phi):");
-            print_small_mat(&gm.phi, &ex, &ex);
-        }
-        if show_fitted {
-            println!("\nFitted covariances of observed and latent variables (Sigma):");
-            print_small_mat(&gm.sigma, &ob, &ob);
+        if !quiet {
+            println!();
+            if ng > 1 {
+                println!("Group {}:", fit.groups[gi].group_id);
+            }
+            println!("Endogenous variables on endogenous variables (Beta):");
+            print_small_mat(&gm.beta, &en, &en);
+            if !ex.is_empty() {
+                println!("\nEndogenous variables on exogenous variables (Gamma):");
+                print_small_mat(&gm.gamma, &en, &ex);
+            }
+            println!("\nCovariances of error variables (Psi):");
+            print_small_mat(&gm.psi, &en, &en);
+            if !ex.is_empty() {
+                println!("\nCovariances of exogenous variables (Phi):");
+                print_small_mat(&gm.phi, &ex, &ex);
+            }
+            if show_fitted {
+                println!("\nFitted covariances of observed and latent variables (Sigma):");
+                print_small_mat(&gm.sigma, &ob, &ob);
+            }
         }
     }
     (r_sc, r_mat)
@@ -574,55 +595,124 @@ pub fn estat_residuals(
     let low = args.to_ascii_lowercase();
     let want_norm = low.contains("norm");
     let want_std = low.contains("stand");
+    let ng = fit.groups.len();
+    let m = fit.params.len();
+    let n_oy = fit.oy_vars.len();
+    let n_ly = fit.ly_vars.len();
+    let n_ox = fit.ox_vars.len();
+    let n_lx = fit.lx_vars.len();
 
-    let gd = &fit.groups[0];
-    let gm = &fit.group_mats[0];
-    let p = gd.cov_ml.len();
-    let n = gd.w_sum;
+    for gi in 0..ng {
+        let gd = &fit.groups[gi];
+        let gm = &fit.group_mats[gi];
+        let p = gd.cov_ml.len();
+        let n = gd.w_sum;
 
-    let mut res_cov = vec![vec![0.0; p]; p];
-    let mut nres_cov = vec![vec![0.0; p]; p];
-    let mut res_mean = vec![0.0; p];
-    for i in 0..p {
-        res_mean[i] = gd.means[i] - gm.mu[i];
-        for j in 0..p {
-            let r = gd.cov_ml[i][j] - gm.sigma[i][j];
-            res_cov[i][j] = r;
-            let var_sij = (gm.sigma[i][i] * gm.sigma[j][j] + gm.sigma[i][j] * gm.sigma[i][j]) / n.max(1.0);
-            nres_cov[i][j] = if var_sij > 1e-18 { r / var_sij.sqrt() } else { 0.0 };
-        }
-    }
-
-    r_mat.insert(
-        "res_cov".to_string(),
-        mat2d_to_stata(&res_cov, fit.obs_vars.clone(), fit.obs_vars.clone()),
-    );
-    r_mat.insert(
-        "res_mean".to_string(),
-        mat2d_to_stata(&[res_mean.clone()], vec!["y1".to_string()], fit.obs_vars.clone()),
-    );
-    r_mat.insert(
-        "nres_cov".to_string(),
-        mat2d_to_stata(&nres_cov, fit.obs_vars.clone(), fit.obs_vars.clone()),
-    );
-    r_mat.insert(
-        "sres_cov".to_string(),
-        mat2d_to_stata(&nres_cov, fit.obs_vars.clone(), fit.obs_vars.clone()),
-    );
-
-    if !quiet {
-        println!();
-        if want_norm || want_std {
-            println!("Normalized mean residuals:");
-            for i in 0..p {
-                let s = gm.sigma[i][i].max(1e-12).sqrt();
-                println!("{:<12} {:>10.3}", fit.obs_vars[i], res_mean[i] * n.sqrt() / s);
+        // Compute finite-difference Jacobian d Sigma_ij / d theta for standardized residuals
+        let mut d_sigma: Vec<Vec<Vec<f64>>> = vec![vec![vec![0.0; m]; p]; p];
+        let mut tp = fit.theta.clone();
+        let mut tm = fit.theta.clone();
+        for k in 0..m {
+            if fit.params[k].group != gi || fit.vce_mat[k][k] <= 0.0 {
+                continue;
             }
-            println!("\nNormalized covariance residuals:");
-            print_small_mat(&nres_cov, &fit.obs_vars, &fit.obs_vars);
+            let h = 1e-6 * fit.theta[k].abs().max(1.0);
+            tp[k] = fit.theta[k] + h;
+            tm[k] = fit.theta[k] - h;
+            if let (Some(gmp), Some(gmm)) = (
+                eval_group_matrices(&fit.params, &tp, gi, n_oy, n_ly, n_ox, n_lx),
+                eval_group_matrices(&fit.params, &tm, gi, n_oy, n_ly, n_ox, n_lx),
+            ) {
+                for i in 0..p {
+                    for j in 0..p {
+                        d_sigma[i][j][k] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / (2.0 * h);
+                    }
+                }
+            }
+            tp[k] = fit.theta[k];
+            tm[k] = fit.theta[k];
+        }
+
+        let mut res_cov = vec![vec![0.0; p]; p];
+        let mut nres_cov = vec![vec![0.0; p]; p];
+        let mut sres_cov = vec![vec![f64::NAN; p]; p];
+        let mut res_mean = vec![0.0; p];
+        for i in 0..p {
+            res_mean[i] = gd.means[i] - gm.mu[i];
+            for j in 0..p {
+                let r = gd.cov_ml[i][j] - gm.sigma[i][j];
+                res_cov[i][j] = r;
+                let var_sij = (gm.sigma[i][i] * gm.sigma[j][j] + gm.sigma[i][j] * gm.sigma[i][j]) / n.max(1.0);
+                nres_cov[i][j] = if var_sij > 1e-18 { r / var_sij.sqrt() } else { 0.0 };
+                let dij = &d_sigma[i][j];
+                let mut var_sig_ij = 0.0;
+                for a in 0..m {
+                    if dij[a] == 0.0 {
+                        continue;
+                    }
+                    for b in 0..m {
+                        if dij[b] == 0.0 {
+                            continue;
+                        }
+                        var_sig_ij += dij[a] * fit.vce_mat[a][b] * dij[b];
+                    }
+                }
+                let denom = var_sij - var_sig_ij;
+                if denom > 1e-14 * var_sij.max(1e-18) {
+                    sres_cov[i][j] = r / denom.sqrt();
+                } else {
+                    sres_cov[i][j] = f64::NAN;
+                }
+            }
+        }
+
+        let sfx = if gi == 0 {
+            String::new()
         } else {
-            println!("Covariance residuals (raw):");
-            print_small_mat(&res_cov, &fit.obs_vars, &fit.obs_vars);
+            format!("_{}", gi + 1)
+        };
+        r_mat.insert(
+            format!("res_cov{sfx}"),
+            mat2d_to_stata(&res_cov, fit.obs_vars.clone(), fit.obs_vars.clone()),
+        );
+        r_mat.insert(
+            format!("res_mean{sfx}"),
+            mat2d_to_stata(&[res_mean.clone()], vec!["y1".to_string()], fit.obs_vars.clone()),
+        );
+        r_mat.insert(
+            format!("nres_cov{sfx}"),
+            mat2d_to_stata(&nres_cov, fit.obs_vars.clone(), fit.obs_vars.clone()),
+        );
+        r_mat.insert(
+            format!("sres_cov{sfx}"),
+            mat2d_to_stata(&sres_cov, fit.obs_vars.clone(), fit.obs_vars.clone()),
+        );
+
+        if !quiet {
+            println!();
+            if ng > 1 {
+                println!("Group {}:", gd.group_id);
+            }
+            if want_std {
+                println!("Standardized mean residuals:");
+                for i in 0..p {
+                    let s = gm.sigma[i][i].max(1e-12).sqrt();
+                    println!("{:<12} {:>10.3}", fit.obs_vars[i], res_mean[i] * n.sqrt() / s);
+                }
+                println!("\nStandardized covariance residuals:");
+                print_small_mat(&sres_cov, &fit.obs_vars, &fit.obs_vars);
+            } else if want_norm {
+                println!("Normalized mean residuals:");
+                for i in 0..p {
+                    let s = gm.sigma[i][i].max(1e-12).sqrt();
+                    println!("{:<12} {:>10.3}", fit.obs_vars[i], res_mean[i] * n.sqrt() / s);
+                }
+                println!("\nNormalized covariance residuals:");
+                print_small_mat(&nres_cov, &fit.obs_vars, &fit.obs_vars);
+            } else {
+                println!("Covariance residuals (raw):");
+                print_small_mat(&res_cov, &fit.obs_vars, &fit.obs_vars);
+            }
         }
     }
     (r_sc, r_mat)
@@ -634,42 +724,55 @@ pub fn estat_stable(
 ) -> (HashMap<String, Cell>, HashMap<String, StataMatrix>) {
     let mut r_sc = HashMap::new();
     let mut r_mat = HashMap::new();
-    let beta = &fit.group_mats[0].beta;
-    let n = beta.len();
+    let ng = fit.groups.len();
+    let mut overall_mod = 0.0f64;
 
-    let (re, im, max_mod) = compute_eigenvalues_mod(beta);
-    if !quiet {
-        println!();
-        println!("Eigenvalue stability condition");
-        println!("-----------------------------------------");
-        println!("  Eigenvalue            |   Modulus");
-        println!("------------------------+----------------");
-        for i in 0..n {
-            let m = (re[i] * re[i] + im[i] * im[i]).sqrt();
-            if im[i].abs() < 1e-10 {
-                println!("  {:>10.7}            |  {:>10.7}", re[i], m);
+    for gi in 0..ng {
+        let beta = &fit.group_mats[gi].beta;
+        let n = beta.len();
+        let (re, im, max_mod) = compute_eigenvalues_mod(beta);
+        overall_mod = overall_mod.max(max_mod);
+        if !quiet {
+            println!();
+            if ng > 1 {
+                println!("Group {}:", fit.groups[gi].group_id);
+            }
+            println!("Eigenvalue stability condition");
+            println!("-----------------------------------------");
+            println!("  Eigenvalue            |   Modulus");
+            println!("------------------------+----------------");
+            for i in 0..n {
+                let m = (re[i] * re[i] + im[i] * im[i]).sqrt();
+                if im[i].abs() < 1e-10 {
+                    println!("  {:>10.7}            |  {:>10.7}", re[i], m);
+                } else {
+                    println!("  {:>8.5} {:>+8.5}i   |  {:>10.7}", re[i], im[i], m);
+                }
+            }
+            println!("-----------------------------------------");
+            println!("  stability index = {:.7}", max_mod);
+            if max_mod < 1.0 {
+                println!("  All the eigenvalues lie inside the unit circle.");
+                println!("  SEM satisfies stability condition.");
             } else {
-                println!("  {:>8.5} {:>+8.5}i   |  {:>10.7}", re[i], im[i], m);
+                println!("  At least one eigenvalue lies outside the unit circle.");
             }
         }
-        println!("-----------------------------------------");
-        println!("  stability index = {:.7}", max_mod);
-        if max_mod < 1.0 {
-            println!("  All the eigenvalues lie inside the unit circle.");
-            println!("  SEM satisfies stability condition.");
+        let sfx = if gi == 0 {
+            String::new()
         } else {
-            println!("  At least one eigenvalue lies outside the unit circle.");
-        }
+            format!("_{}", gi + 1)
+        };
+        r_mat.insert(
+            format!("Re{sfx}"),
+            mat2d_to_stata(&[re], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
+        );
+        r_mat.insert(
+            format!("Im{sfx}"),
+            mat2d_to_stata(&[im], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
+        );
     }
-    r_sc.insert("modulus".to_string(), Cell::Number(max_mod));
-    r_mat.insert(
-        "Re".to_string(),
-        mat2d_to_stata(&[re], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
-    );
-    r_mat.insert(
-        "Im".to_string(),
-        mat2d_to_stata(&[im], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
-    );
+    r_sc.insert("modulus".to_string(), Cell::Number(overall_mod));
     (r_sc, r_mat)
 }
 
@@ -765,18 +868,20 @@ fn compute_eigenvalues_mod(a: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>, f64) {
     (re, im, mx)
 }
 
-/// Compute Direct, Indirect, and Total effects for group 0 (in flattened order).
+/// Compute Direct, Indirect, and Total effects for group `gi` (in flattened order).
 fn compute_teffects_vecs(
     params: &[SemParamMeta],
     theta: &[f64],
+    gi: usize,
     n_oy: usize,
     n_ly: usize,
     n_ox: usize,
     n_lx: usize,
+    standardized: bool,
 ) -> Option<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<(String, String)>)> {
     let ne = n_oy + n_ly;
     let nx = n_ox + n_lx;
-    let gm = eval_group_matrices(params, theta, 0, n_oy, n_ly, n_ox, n_lx)?;
+    let gm = eval_group_matrices(params, theta, gi, n_oy, n_ly, n_ox, n_lx)?;
     let mut i_minus_b = vec![vec![0.0; ne]; ne];
     for i in 0..ne {
         for j in 0..ne {
@@ -788,6 +893,23 @@ fn compute_teffects_vecs(
         .map(|i| (0..ne).map(|j| h[i][j] - if i == j { 1.0 } else { 0.0 }).collect())
         .collect();
     let total_ex = mat_mul(&h, &gm.gamma);
+
+    // Implied SDs for standardization if requested
+    let (sd_e, sd_x) = if standardized {
+        let gp = mat_mul(&gm.gamma, &gm.phi);
+        let mut mid = mat_mul(&gp, &mat_t(&gm.gamma));
+        for i in 0..ne {
+            for j in 0..ne {
+                mid[i][j] += gm.psi[i][j];
+            }
+        }
+        let cov_ee = mat_mul(&mat_mul(&h, &mid), &mat_t(&h));
+        let se: Vec<f64> = (0..ne).map(|i| cov_ee[i][i].max(1e-12).sqrt()).collect();
+        let sx: Vec<f64> = (0..nx).map(|i| gm.phi[i][i].max(1e-12).sqrt()).collect();
+        (se, sx)
+    } else {
+        (vec![1.0; ne], vec![1.0; nx])
+    };
 
     let mut direct = Vec::new();
     let mut indirect = Vec::new();
@@ -802,9 +924,10 @@ fn compute_teffects_vecs(
             let d = gm.beta[i][j];
             let t = total_ee[i][j];
             if d.abs() > 1e-12 || t.abs() > 1e-12 {
-                direct.push(d);
-                total.push(t);
-                indirect.push(t - d);
+                let sc = if standardized { sd_e[j] / sd_e[i] } else { 1.0 };
+                direct.push(d * sc);
+                total.push(t * sc);
+                indirect.push((t - d) * sc);
                 pairs.push((format!("e{i}"), format!("e{j}")));
             }
         }
@@ -812,9 +935,10 @@ fn compute_teffects_vecs(
             let d = gm.gamma[i][j];
             let t = total_ex[i][j];
             if d.abs() > 1e-12 || t.abs() > 1e-12 {
-                direct.push(d);
-                total.push(t);
-                indirect.push(t - d);
+                let sc = if standardized { sd_x[j] / sd_e[i] } else { 1.0 };
+                direct.push(d * sc);
+                total.push(t * sc);
+                indirect.push((t - d) * sc);
                 pairs.push((format!("e{i}"), format!("x{j}")));
             }
         }
@@ -824,53 +948,23 @@ fn compute_teffects_vecs(
 
 pub fn estat_teffects(
     fit: &SemFitResult,
-    _args: &str,
+    args: &str,
     quiet: bool,
 ) -> (HashMap<String, Cell>, HashMap<String, StataMatrix>) {
     let r_sc = HashMap::new();
     let mut r_mat = HashMap::new();
+    let low = args.to_ascii_lowercase();
+    let standardized = low.contains("stand");
+    let compact = low.contains("comp");
+    let nodirect = low.contains("nodir");
+    let noindirect = low.contains("noind");
+    let nototal = low.contains("notot");
     let n_oy = fit.oy_vars.len();
     let n_ly = fit.ly_vars.len();
     let n_ox = fit.ox_vars.len();
     let n_lx = fit.lx_vars.len();
-
-    let Some((d0, ind0, t0, raw_pairs)) =
-        compute_teffects_vecs(&fit.params, &fit.theta, n_oy, n_ly, n_ox, n_lx)
-    else {
-        return (r_sc, r_mat);
-    };
-    let k = d0.len();
+    let ng = fit.groups.len();
     let m = fit.params.len();
-
-    // Delta method Jacobians for direct, indirect, total
-    let mut jd = vec![vec![0.0; m]; k];
-    let mut ji = vec![vec![0.0; m]; k];
-    let mut jt = vec![vec![0.0; m]; k];
-    let mut tp = fit.theta.clone();
-    let mut tm = fit.theta.clone();
-    for c in 0..m {
-        if fit.vce_mat[c][c] <= 0.0 {
-            continue;
-        }
-        let h = 1e-6 * fit.theta[c].abs().max(1.0);
-        tp[c] = fit.theta[c] + h;
-        tm[c] = fit.theta[c] - h;
-        if let (Some((dp, ip, tpv, _)), Some((dm, im, tmv, _))) = (
-            compute_teffects_vecs(&fit.params, &tp, n_oy, n_ly, n_ox, n_lx),
-            compute_teffects_vecs(&fit.params, &tm, n_oy, n_ly, n_ox, n_lx),
-        ) {
-            for r in 0..k.min(dp.len()).min(dm.len()) {
-                jd[r][c] = (dp[r] - dm[r]) / (2.0 * h);
-                ji[r][c] = (ip[r] - im[r]) / (2.0 * h);
-                jt[r][c] = (tpv[r] - tmv[r]) / (2.0 * h);
-            }
-        }
-        tp[c] = fit.theta[c];
-        tm[c] = fit.theta[c];
-    }
-    let vd = mat_mul(&mat_mul(&jd, &fit.vce_mat), &mat_t(&jd));
-    let vi = mat_mul(&mat_mul(&ji, &fit.vce_mat), &mat_t(&ji));
-    let vt = mat_mul(&mat_mul(&jt, &fit.vce_mat), &mat_t(&jt));
 
     let resolve_name = |tag: &str| -> String {
         if let Some(rest) = tag.strip_prefix('e') {
@@ -883,51 +977,122 @@ pub fn estat_teffects(
             tag.to_string()
         }
     };
-    let cnames: Vec<String> = raw_pairs
-        .iter()
-        .map(|(l, r)| format!("{}:{}", resolve_name(l), resolve_name(r)))
-        .collect();
 
-    if !quiet {
-        let zcrit = normal_inv_cdf(0.975);
-        for (title, vals, vmat) in [
-            ("Direct effects", &d0, &vd),
-            ("Indirect effects", &ind0, &vi),
-            ("Total effects", &t0, &vt),
-        ] {
-            println!();
-            println!("{title}");
-            println!("------------------------------------------------------------------------------");
-            println!("{:<16} | {:>11} {:>10} {:>7} {:>6} {:>11} {:>11}", "", "Coefficient", "std. err.", "z", "P>|z|", "[95% conf.", "interval]");
-            println!("-----------------+------------------------------------------------------------");
-            let mut cur_eq = String::new();
-            for r in 0..k {
-                let lhs = resolve_name(&raw_pairs[r].0);
-                let rhs = resolve_name(&raw_pairs[r].1);
-                if lhs != cur_eq {
-                    cur_eq = lhs.clone();
-                    println!("  {:<14} |", cur_eq);
-                }
-                let b = vals[r];
-                let se = vmat[r][r].max(0.0).sqrt();
-                if se > 1e-12 {
-                    let z = b / se;
-                    let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
-                    println!("{:>16} | {:>11.7} {:>10.7} {:>7.2} {:>6.3} {:>11.7} {:>11.7}", rhs, b, se, z, pv, b - zcrit * se, b + zcrit * se);
-                } else {
-                    println!("{:>16} | {:>11.7} {:>10}", rhs, b, "(no path)");
+    for gi in 0..ng {
+        let Some((d0, ind0, t0, raw_pairs)) =
+            compute_teffects_vecs(&fit.params, &fit.theta, gi, n_oy, n_ly, n_ox, n_lx, standardized)
+        else {
+            continue;
+        };
+        let k = d0.len();
+
+        // Delta method Jacobians for direct, indirect, total
+        let mut jd = vec![vec![0.0; m]; k];
+        let mut ji = vec![vec![0.0; m]; k];
+        let mut jt = vec![vec![0.0; m]; k];
+        let mut tp = fit.theta.clone();
+        let mut tm = fit.theta.clone();
+        for c in 0..m {
+            if fit.vce_mat[c][c] <= 0.0 {
+                continue;
+            }
+            let h = 1e-6 * fit.theta[c].abs().max(1.0);
+            tp[c] = fit.theta[c] + h;
+            tm[c] = fit.theta[c] - h;
+            if let (Some((dp, ip, tpv, _)), Some((dm, im, tmv, _))) = (
+                compute_teffects_vecs(&fit.params, &tp, gi, n_oy, n_ly, n_ox, n_lx, standardized),
+                compute_teffects_vecs(&fit.params, &tm, gi, n_oy, n_ly, n_ox, n_lx, standardized),
+            ) {
+                for r in 0..k.min(dp.len()).min(dm.len()) {
+                    jd[r][c] = (dp[r] - dm[r]) / (2.0 * h);
+                    ji[r][c] = (ip[r] - im[r]) / (2.0 * h);
+                    jt[r][c] = (tpv[r] - tmv[r]) / (2.0 * h);
                 }
             }
-            println!("------------------------------------------------------------------------------");
+            tp[c] = fit.theta[c];
+            tm[c] = fit.theta[c];
+        }
+        let vd = mat_mul(&mat_mul(&jd, &fit.vce_mat), &mat_t(&jd));
+        let vi = mat_mul(&mat_mul(&ji, &fit.vce_mat), &mat_t(&ji));
+        let vt = mat_mul(&mat_mul(&jt, &fit.vce_mat), &mat_t(&jt));
+
+        let cnames: Vec<String> = raw_pairs
+            .iter()
+            .map(|(l, r)| format!("{}:{}", resolve_name(l), resolve_name(r)))
+            .collect();
+
+        if !quiet {
+            if ng > 1 {
+                println!("\nGroup {}:", fit.groups[gi].group_id);
+            }
+            let zcrit = normal_inv_cdf(0.5 + fit.spec.level / 200.0);
+            let sections: [(&str, bool, &Vec<f64>, &Vec<Vec<f64>>); 3] = [
+                ("Direct effects", !nodirect, &d0, &vd),
+                ("Indirect effects", !noindirect, &ind0, &vi),
+                ("Total effects", !nototal, &t0, &vt),
+            ];
+            for (title, show, vals, vmat) in sections {
+                if !show {
+                    continue;
+                }
+                println!();
+                if standardized {
+                    println!("{title} (standardized)");
+                } else {
+                    println!("{title}");
+                }
+                println!("------------------------------------------------------------------------------");
+                if compact {
+                    println!("{:<16} | {:>11} {:>10}", "", "Coefficient", "std. err.");
+                    println!("-----------------+-------------------------");
+                } else {
+                    println!("{:<16} | {:>11} {:>10} {:>7} {:>6} {:>11} {:>11}", "", "Coefficient", "std. err.", "z", "P>|z|", "[95% conf.", "interval]");
+                    println!("-----------------+------------------------------------------------------------");
+                }
+                let mut cur_eq = String::new();
+                for r in 0..k {
+                    let lhs = resolve_name(&raw_pairs[r].0);
+                    let rhs = resolve_name(&raw_pairs[r].1);
+                    if lhs != cur_eq {
+                        cur_eq = lhs.clone();
+                        println!("  {:<14} |", cur_eq);
+                    }
+                    let b = vals[r];
+                    let se = vmat[r][r].max(0.0).sqrt();
+                    if se > 1e-12 {
+                        if compact {
+                            println!("{:>16} | {:>11.7} {:>10.7}", rhs, b, se);
+                        } else {
+                            let z = b / se;
+                            let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+                            println!("{:>16} | {:>11.7} {:>10.7} {:>7.2} {:>6.3} {:>11.7} {:>11.7}", rhs, b, se, z, pv, b - zcrit * se, b + zcrit * se);
+                        }
+                    } else {
+                        println!("{:>16} | {:>11.7} {:>10}", rhs, b, "(no path)");
+                    }
+                }
+                println!("------------------------------------------------------------------------------");
+            }
+        }
+
+        let sfx = if gi == 0 {
+            String::new()
+        } else {
+            format!("_{}", gi + 1)
+        };
+        if !nodirect {
+            r_mat.insert(format!("direct{sfx}"), mat2d_to_stata(&[d0], vec!["y1".to_string()], cnames.clone()));
+            r_mat.insert(format!("V_direct{sfx}"), mat2d_to_stata(&vd, cnames.clone(), cnames.clone()));
+        }
+        if !noindirect {
+            r_mat.insert(format!("indirect{sfx}"), mat2d_to_stata(&[ind0], vec!["y1".to_string()], cnames.clone()));
+            r_mat.insert(format!("V_indirect{sfx}"), mat2d_to_stata(&vi, cnames.clone(), cnames.clone()));
+        }
+        if !nototal {
+            r_mat.insert(format!("total{sfx}"), mat2d_to_stata(&[t0], vec!["y1".to_string()], cnames.clone()));
+            r_mat.insert(format!("V_total{sfx}"), mat2d_to_stata(&vt, cnames.clone(), cnames));
         }
     }
-
-    r_mat.insert("direct".to_string(), mat2d_to_stata(&[d0], vec!["y1".to_string()], cnames.clone()));
-    r_mat.insert("indirect".to_string(), mat2d_to_stata(&[ind0], vec!["y1".to_string()], cnames.clone()));
-    r_mat.insert("total".to_string(), mat2d_to_stata(&[t0], vec!["y1".to_string()], cnames.clone()));
-    r_mat.insert("V_direct".to_string(), mat2d_to_stata(&vd, cnames.clone(), cnames.clone()));
-    r_mat.insert("V_indirect".to_string(), mat2d_to_stata(&vi, cnames.clone(), cnames.clone()));
-    r_mat.insert("V_total".to_string(), mat2d_to_stata(&vt, cnames, vec!["y1".to_string()]));
     (r_sc, r_mat)
 }
 
@@ -948,244 +1113,250 @@ pub fn estat_mindices(
         }
     }
 
-    // Score test (LM MI) for every fixed-to-0 parameter (e.g. cov(L1,L2)@0) and omitted paths/errcovs
-    let gd = &fit.groups[0];
-    let gm0 = &fit.group_mats[0];
-    let p = gd.cov_ml.len();
-    let Ok((sinv0, _)) = spd_inv_logdet(&gm0.sigma).ok_or(()) else {
-        return (r_sc, r_mat);
-    };
-    let n_g = gd.w_sum;
-
-    // Precompute S - Sigma and Sigma^{-1} (S - Sigma) Sigma^{-1}
-    let mut diff_s = vec![vec![0.0; p]; p];
-    for i in 0..p {
-        for j in 0..p {
-            diff_s[i][j] = gd.cov_ml[i][j] - gm0.sigma[i][j];
-        }
-    }
-    let g_mat = mat_mul(&mat_mul(&sinv0, &diff_s), &sinv0);
-
-    // Build free parameter Jacobian wrt Sigma (in full vec)
+    let ng = fit.groups.len();
     let m = fit.params.len();
     let n_free = fit.free_theta.len();
-    let mut free_sinv_ds = Vec::with_capacity(n_free);
-    let mut tp = fit.theta.clone();
-    let mut tm = fit.theta.clone();
-    for fi in 0..n_free {
-        let h = 1e-6;
-        for i in 0..m {
-            tp[i] = fit.theta[i] + h * fit.t_mat[i][fi];
-            tm[i] = fit.theta[i] - h * fit.t_mat[i][fi];
-        }
-        if let (Some(gmp), Some(gmm)) = (
-            eval_group_matrices(&fit.params, &tp, 0, fit.oy_vars.len(), fit.ly_vars.len(), fit.ox_vars.len(), fit.lx_vars.len()),
-            eval_group_matrices(&fit.params, &tm, 0, fit.oy_vars.len(), fit.ly_vars.len(), fit.ox_vars.len(), fit.lx_vars.len()),
-        ) {
-            let mut ds = vec![vec![0.0; p]; p];
-            for i in 0..p {
-                for j in 0..p {
-                    ds[i][j] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / (2.0 * h);
-                }
-            }
-            free_sinv_ds.push(mat_mul(&sinv0, &ds));
-        } else {
-            free_sinv_ds.push(vec![vec![0.0; p]; p]);
-        }
-    }
-    // Expected info matrix of free params — restrict to covariance-affecting params
-    // (dropping mean/intercept columns whose dSigma == 0, which otherwise make i_ff singular!).
-    let cov_active: Vec<usize> = (0..n_free)
-        .filter(|&a| {
-            let mut tr = 0.0;
-            for i in 0..p {
-                for j in 0..p {
-                    tr += free_sinv_ds[a][i][j] * free_sinv_ds[a][j][i];
-                }
-            }
-            tr > 1e-14
-        })
-        .collect();
-    let na = cov_active.len();
-    let mut i_aa = vec![vec![0.0; na]; na];
-    for (ra, &a) in cov_active.iter().enumerate() {
-        for (rb, &b) in cov_active.iter().enumerate().skip(ra) {
-            let mut tr = 0.0;
-            for i in 0..p {
-                for j in 0..p {
-                    tr += free_sinv_ds[a][i][j] * free_sinv_ds[b][j][i];
-                }
-            }
-            let val = 0.5 * n_g * tr;
-            i_aa[ra][rb] = val;
-            i_aa[rb][ra] = val;
-        }
-    }
-    let i_aa_inv = invert_matrix(&i_aa).unwrap_or_else(|_| {
-        let mut h = i_aa.clone();
-        for i in 0..na {
-            h[i][i] += 1e-8 * h[i][i].abs().max(1.0);
-        }
-        invert_matrix(&h).unwrap_or_else(|_| vec![vec![0.0; na]; na])
-    });
-
-    let compute_mi = |ds: &[Vec<f64>]| -> (f64, f64) {
-        let mut score = 0.0;
-        for i in 0..p {
-            for j in 0..p {
-                score += g_mat[i][j] * ds[j][i];
-            }
-        }
-        score *= 0.5 * n_g;
-        let sinv_ds = mat_mul(&sinv0, ds);
-        let mut i_jj = 0.0;
-        for i in 0..p {
-            for j in 0..p {
-                i_jj += sinv_ds[i][j] * sinv_ds[j][i];
-            }
-        }
-        i_jj *= 0.5 * n_g;
-        let mut i_ja = vec![0.0; na];
-        for (ra, &a) in cov_active.iter().enumerate() {
-            let mut tr = 0.0;
-            for i in 0..p {
-                for j in 0..p {
-                    tr += sinv_ds[i][j] * free_sinv_ds[a][j][i];
-                }
-            }
-            i_ja[ra] = 0.5 * n_g * tr;
-        }
-        let mut quad = 0.0;
-        for ra in 0..na {
-            for rb in 0..na {
-                quad += i_ja[ra] * i_aa_inv[ra][rb] * i_ja[rb];
-            }
-        }
-        let denom = i_jj - quad;
-        if denom > 1e-10 {
-            let mi = (score * score) / denom;
-            let epc = score / denom;
-            (mi, epc)
-        } else {
-            (0.0, 0.0)
-        }
-    };
-
-    let mut entries: Vec<(String, String, f64, f64, f64, f64)> = Vec::new();
     let n_oy = fit.oy_vars.len();
     let n_ly = fit.ly_vars.len();
     let n_ox = fit.ox_vars.len();
     let n_lx = fit.lx_vars.len();
+    let mut entries: Vec<(String, String, f64, f64, f64, f64)> = Vec::new();
 
-    // 1. Fixed-to-0 parameters in the model (e.g. cov(Affective,Cognitive)@0)
-    for (k, pm) in fit.params.iter().enumerate() {
-        if pm.group != 0 || !pm.is_fixed || pm.fixed_val.unwrap_or(1.0).abs() > 1e-10 {
+    for gi in 0..ng {
+        let gd = &fit.groups[gi];
+        let gm0 = &fit.group_mats[gi];
+        let p = gd.cov_ml.len();
+        let Some((sinv0, _)) = spd_inv_logdet(&gm0.sigma) else {
             continue;
+        };
+        let n_g = gd.w_sum;
+        let grp_pfx = if ng > 1 {
+            format!("g{}:", gd.group_id)
+        } else {
+            String::new()
+        };
+
+        // Precompute S - Sigma and Sigma^{-1} (S - Sigma) Sigma^{-1}
+        let mut diff_s = vec![vec![0.0; p]; p];
+        for i in 0..p {
+            for j in 0..p {
+                diff_s[i][j] = gd.cov_ml[i][j] - gm0.sigma[i][j];
+            }
         }
-        let h = 1e-5;
+        let g_mat = mat_mul(&mat_mul(&sinv0, &diff_s), &sinv0);
+
+        // Build free parameter Jacobian wrt Sigma (in full vec)
+        let mut free_sinv_ds = Vec::with_capacity(n_free);
         let mut tp = fit.theta.clone();
         let mut tm = fit.theta.clone();
-        tp[k] = h;
-        tm[k] = -h;
-        if let (Some(gmp), Some(gmm)) = (
-            eval_group_matrices(&fit.params, &tp, 0, n_oy, n_ly, n_ox, n_lx),
-            eval_group_matrices(&fit.params, &tm, 0, n_oy, n_ly, n_ox, n_lx),
-        ) {
-            let mut ds = vec![vec![0.0; p]; p];
-            for i in 0..p {
-                for j in 0..p {
-                    ds[i][j] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / (2.0 * h);
-                }
+        for fi in 0..n_free {
+            let h = 1e-6;
+            for i in 0..m {
+                tp[i] = fit.theta[i] + h * fit.t_mat[i][fi];
+                tm[i] = fit.theta[i] - h * fit.t_mat[i][fi];
             }
-            let (mi, epc) = compute_mi(&ds);
-            if mi >= min_chi2 {
-                let pv = chi2_sf(mi, 1.0);
-                let std_epc = if matches!(pm.kind, SemParamKind::ExogCov) {
-                    let s1 = gm0.phi[pm.row_idx][pm.row_idx].max(1e-12).sqrt();
-                    let s2 = gm0.phi[pm.col_idx][pm.col_idx].max(1e-12).sqrt();
-                    epc / (s1 * s2)
-                } else {
-                    epc
-                };
-                let (sec, lbl) = if matches!(pm.kind, SemParamKind::ExogCov | SemParamKind::MeasErrCov | SemParamKind::StructErrCov) {
-                    ("".to_string(), format!("cov({},{})", pm.lhs_var, pm.rhs_var))
-                } else {
-                    (pm.lhs_var.clone(), pm.rhs_var.clone())
-                };
-                entries.push((sec, lbl, mi, pv, epc, std_epc));
-            }
-        }
-    }
-
-    // 2. Omitted cross-loadings (oy <- lx)
-    for (yi, yname) in fit.oy_vars.iter().enumerate() {
-        for (xi, xname) in fit.lx_vars.iter().enumerate() {
-            let already = fit.params.iter().any(|pm| {
-                pm.group == 0 && matches!(pm.kind, SemParamKind::MeasurementCoef) && pm.lhs_var == *yname && pm.rhs_var == *xname
-            });
-            if already {
-                continue;
-            }
-            let mut tmp_p = fit.params.clone();
-            tmp_p.push(SemParamMeta {
-                name: format!("{yname}:{xname}"),
-                eq: yname.clone(),
-                col: xname.clone(),
-                kind: SemParamKind::MeasurementCoef,
-                group: 0,
-                row_idx: yi,
-                col_idx: n_oy + n_ly + n_ox + xi,
-                is_fixed: false,
-                fixed_val: None,
-                cns_label: None,
-                lhs_var: yname.clone(),
-                rhs_var: xname.clone(),
-            });
-            let mut tp = fit.theta.clone();
-            let mut tm = fit.theta.clone();
-            tp.push(1e-5);
-            tm.push(-1e-5);
             if let (Some(gmp), Some(gmm)) = (
-                eval_group_matrices(&tmp_p, &tp, 0, n_oy, n_ly, n_ox, n_lx),
-                eval_group_matrices(&tmp_p, &tm, 0, n_oy, n_ly, n_ox, n_lx),
+                eval_group_matrices(&fit.params, &tp, gi, n_oy, n_ly, n_ox, n_lx),
+                eval_group_matrices(&fit.params, &tm, gi, n_oy, n_ly, n_ox, n_lx),
             ) {
                 let mut ds = vec![vec![0.0; p]; p];
                 for i in 0..p {
                     for j in 0..p {
-                        ds[i][j] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / 2e-5;
+                        ds[i][j] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / (2.0 * h);
+                    }
+                }
+                free_sinv_ds.push(mat_mul(&sinv0, &ds));
+            } else {
+                free_sinv_ds.push(vec![vec![0.0; p]; p]);
+            }
+        }
+        // Expected info matrix of free params — restrict to covariance-affecting params
+        let cov_active: Vec<usize> = (0..n_free)
+            .filter(|&a| {
+                let mut tr = 0.0;
+                for i in 0..p {
+                    for j in 0..p {
+                        tr += free_sinv_ds[a][i][j] * free_sinv_ds[a][j][i];
+                    }
+                }
+                tr > 1e-14
+            })
+            .collect();
+        let na = cov_active.len();
+        let mut i_aa = vec![vec![0.0; na]; na];
+        for (ra, &a) in cov_active.iter().enumerate() {
+            for (rb, &b) in cov_active.iter().enumerate().skip(ra) {
+                let mut tr = 0.0;
+                for i in 0..p {
+                    for j in 0..p {
+                        tr += free_sinv_ds[a][i][j] * free_sinv_ds[b][j][i];
+                    }
+                }
+                let val = 0.5 * n_g * tr;
+                i_aa[ra][rb] = val;
+                i_aa[rb][ra] = val;
+            }
+        }
+        let i_aa_inv = invert_matrix(&i_aa).unwrap_or_else(|_| {
+            let mut h = i_aa.clone();
+            for i in 0..na {
+                h[i][i] += 1e-8 * h[i][i].abs().max(1.0);
+            }
+            invert_matrix(&h).unwrap_or_else(|_| vec![vec![0.0; na]; na])
+        });
+
+        let compute_mi = |ds: &[Vec<f64>]| -> (f64, f64) {
+            let mut score = 0.0;
+            for i in 0..p {
+                for j in 0..p {
+                    score += g_mat[i][j] * ds[j][i];
+                }
+            }
+            score *= 0.5 * n_g;
+            let sinv_ds = mat_mul(&sinv0, ds);
+            let mut i_jj = 0.0;
+            for i in 0..p {
+                for j in 0..p {
+                    i_jj += sinv_ds[i][j] * sinv_ds[j][i];
+                }
+            }
+            i_jj *= 0.5 * n_g;
+            let mut i_ja = vec![0.0; na];
+            for (ra, &a) in cov_active.iter().enumerate() {
+                let mut tr = 0.0;
+                for i in 0..p {
+                    for j in 0..p {
+                        tr += sinv_ds[i][j] * free_sinv_ds[a][j][i];
+                    }
+                }
+                i_ja[ra] = 0.5 * n_g * tr;
+            }
+            let mut quad = 0.0;
+            for ra in 0..na {
+                for rb in 0..na {
+                    quad += i_ja[ra] * i_aa_inv[ra][rb] * i_ja[rb];
+                }
+            }
+            let denom = i_jj - quad;
+            if denom > 1e-10 {
+                let mi = (score * score) / denom;
+                let epc = score / denom;
+                (mi, epc)
+            } else {
+                (0.0, 0.0)
+            }
+        };
+
+        // 1. Fixed-to-0 parameters in this group
+        for (k, pm) in fit.params.iter().enumerate() {
+            if pm.group != gi || !pm.is_fixed || pm.fixed_val.unwrap_or(1.0).abs() > 1e-10 {
+                continue;
+            }
+            let h = 1e-5;
+            let mut tp = fit.theta.clone();
+            let mut tm = fit.theta.clone();
+            tp[k] = h;
+            tm[k] = -h;
+            if let (Some(gmp), Some(gmm)) = (
+                eval_group_matrices(&fit.params, &tp, gi, n_oy, n_ly, n_ox, n_lx),
+                eval_group_matrices(&fit.params, &tm, gi, n_oy, n_ly, n_ox, n_lx),
+            ) {
+                let mut ds = vec![vec![0.0; p]; p];
+                for i in 0..p {
+                    for j in 0..p {
+                        ds[i][j] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / (2.0 * h);
                     }
                 }
                 let (mi, epc) = compute_mi(&ds);
                 if mi >= min_chi2 {
-                    let sd_y = gm0.sigma[yi][yi].max(1e-12).sqrt();
-                    let sd_x = gm0.phi[n_ox + xi][n_ox + xi].max(1e-12).sqrt();
-                    let std_epc = epc * sd_x / sd_y;
-                    entries.push((yname.clone(), xname.clone(), mi, chi2_sf(mi, 1.0), epc, std_epc));
+                    let pv = chi2_sf(mi, 1.0);
+                    let std_epc = if matches!(pm.kind, SemParamKind::ExogCov) {
+                        let s1 = gm0.phi[pm.row_idx][pm.row_idx].max(1e-12).sqrt();
+                        let s2 = gm0.phi[pm.col_idx][pm.col_idx].max(1e-12).sqrt();
+                        epc / (s1 * s2)
+                    } else {
+                        epc
+                    };
+                    let (sec, lbl) = if matches!(pm.kind, SemParamKind::ExogCov | SemParamKind::MeasErrCov | SemParamKind::StructErrCov) {
+                        (String::new(), format!("{grp_pfx}cov({},{})", pm.lhs_var, pm.rhs_var))
+                    } else {
+                        (format!("{grp_pfx}{}", pm.lhs_var), pm.rhs_var.clone())
+                    };
+                    entries.push((sec, lbl, mi, pv, epc, std_epc));
                 }
             }
         }
-    }
 
-    // 3. Omitted observed error covariances cov(e.y1, e.y2)
-    for i in 0..n_oy {
-        for j in (i + 1)..n_oy {
-            let y1 = &fit.oy_vars[i];
-            let y2 = &fit.oy_vars[j];
-            let already = fit.params.iter().any(|pm| {
-                pm.group == 0 && matches!(pm.kind, SemParamKind::MeasErrCov) && ((pm.row_idx == i && pm.col_idx == j) || (pm.row_idx == j && pm.col_idx == i))
-            });
-            if already {
-                continue;
+        // 2. Omitted cross-loadings (oy <- lx)
+        for (yi, yname) in fit.oy_vars.iter().enumerate() {
+            for (xi, xname) in fit.lx_vars.iter().enumerate() {
+                let already = fit.params.iter().any(|pm| {
+                    pm.group == gi && matches!(pm.kind, SemParamKind::MeasurementCoef) && pm.lhs_var == *yname && pm.rhs_var == *xname
+                });
+                if already {
+                    continue;
+                }
+                let mut tmp_p = fit.params.clone();
+                tmp_p.push(SemParamMeta {
+                    name: format!("{yname}:{xname}"),
+                    eq: yname.clone(),
+                    col: xname.clone(),
+                    kind: SemParamKind::MeasurementCoef,
+                    group: gi,
+                    row_idx: yi,
+                    col_idx: n_oy + n_ly + n_ox + xi,
+                    is_fixed: false,
+                    fixed_val: None,
+                    cns_label: None,
+                    lhs_var: yname.clone(),
+                    rhs_var: xname.clone(),
+                });
+                let mut tp = fit.theta.clone();
+                let mut tm = fit.theta.clone();
+                tp.push(1e-5);
+                tm.push(-1e-5);
+                if let (Some(gmp), Some(gmm)) = (
+                    eval_group_matrices(&tmp_p, &tp, gi, n_oy, n_ly, n_ox, n_lx),
+                    eval_group_matrices(&tmp_p, &tm, gi, n_oy, n_ly, n_ox, n_lx),
+                ) {
+                    let mut ds = vec![vec![0.0; p]; p];
+                    for i in 0..p {
+                        for j in 0..p {
+                            ds[i][j] = (gmp.sigma[i][j] - gmm.sigma[i][j]) / 2e-5;
+                        }
+                    }
+                    let (mi, epc) = compute_mi(&ds);
+                    if mi >= min_chi2 {
+                        let sd_y = gm0.sigma[yi][yi].max(1e-12).sqrt();
+                        let sd_x = gm0.phi[n_ox + xi][n_ox + xi].max(1e-12).sqrt();
+                        let std_epc = epc * sd_x / sd_y;
+                        entries.push((format!("{grp_pfx}{yname}"), xname.clone(), mi, chi2_sf(mi, 1.0), epc, std_epc));
+                    }
+                }
             }
-            let mut ds = vec![vec![0.0; p]; p];
-            ds[i][j] = 1.0;
-            ds[j][i] = 1.0;
-            let (mi, epc) = compute_mi(&ds);
-            if mi >= min_chi2 {
-                let s1 = gm0.psi[i][i].max(1e-12).sqrt();
-                let s2 = gm0.psi[j][j].max(1e-12).sqrt();
-                let std_epc = epc / (s1 * s2);
-                entries.push((String::new(), format!("cov(e.{y1},e.{y2})"), mi, chi2_sf(mi, 1.0), epc, std_epc));
+        }
+
+        // 3. Omitted observed error covariances cov(e.y1, e.y2)
+        for i in 0..n_oy {
+            for j in (i + 1)..n_oy {
+                let y1 = &fit.oy_vars[i];
+                let y2 = &fit.oy_vars[j];
+                let already = fit.params.iter().any(|pm| {
+                    pm.group == gi && matches!(pm.kind, SemParamKind::MeasErrCov) && ((pm.row_idx == i && pm.col_idx == j) || (pm.row_idx == j && pm.col_idx == i))
+                });
+                if already {
+                    continue;
+                }
+                let mut ds = vec![vec![0.0; p]; p];
+                ds[i][j] = 1.0;
+                ds[j][i] = 1.0;
+                let (mi, epc) = compute_mi(&ds);
+                if mi >= min_chi2 {
+                    let s1 = gm0.psi[i][i].max(1e-12).sqrt();
+                    let s2 = gm0.psi[j][j].max(1e-12).sqrt();
+                    let std_epc = epc / (s1 * s2);
+                    entries.push((String::new(), format!("{grp_pfx}cov(e.{y1},e.{y2})"), mi, chi2_sf(mi, 1.0), epc, std_epc));
+                }
             }
         }
     }
@@ -1236,6 +1407,9 @@ pub fn predict_sem(
     ds: &Dataset,
     newvars: &[String],
     mode: &str,
+    targets: &[String],
+    storage_type: VariableType,
+    pred_mask: &[bool],
 ) -> Result<Dataset, String> {
     let mut out = ds.clone();
     let n_rows = out.rows.len();
@@ -1244,7 +1418,21 @@ pub fn predict_sem(
         .iter()
         .map(|v| out.column_index(v))
         .collect::<Result<Vec<_>, _>>()?;
-    let gm = &fit.group_mats[0];
+    let ox_cols: Vec<usize> = fit
+        .ox_vars
+        .iter()
+        .map(|v| out.column_index(v))
+        .collect::<Result<Vec<_>, _>>()?;
+    let g_col = if fit.groups.len() > 1 {
+        if let Some(ref gv) = fit.spec.group_var {
+            Some(out.column_index(gv)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let n_oy = fit.oy_vars.len();
     let n_ly = fit.ly_vars.len();
     let n_ox = fit.ox_vars.len();
@@ -1252,85 +1440,150 @@ pub fn predict_sem(
     let ne = n_oy + n_ly;
     let nx = n_ox + n_lx;
     let p_obs = fit.obs_vars.len();
+    let n_lat = n_ly + n_lx;
 
-    let (sinv_obs, _) = spd_inv_logdet(&gm.sigma)
-        .ok_or_else(|| rc_err(459, "implied covariance matrix not positive definite"))?;
+    let mut lat_names = fit.ly_vars.clone();
+    lat_names.extend(fit.lx_vars.iter().cloned());
 
-    // Compute full joint covariance between latents (ly, lx) and observed (oy, ox)
-    let mut i_minus_b = vec![vec![0.0; ne]; ne];
-    for i in 0..ne {
-        for j in 0..ne {
-            i_minus_b[i][j] = if i == j { 1.0 } else { 0.0 } - gm.beta[i][j];
-        }
+    // Precompute per-group prediction helpers
+    struct GroupPredCtx<'a> {
+        gm: &'a crate::sem::SemGroupMatrices,
+        mu_l: Vec<f64>,
+        lat_weights: Option<Vec<Vec<f64>>>,
+        s_xx_inv: Option<Vec<Vec<f64>>>,
     }
-    let h = if ne > 0 {
-        invert_matrix(&i_minus_b).map_err(|_| rc_err(459, "singular I-B matrix"))?
-    } else {
-        Vec::new()
+    let mut g_ctxs = Vec::with_capacity(fit.group_mats.len());
+    for gm in &fit.group_mats {
+        let (sinv_obs, _) = spd_inv_logdet(&gm.sigma)
+            .ok_or_else(|| rc_err(459, "implied covariance matrix not positive definite"))?;
+        let mut i_minus_b = vec![vec![0.0; ne]; ne];
+        for i in 0..ne {
+            for j in 0..ne {
+                i_minus_b[i][j] = if i == j { 1.0 } else { 0.0 } - gm.beta[i][j];
+            }
+        }
+        let h = if ne > 0 {
+            invert_matrix(&i_minus_b).map_err(|_| rc_err(459, "singular I-B matrix"))?
+        } else {
+            Vec::new()
+        };
+        let gp = mat_mul(&gm.gamma, &gm.phi);
+        let mut inner = mat_mul(&gp, &mat_t(&gm.gamma));
+        for i in 0..ne {
+            for j in 0..ne {
+                inner[i][j] += gm.psi[i][j];
+            }
+        }
+        let sigma_yy = mat_mul(&mat_mul(&h, &inner), &mat_t(&h));
+        let sigma_yx = mat_mul(&h, &gp);
+        let mut rhs_mu = gm.alpha.clone();
+        for i in 0..ne {
+            for j in 0..nx {
+                rhs_mu[i] += gm.gamma[i][j] * gm.kappa[j];
+            }
+        }
+        let mut mu_y = vec![0.0; ne];
+        for i in 0..ne {
+            for j in 0..ne {
+                mu_y[i] += h[i][j] * rhs_mu[j];
+            }
+        }
+        let mut mu_l = vec![0.0; n_lat];
+        let lat_weights = if n_lat > 0 {
+            let mut sig_lo = vec![vec![0.0; p_obs]; n_lat];
+            for li in 0..n_ly {
+                mu_l[li] = mu_y[n_oy + li];
+                for j in 0..n_oy {
+                    sig_lo[li][j] = sigma_yy[n_oy + li][j];
+                }
+                for j in 0..n_ox {
+                    sig_lo[li][n_oy + j] = sigma_yx[n_oy + li][j];
+                }
+            }
+            for li in 0..n_lx {
+                let r = n_ly + li;
+                mu_l[r] = gm.kappa[n_ox + li];
+                for j in 0..n_oy {
+                    sig_lo[r][j] = sigma_yx[j][n_ox + li];
+                }
+                for j in 0..n_ox {
+                    sig_lo[r][n_oy + j] = gm.phi[n_ox + li][j];
+                }
+            }
+            Some(mat_mul(&sig_lo, &sinv_obs))
+        } else {
+            None
+        };
+        let s_xx_inv = if n_ox > 0 {
+            let mut s_xx = vec![vec![0.0; n_ox]; n_ox];
+            for i in 0..n_ox {
+                for j in 0..n_ox {
+                    s_xx[i][j] = gm.sigma[n_oy + i][n_oy + j];
+                }
+            }
+            spd_inv_logdet(&s_xx).map(|x| x.0)
+        } else {
+            None
+        };
+        g_ctxs.push(GroupPredCtx {
+            gm,
+            mu_l,
+            lat_weights,
+            s_xx_inv,
+        });
+    }
+
+    let row_group_idx = |ri: usize| -> Option<usize> {
+        if let Some(gc) = g_col {
+            match ds.rows[ri][gc] {
+                Cell::Number(v) if v.is_finite() => {
+                    let gid = v.round() as i64;
+                    fit.groups.iter().position(|g| g.group_id == gid)
+                }
+                _ => None,
+            }
+        } else {
+            Some(0)
+        }
     };
-    let gp = mat_mul(&gm.gamma, &gm.phi);
-    let mut inner = mat_mul(&gp, &mat_t(&gm.gamma));
-    for i in 0..ne {
-        for j in 0..ne {
-            inner[i][j] += gm.psi[i][j];
-        }
-    }
-    let sigma_yy = mat_mul(&mat_mul(&h, &inner), &mat_t(&h));
-    let sigma_yx = mat_mul(&h, &gp);
-
-    let mut rhs_mu = gm.alpha.clone();
-    for i in 0..ne {
-        for j in 0..nx {
-            rhs_mu[i] += gm.gamma[i][j] * gm.kappa[j];
-        }
-    }
-    let mut mu_y = vec![0.0; ne];
-    for i in 0..ne {
-        for j in 0..ne {
-            mu_y[i] += h[i][j] * rhs_mu[j];
-        }
-    }
 
     if mode == "latent" {
-        // Compute factor scores for every latent variable (ly followed by lx)
-        let mut lat_names = fit.ly_vars.clone();
-        lat_names.extend(fit.lx_vars.iter().cloned());
-        let n_lat = lat_names.len();
-        let mut sig_lo = vec![vec![0.0; p_obs]; n_lat];
-        let mut mu_l = vec![0.0; n_lat];
-        for (li, _) in fit.ly_vars.iter().enumerate() {
-            mu_l[li] = mu_y[n_oy + li];
-            for j in 0..n_oy {
-                sig_lo[li][j] = sigma_yy[n_oy + li][j];
+        let target_idxs: Vec<usize> = if targets.is_empty() {
+            (0..n_lat).collect()
+        } else {
+            let mut v = Vec::with_capacity(targets.len());
+            for t in targets {
+                let idx = lat_names
+                    .iter()
+                    .position(|nm| nm == t)
+                    .ok_or_else(|| rc_err(111, format!("latent variable {t} not found in model")))?;
+                v.push(idx);
             }
-            for j in 0..n_ox {
-                sig_lo[li][n_oy + j] = sigma_yx[n_oy + li][j];
-            }
-        }
-        for (li, _) in fit.lx_vars.iter().enumerate() {
-            let r = n_ly + li;
-            mu_l[r] = gm.kappa[n_ox + li];
-            for j in 0..n_oy {
-                sig_lo[r][j] = sigma_yx[j][n_ox + li];
-            }
-            for j in 0..n_ox {
-                sig_lo[r][n_oy + j] = gm.phi[n_ox + li][j];
-            }
-        }
-        let weights = mat_mul(&sig_lo, &sinv_obs);
+            v
+        };
         for (k, nv) in newvars.iter().enumerate() {
-            if k >= n_lat {
-                break;
-            }
-            let col_idx = out.variables.len();
+            let Some(&ti) = target_idxs.get(k) else { break };
             out.variables.push(VariableMeta {
                 name: nv.clone(),
-                storage_type: VariableType::Double,
-                format: default_format(VariableType::Double).to_string(),
-                label: format!("Factor score for {}", lat_names[k]),
+                storage_type,
+                format: default_format(storage_type).to_string(),
+                label: format!("Factor score for {}", lat_names[ti]),
                 value_label: String::new(),
             });
             for ri in 0..n_rows {
+                if !pred_mask.get(ri).copied().unwrap_or(true) {
+                    out.rows[ri].push(Cell::Missing);
+                    continue;
+                }
+                let Some(gi) = row_group_idx(ri) else {
+                    out.rows[ri].push(Cell::Missing);
+                    continue;
+                };
+                let ctx = &g_ctxs[gi];
+                let Some(ref lw) = ctx.lat_weights else {
+                    out.rows[ri].push(Cell::Missing);
+                    continue;
+                };
                 let mut z = Vec::with_capacity(p_obs);
                 let mut all_ok = true;
                 for &oc in &obs_cols {
@@ -1343,75 +1596,55 @@ pub fn predict_sem(
                     }
                 }
                 let cell = if all_ok {
-                    let mut val = mu_l[k];
+                    let mut val = ctx.mu_l[ti];
                     for j in 0..p_obs {
-                        val += weights[k][j] * (z[j] - gm.mu[j]);
+                        val += lw[ti][j] * (z[j] - ctx.gm.mu[j]);
                     }
                     Cell::Number(val)
                 } else {
                     Cell::Missing
                 };
                 out.rows[ri].push(cell);
-                let _ = col_idx;
             }
         }
     } else {
-        // xb: predicted observed endogenous variables (using factor scores when n_ox == 0 or latents exist!)
-        let n_lat = n_ly + n_lx;
-        let lat_weights = if n_lat > 0 {
-            let mut sig_lo = vec![vec![0.0; p_obs]; n_lat];
-            for li in 0..n_ly {
-                for j in 0..n_oy {
-                    sig_lo[li][j] = sigma_yy[n_oy + li][j];
-                }
-                for j in 0..n_ox {
-                    sig_lo[li][n_oy + j] = sigma_yx[n_oy + li][j];
-                }
-            }
-            for li in 0..n_lx {
-                let r = n_ly + li;
-                for j in 0..n_oy {
-                    sig_lo[r][j] = sigma_yx[j][n_ox + li];
-                }
-                for j in 0..n_ox {
-                    sig_lo[r][n_oy + j] = gm.phi[n_ox + li][j];
-                }
-            }
-            Some(mat_mul(&sig_lo, &sinv_obs))
+        let target_idxs: Vec<usize> = if targets.is_empty() {
+            (0..n_oy).collect()
         } else {
-            None
-        };
-        let ox_cols: Vec<usize> = fit
-            .ox_vars
-            .iter()
-            .map(|v| out.column_index(v))
-            .collect::<Result<Vec<_>, _>>()?;
-        let s_xx_inv = if n_ox > 0 {
-            let mut s_xx = vec![vec![0.0; n_ox]; n_ox];
-            for i in 0..n_ox {
-                for j in 0..n_ox {
-                    s_xx[i][j] = gm.sigma[n_oy + i][n_oy + j];
-                }
+            let mut v = Vec::with_capacity(targets.len());
+            for t in targets {
+                let idx = fit
+                    .oy_vars
+                    .iter()
+                    .position(|nm| nm == t)
+                    .ok_or_else(|| rc_err(111, format!("endogenous variable {t} not found in model")))?;
+                v.push(idx);
             }
-            spd_inv_logdet(&s_xx).map(|x| x.0)
-        } else {
-            None
+            v
         };
         for (k, nv) in newvars.iter().enumerate() {
-            if k >= n_oy {
-                break;
-            }
+            let Some(&ti) = target_idxs.get(k) else { break };
             out.variables.push(VariableMeta {
                 name: nv.clone(),
-                storage_type: VariableType::Double,
-                format: default_format(VariableType::Double).to_string(),
-                label: format!("Linear prediction of {}", fit.oy_vars[k]),
+                storage_type,
+                format: default_format(storage_type).to_string(),
+                label: format!("Linear prediction of {}", fit.oy_vars[ti]),
                 value_label: String::new(),
             });
             for ri in 0..n_rows {
-                let mut val = gm.mu[k];
+                if !pred_mask.get(ri).copied().unwrap_or(true) {
+                    out.rows[ri].push(Cell::Missing);
+                    continue;
+                }
+                let Some(gi) = row_group_idx(ri) else {
+                    out.rows[ri].push(Cell::Missing);
+                    continue;
+                };
+                let ctx = &g_ctxs[gi];
+                let gm = ctx.gm;
+                let mut val = gm.mu[ti];
                 let mut ok = true;
-                if let Some(ref lw) = lat_weights {
+                if let Some(ref lw) = ctx.lat_weights {
                     let mut z = Vec::with_capacity(p_obs);
                     for &oc in &obs_cols {
                         match out.rows[ri][oc] {
@@ -1423,26 +1656,23 @@ pub fn predict_sem(
                         }
                     }
                     if ok {
-                        // Compute factor scores (deviations from latent mean)
                         let mut f_hat = vec![0.0; n_lat];
                         for li in 0..n_lat {
                             for j in 0..p_obs {
                                 f_hat[li] += lw[li][j] * (z[j] - gm.mu[j]);
                             }
                         }
-                        // Add direct latent contribution from Beta (ly) and Gamma (lx)
                         for li in 0..n_ly {
-                            val += gm.beta[k][n_oy + li] * f_hat[li];
+                            val += gm.beta[ti][n_oy + li] * f_hat[li];
                         }
                         for li in 0..n_lx {
-                            val += gm.gamma[k][n_ox + li] * f_hat[n_ly + li];
+                            val += gm.gamma[ti][n_ox + li] * f_hat[n_ly + li];
                         }
-                        // Plus any direct observed exogenous contribution
                         for j in 0..n_ox {
-                            val += gm.gamma[k][j] * (z[n_oy + j] - gm.mu[n_oy + j]);
+                            val += gm.gamma[ti][j] * (z[n_oy + j] - gm.mu[n_oy + j]);
                         }
                     }
-                } else if let Some(ref sxxi) = s_xx_inv {
+                } else if let Some(ref sxxi) = ctx.s_xx_inv {
                     let mut dx = vec![0.0; n_ox];
                     for j in 0..n_ox {
                         match out.rows[ri][ox_cols[j]] {
@@ -1457,7 +1687,7 @@ pub fn predict_sem(
                         for j in 0..n_ox {
                             let mut s = 0.0;
                             for c in 0..n_ox {
-                                s += gm.sigma[k][n_oy + c] * sxxi[c][j];
+                                s += gm.sigma[ti][n_oy + c] * sxxi[c][j];
                             }
                             val += s * dx[j];
                         }
@@ -1470,37 +1700,9 @@ pub fn predict_sem(
     Ok(out)
 }
 
-/// Real Lagrange multiplier score tests for active linear constraints in `fit.cns_mat`.
-pub fn estat_scoretests(
-    fit: &SemFitResult,
-    args: &str,
-    quiet: bool,
-) -> (HashMap<String, Cell>, HashMap<String, StataMatrix>) {
-    let mut r_sc = HashMap::new();
-    let mut r_mat = HashMap::new();
-    let mut min_chi2 = 3.8414588;
-    let low = args.to_ascii_lowercase();
-    for key in ["minchi2(", "min("] {
-        if let Some(pos) = low.find(key) {
-            if let Some(end) = low[pos..].find(')') {
-                if let Ok(v) = low[pos + key.len()..pos + end].trim().parse::<f64>() {
-                    min_chi2 = v;
-                }
-            }
-        }
-    }
-
+/// Full-parameter ML gradient g = d ll / d theta at optimum.
+fn compute_full_ml_gradient(fit: &SemFitResult) -> Vec<f64> {
     let m = fit.params.len();
-    let info = &fit.eim_full;
-    let info_inv = invert_matrix(info).unwrap_or_else(|_| {
-        let mut h = info.clone();
-        for i in 0..m {
-            h[i][i] += 1e-6 * h[i][i].abs().max(1.0);
-        }
-        invert_matrix(&h).unwrap_or_else(|_| vec![vec![0.0; m]; m])
-    });
-
-    // Full-parameter gradient g = d ll / d theta at optimum
     let mut grad = vec![0.0; m];
     let n_oy = fit.oy_vars.len();
     let n_ly = fit.ly_vars.len();
@@ -1555,10 +1757,88 @@ pub fn estat_scoretests(
             tm[k] = fit.theta[k];
         }
     }
+    grad
+}
+
+/// Real Lagrange multiplier score tests for active linear constraints in `fit.cns_mat`.
+/// Solve the bordered KKT system for constrained LM score tests without inverting
+/// a possibly singular unconstrained information matrix (e.g. multi-group CFA
+/// where group g >= 2 latent means are identified only by intercept invariance):
+///   [ I_active  R' ] [ d_theta ] = [ g ]
+///   [ R         0  ] [ lambda  ]   [ 0 ]
+/// Returns `(M^{-1}, lambda)` where `M^{-1} = -(K^{-1})_{22}` is exact `Var(lambda)`.
+fn solve_kkt_score_tests(
+    fit: &SemFitResult,
+    grad: &[f64],
+    cns_rows: &[Vec<f64>],
+) -> Option<(Vec<Vec<f64>>, Vec<f64>)> {
+    let m = fit.params.len();
+    let active: Vec<usize> = (0..m).filter(|&i| !fit.params[i].is_fixed).collect();
+    let na = active.len();
+    let q = cns_rows.len();
+    if na == 0 || q == 0 {
+        return None;
+    }
+    let dim = na + q;
+    let mut kmat = vec![vec![0.0; dim]; dim];
+    for a in 0..na {
+        for b in 0..na {
+            kmat[a][b] = fit.eim_full[active[a]][active[b]];
+        }
+    }
+    for (r, crow) in cns_rows.iter().enumerate() {
+        for (a, &ai) in active.iter().enumerate() {
+            let v = crow[ai];
+            kmat[a][na + r] = v;
+            kmat[na + r][a] = v;
+        }
+    }
+    let k_inv = invert_matrix(&kmat).unwrap_or_else(|_| {
+        let mut kd = kmat.clone();
+        for a in 0..na {
+            kd[a][a] += 1e-10 * kd[a][a].abs().max(1.0);
+        }
+        invert_matrix(&kd).unwrap_or_else(|_| vec![vec![0.0; dim]; dim])
+    });
+    let mut m_inv = vec![vec![0.0; q]; q];
+    for r1 in 0..q {
+        for r2 in 0..q {
+            m_inv[r1][r2] = -k_inv[na + r1][na + r2];
+        }
+    }
+    let lambda: Vec<f64> = (0..q)
+        .map(|r| (0..na).map(|a| k_inv[na + r][a] * grad[active[a]]).sum())
+        .collect();
+    Some((m_inv, lambda))
+}
+
+pub fn estat_scoretests(
+    fit: &SemFitResult,
+    args: &str,
+    quiet: bool,
+) -> (HashMap<String, Cell>, HashMap<String, StataMatrix>) {
+    let mut r_sc = HashMap::new();
+    let mut r_mat = HashMap::new();
+    let mut min_chi2 = 3.8414588;
+    let low = args.to_ascii_lowercase();
+    for key in ["minchi2(", "min("] {
+        if let Some(pos) = low.find(key) {
+            if let Some(end) = low[pos..].find(')') {
+                if let Ok(v) = low[pos + key.len()..pos + end].trim().parse::<f64>() {
+                    min_chi2 = v;
+                }
+            }
+        }
+    }
+
+    let m = fit.params.len();
+
+    // Full-parameter gradient g = d ll / d theta at optimum
+    let grad = compute_full_ml_gradient(fit);
 
     // Collect all non-trivial equality constraint rows R (q x m) and compute
-    // 1-df conditional LM score tests keeping the other q-1 constraints active:
-    //   M = R I^{-1} R',  lambda = M^{-1} R I^{-1} g,  chi2_k = lambda_k^2 / (M^{-1})_{kk}.
+    // 1-df conditional LM score tests via the bordered KKT system:
+    //   M^{-1} = -(K^{-1})_{22},  lambda = (K^{-1})_{21} g,  chi2_k = lambda_k^2 / (M^{-1})_{kk}.
     let active_rows: Vec<(usize, Vec<usize>, &Vec<f64>)> = fit
         .cns_mat
         .iter()
@@ -1577,55 +1857,27 @@ pub fn estat_scoretests(
         .map(|(idx, (_, nz, row))| (idx + 1, nz, row))
         .collect();
 
-    let q = active_rows.len();
     let mut results: Vec<(usize, String, f64, f64)> = Vec::new();
-    if q > 0 {
-        // Compute u_k = R_k I^{-1}
-        let mut r_iinv: Vec<Vec<f64>> = vec![vec![0.0; m]; q];
-        for (a, (_, nz, row)) in active_rows.iter().enumerate() {
-            for j in 0..m {
-                let mut s = 0.0;
-                for &i in nz {
-                    s += row[i] * info_inv[i][j];
+    if !active_rows.is_empty() {
+        let cns_rows: Vec<Vec<f64>> = active_rows.iter().map(|(_, _, row)| row[..m].to_vec()).collect();
+        if let Some((m_inv, lambda)) = solve_kkt_score_tests(fit, &grad, &cns_rows) {
+            for (a, (c_num, nz, _row)) in active_rows.iter().enumerate() {
+                let chi2 = if m_inv[a][a] > 1e-14 {
+                    (lambda[a] * lambda[a] / m_inv[a][a]).max(0.0)
+                } else {
+                    0.0
+                };
+                let pv = chi2_sf(chi2, 1.0);
+                let desc = format!(
+                    "[{}]{} = [{}]{}",
+                    fit.params[nz[0]].eq,
+                    fit.params[nz[0]].col,
+                    fit.params[nz[1]].eq,
+                    fit.params[nz[1]].col
+                );
+                if chi2 >= min_chi2 {
+                    results.push((*c_num, desc, chi2, pv));
                 }
-                r_iinv[a][j] = s;
-            }
-        }
-        let mut m_mat = vec![vec![0.0; q]; q];
-        for a in 0..q {
-            for b in a..q {
-                let mut s = 0.0;
-                for &i in &active_rows[b].1 {
-                    s += r_iinv[a][i] * active_rows[b].2[i];
-                }
-                m_mat[a][b] = s;
-                m_mat[b][a] = s;
-            }
-        }
-        let m_inv = invert_matrix(&m_mat).unwrap_or_else(|_| vec![vec![0.0; q]; q]);
-        let r_iinv_g: Vec<f64> = (0..q)
-            .map(|a| (0..m).map(|j| r_iinv[a][j] * grad[j]).sum())
-            .collect();
-        let lambda: Vec<f64> = (0..q)
-            .map(|a| (0..q).map(|b| m_inv[a][b] * r_iinv_g[b]).sum())
-            .collect();
-
-        for (a, (c_num, nz, _row)) in active_rows.iter().enumerate() {
-            let chi2 = if m_inv[a][a] > 1e-14 {
-                (lambda[a] * lambda[a] / m_inv[a][a]).max(0.0)
-            } else {
-                0.0
-            };
-            let pv = chi2_sf(chi2, 1.0);
-            let desc = format!(
-                "[{}]{} = [{}]{}",
-                fit.params[nz[0]].eq,
-                fit.params[nz[0]].col,
-                fit.params[nz[1]].eq,
-                fit.params[nz[1]].col
-            );
-            if chi2 >= min_chi2 {
-                results.push((*c_num, desc, chi2, pv));
             }
         }
     }
@@ -1699,7 +1951,48 @@ pub fn estat_ginvariant(
         println!("-----------------------+--------------------------------------------");
     }
 
-    for (_kind_s, lhs, rhs, idxs) in &order {
+    let m = fit.params.len();
+    let grad = compute_full_ml_gradient(fit);
+
+    // Collect all constrained equality rows for simultaneous conditional LM score tests
+    let mut r_all: Vec<(usize, usize)> = Vec::new(); // (row_idx_b, row_idx_a) for theta[b] - theta[a] = 0
+    let mut param_cns_range: HashMap<usize, (usize, usize)> = HashMap::new();
+    for (oi, (_kind_s, _lhs, _rhs, idxs)) in order.iter().enumerate() {
+        if idxs.len() < 2 || idxs.iter().all(|&i| fit.params[i].is_fixed) {
+            continue;
+        }
+        let k0 = idxs[0];
+        let pm0 = &fit.params[k0];
+        let constrained_eq = idxs.iter().skip(1).all(|&k| {
+            pm0.cns_label.is_some() && fit.params[k].cns_label == pm0.cns_label
+        });
+        if constrained_eq {
+            let start = r_all.len();
+            for &ki in idxs.iter().skip(1) {
+                r_all.push((ki, k0));
+            }
+            param_cns_range.insert(oi, (start, r_all.len()));
+        }
+    }
+    let (m_inv_opt, lambda_all) = if !r_all.is_empty() {
+        let cns_rows: Vec<Vec<f64>> = r_all
+            .iter()
+            .map(|&(ib, ia)| {
+                let mut rv = vec![0.0; m];
+                rv[ib] = 1.0;
+                rv[ia] = -1.0;
+                rv
+            })
+            .collect();
+        match solve_kkt_score_tests(fit, &grad, &cns_rows) {
+            Some((m_inv, lam)) => (Some(m_inv), lam),
+            None => (None, Vec::new()),
+        }
+    } else {
+        (None, Vec::new())
+    };
+
+    for (oi, (_kind_s, lhs, rhs, idxs)) in order.iter().enumerate() {
         if idxs.len() < 2 {
             continue;
         }
@@ -1757,7 +2050,39 @@ pub fn estat_ginvariant(
             wald_rows.push(vec![chi2, df as f64, pv]);
             wald_names.push(label);
         } else {
-            score_rows.push(vec![0.0, (idxs.len() - 1) as f64, 1.0]);
+            let df = idxs.len() - 1;
+            let chi2 = if let (Some(ref m_inv), Some(&(s0, s1))) =
+                (&m_inv_opt, param_cns_range.get(&oi))
+            {
+                let sub_n = s1 - s0;
+                let mut sub = vec![vec![0.0; sub_n]; sub_n];
+                for a in 0..sub_n {
+                    for b in 0..sub_n {
+                        sub[a][b] = m_inv[s0 + a][s0 + b];
+                    }
+                }
+                if let Ok(sub_inv) = invert_matrix(&sub) {
+                    let mut q = 0.0;
+                    for a in 0..sub_n {
+                        for b in 0..sub_n {
+                            q += lambda_all[s0 + a] * sub_inv[a][b] * lambda_all[s0 + b];
+                        }
+                    }
+                    q.max(0.0)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            let pv = chi2_sf(chi2, df as f64);
+            if !quiet {
+                println!(
+                    "{:<22} | {:>10} {:>4} {:>8}  {:>10.3} {:>4} {:>8.4}",
+                    label, "", "", "", chi2, df, pv
+                );
+            }
+            score_rows.push(vec![chi2, df as f64, pv]);
             score_names.push(label);
         }
     }

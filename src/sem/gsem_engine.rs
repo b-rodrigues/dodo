@@ -9,7 +9,7 @@ use crate::regression::{invert_matrix, normal_cdf, normal_inv_cdf};
 use crate::sem::linear_engine::{cholesky_spd, maximize_bfgs, maximize_bfgs_with_polish, spd_inv_logdet};
 use crate::sem::{
     CovStructureKind, GsemEndogSpec, GsemFamily, GsemFitResult, GsemLatentSpec, GsemLink,
-    GsemParamMeta, GsemRhsDesignTerm, IntMethod, ParamConstraint, SemModelSpec,
+    GsemParamMeta, GsemRhsDesignTerm, ParamConstraint, SemModelSpec, SemVce, SvySemDesign,
 };
 
 const LN_2PI: f64 = 1.8378770664093453;
@@ -194,26 +194,71 @@ fn expand_rhs_factor_term(
     if raw.is_empty() {
         return Vec::new();
     }
-    // Check for `##` double-hash full factorial expansion: `A##B` -> `A`, `B`, `A#B`
+    // Check for `##` double-hash full factorial expansion (supports arbitrary k-way `A##B##C`)
     if raw.contains("##") {
-        let parts: Vec<&str> = raw.split("##").collect();
-        if parts.len() == 2 {
-            let a = parts[0].trim();
-            let b = parts[1].trim();
-            let mut terms = Vec::new();
-            terms.extend(expand_rhs_factor_term(a, &ParamConstraint::Free, None, ds, ds_vars, spec, sample_rows));
-            if a != b {
-                terms.extend(expand_rhs_factor_term(b, &ParamConstraint::Free, None, ds, ds_vars, spec, sample_rows));
+        let parts: Vec<&str> = raw
+            .split("##")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if parts.len() >= 2 {
+            let m = parts.len();
+            let mut subsets: Vec<Vec<usize>> = Vec::new();
+            for mask in 1usize..(1usize << m) {
+                let idxs: Vec<usize> = (0..m).filter(|&j| mask & (1 << j) != 0).collect();
+                subsets.push(idxs);
             }
-            terms.extend(expand_rhs_factor_term(
-                &format!("{a}#{b}"),
-                constraint,
-                init,
-                ds,
-                ds_vars,
-                spec,
-                sample_rows,
-            ));
+            subsets.sort_by_key(|v| (v.len(), v.clone()));
+            let mut seen_expr: HashSet<String> = HashSet::new();
+            let mut terms = Vec::new();
+            let last_len = subsets.len();
+            for (si, idxs) in subsets.into_iter().enumerate() {
+                let expr = idxs
+                    .iter()
+                    .map(|&j| parts[j])
+                    .collect::<Vec<_>>()
+                    .join("#");
+                if !seen_expr.insert(expr.clone()) {
+                    continue;
+                }
+                let is_last = si + 1 == last_len;
+                let (c_ref, i_opt) = if is_last {
+                    (constraint, init)
+                } else {
+                    (&ParamConstraint::Free, None)
+                };
+                terms.extend(expand_rhs_factor_term(
+                    &expr,
+                    c_ref,
+                    i_opt,
+                    ds,
+                    ds_vars,
+                    spec,
+                    sample_rows,
+                ));
+            }
+            return terms;
+        }
+    }
+    // Expand plain hyphenated varlist range on RHS (e.g. `x1-x4`)
+    if !raw.contains('#') && !raw.contains('.') && !raw.contains('[') && raw.contains('-') {
+        let expanded = expand_var_range(raw, ds);
+        if expanded.len() > 1 {
+            let mut terms = Vec::new();
+            for v in expanded {
+                terms.push(GsemRhsDesignTerm {
+                    label: v.clone(),
+                    raw: v.clone(),
+                    is_latent: false,
+                    latent_name: None,
+                    latent_level: None,
+                    factor_conditions: Vec::new(),
+                    cont_vars: vec![v],
+                    is_base_zero: false,
+                    constraint: constraint.clone(),
+                    init,
+                });
+            }
             return terms;
         }
     }
@@ -413,6 +458,45 @@ pub(crate) fn eval_design_term_obs(
     Some(val)
 }
 
+fn obs_log_dens_trials(
+    endog: &GsemEndogSpec,
+    y: Option<f64>,
+    eta: f64,
+    aux1: f64,
+    cuts: &[f64],
+    extra: (
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+    ),
+    trials_val: Option<f64>,
+) -> f64 {
+    if let GsemFamily::Binomial { count, .. } = endog.family {
+        let Some(yv) = y else { return 0.0 };
+        let n = trials_val.or(count).unwrap_or(1.0);
+        if n <= 0.0 || yv < -1e-9 || yv > n + 1e-9 {
+            return -1e30;
+        }
+        let eta_off = eta
+            + extra.1.unwrap_or(0.0)
+            + extra.0.map(|e| if e > 0.0 { e.ln() } else { 0.0 }).unwrap_or(0.0);
+        let p = match endog.link {
+            GsemLink::Probit => normal_cdf(eta_off),
+            GsemLink::Cloglog => 1.0 - (-eta_off.clamp(-30.0, 20.0).exp()).exp(),
+            _ => inv_logit(eta_off),
+        }
+        .clamp(1e-15, 1.0 - 1e-15);
+        return ln_gamma(n + 1.0) - ln_gamma(yv + 1.0) - ln_gamma(n - yv + 1.0)
+            + yv * p.ln()
+            + (n - yv) * (1.0 - p).ln();
+    }
+    obs_log_dens(endog, y, eta, aux1, cuts, extra)
+}
+
 /// Conditional log-density log f(y | eta, aux...) for a single observed outcome observation.
 fn obs_log_dens(
     endog: &GsemEndogSpec,
@@ -573,6 +657,24 @@ fn obs_log_dens(
             let k = 1.0 / scale.max(1e-12);
             k * (k.ln() - mu.ln()) + (k - 1.0) * yv.ln() - k * yv / mu - ln_gamma(k)
         }
+        GsemFamily::Beta => {
+            let Some(yv) = y else { return 0.0 };
+            if yv <= 0.0 || yv >= 1.0 {
+                return -1e30;
+            }
+            let mu = match endog.link {
+                GsemLink::Probit => normal_cdf(eta_off),
+                GsemLink::Cloglog => 1.0 - (-eta_off.clamp(-30.0, 20.0).exp()).exp(),
+                _ => inv_logit(eta_off),
+            }
+            .clamp(1e-12, 1.0 - 1e-12);
+            let phi = aux1.clamp(-15.0, 15.0).exp().max(1e-8);
+            let a = (mu * phi).max(1e-10);
+            let b = ((1.0 - mu) * phi).max(1e-10);
+            ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b)
+                + (a - 1.0) * yv.ln()
+                + (b - 1.0) * (1.0 - yv).ln()
+        }
         GsemFamily::Exponential => {
             let Some(t) = y else { return 0.0 };
             if t <= 0.0 {
@@ -665,8 +767,17 @@ fn obs_log_dens(
 pub fn fit_gsem(
     ds: &Dataset,
     mask: &[bool],
-    spec: SemModelSpec,
+    mut spec: SemModelSpec,
+    svy: Option<&SvySemDesign>,
+    lookup_mat: impl Fn(&str) -> Option<StataMatrix>,
+    raw_constraints: &[(usize, String)],
 ) -> Result<GsemFitResult, String> {
+    // Default pweight to vce(robust) unless user explicitly supplied vce()
+    if let Some((crate::regression::WeightKind::PWeight, _)) = spec.weight {
+        if !spec.svy_vce_explicit && svy.is_none() {
+            spec.vce = SemVce::Robust;
+        }
+    }
     let n_all = ds.row_count();
     let ds_vars: HashSet<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
     let base_rows: Vec<usize> = (0..n_all).filter(|&i| mask[i]).collect();
@@ -970,6 +1081,22 @@ pub fn fit_gsem(
     if endog.is_empty() {
         return Err(rc_err(198, "no endogenous equations specified in gsem"));
     }
+    for es in &endog {
+        if matches!(es.family, GsemFamily::Pointmass) {
+            return Err(rc_err(198, "family(pointmass) is not supported in gsem"));
+        }
+        if matches!(es.family, GsemFamily::Gamma)
+            && (es.failure.is_some() || es.ltruncated.is_some())
+        {
+            return Err(rc_err(
+                198,
+                "survival family(gamma, failure()) is not supported in gsem",
+            ));
+        }
+        if let GsemFamily::Binomial { trials: Some(ref tvar), .. } = es.family {
+            needed_vars.insert(tvar.clone());
+        }
+    }
 
     // Apply var(L@1) constraints on latents
     let mut var_overrides: HashMap<String, ParamConstraint> = HashMap::new();
@@ -1065,11 +1192,163 @@ pub fn fit_gsem(
         eq_nobs.push((es.var.clone(), cnt));
     }
 
-    let sample_local: Vec<usize> = (0..n_base).filter(|&i| keep_obs[i]).collect();
+    // Also validate missing covariates in latent structural terms and class membership terms
+    let extra_rhs_ok: Vec<bool> = (0..n_base)
+        .map(|i| {
+            let lat_ok = latents.iter().all(|ls| {
+                ls.rhs_terms
+                    .iter()
+                    .filter(|t| !t.is_latent)
+                    .all(|t| eval_design_term_obs(t, &var_data, i).is_some())
+            });
+            let cls_ok = class_rhs
+                .iter()
+                .filter(|t| !t.is_latent)
+                .all(|t| eval_design_term_obs(t, &var_data, i).is_some());
+            lat_ok && cls_ok
+        })
+        .collect();
+    if spec.listwise {
+        for i in 0..n_base {
+            if !keep_obs[i] {
+                continue;
+            }
+            if !extra_rhs_ok[i] {
+                keep_obs[i] = false;
+                continue;
+            }
+            let all_eq_ok = endog.iter().all(|es| {
+                let has_y = if es.udepvar.is_some() {
+                    let yv = var_data.get(&es.var).and_then(|v| v[i]);
+                    let uv = es.udepvar.as_ref().and_then(|u| var_data.get(u)).and_then(|v| v[i]);
+                    yv.is_some() || uv.is_some()
+                } else {
+                    var_data.get(&es.var).and_then(|v| v[i]).is_some()
+                };
+                has_y
+                    && es
+                        .rhs_terms
+                        .iter()
+                        .filter(|t| !t.is_latent)
+                        .all(|t| eval_design_term_obs(t, &var_data, i).is_some())
+            });
+            if !all_eq_ok {
+                keep_obs[i] = false;
+            }
+        }
+    } else {
+        for i in 0..n_base {
+            if !extra_rhs_ok[i] {
+                keep_obs[i] = false;
+            }
+        }
+    }
+
+    let w_col = if svy.is_none() {
+        if let Some((kind, ref wvar)) = spec.weight {
+            Some((ds.column_index(wvar)?, kind))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let c_col = if let SemVce::Cluster(ref cv) = spec.vce {
+        Some(ds.column_index(cv)?)
+    } else {
+        None
+    };
+    let is_fweight = matches!(w_col, Some((_, crate::regression::WeightKind::FWeight)));
+    if let Some((wc, kind)) = w_col {
+        for &ri in &base_rows {
+            if let Some(w) = cell_f64(&ds.rows[ri][wc]) {
+                if w <= 0.0 {
+                    return Err(rc_err(402, "negative or zero weights encountered"));
+                }
+                if matches!(kind, crate::regression::WeightKind::FWeight)
+                    && (w - w.round()).abs() > 1e-6
+                {
+                    return Err(rc_err(401, "may not use noninteger frequency weights"));
+                }
+            }
+        }
+    }
+    let sample_local: Vec<usize> = (0..n_base)
+        .filter(|&i| {
+            if !keep_obs[i] {
+                return false;
+            }
+            let ri = base_rows[i];
+            if let Some(sd) = svy {
+                let w = sd.weights.get(ri).copied().unwrap_or(0.0);
+                if !(w > 0.0 && w.is_finite()) {
+                    return false;
+                }
+                if let Some(ref sm) = sd.subpop_mask {
+                    if !sm.get(ri).copied().unwrap_or(false) {
+                        return false;
+                    }
+                }
+            } else if let Some((wc, _)) = w_col {
+                if cell_f64(&ds.rows[ri][wc]).is_none() {
+                    return false;
+                }
+            }
+            if let Some(cc) = c_col {
+                if cell_f64(&ds.rows[ri][cc]).is_none() {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
     let sample_indices: Vec<usize> = sample_local.iter().map(|&i| base_rows[i]).collect();
     let n_obs = sample_indices.len();
     if n_obs == 0 {
         return Err(rc_err(2000, "no observations"));
+    }
+    let mut obs_weights: Vec<f64> = if let Some(sd) = svy {
+        sample_indices
+            .iter()
+            .map(|&ri| sd.weights.get(ri).copied().unwrap_or(1.0))
+            .collect()
+    } else if let Some((wc, kind)) = w_col {
+        let mut ws: Vec<f64> = sample_indices
+            .iter()
+            .map(|&ri| cell_f64(&ds.rows[ri][wc]).unwrap_or(1.0))
+            .collect();
+        if matches!(kind, crate::regression::WeightKind::AWeight) {
+            let wsum: f64 = ws.iter().sum();
+            if wsum > 0.0 {
+                let scale = n_obs as f64 / wsum;
+                for w in &mut ws {
+                    *w *= scale;
+                }
+            }
+        }
+        ws
+    } else {
+        vec![1.0; n_obs]
+    };
+    let obs_clusters: Vec<i64> = if let Some(cc) = c_col {
+        sample_indices
+            .iter()
+            .map(|&ri| cell_f64(&ds.rows[ri][cc]).map(|v| v.round() as i64).unwrap_or(0))
+            .collect()
+    } else {
+        (0..n_obs).map(|i| i as i64).collect()
+    };
+    let n_clust = if c_col.is_some() {
+        let set: HashSet<i64> = obs_clusters.iter().copied().collect();
+        Some(set.len())
+    } else {
+        None
+    };
+    // Ensure finite weights
+    for w in &mut obs_weights {
+        if !w.is_finite() || *w <= 0.0 {
+            *w = 1.0;
+        }
     }
     let mut e_sample = vec![false; n_all];
     for &ri in &sample_indices {
@@ -1117,14 +1396,46 @@ pub fn fit_gsem(
         }
     }
 
-    // Build reparameterization theta = T * free + c
-    let (t_mat, c_vec, mut free_theta) = build_simple_reparam(&params, &cns_labels, &init_theta);
+    // Build reparameterization theta = T * free + c (supporting user constraints() and from())
+    let p_tuples: Vec<(String, String, String)> = params
+        .iter()
+        .map(|p| (p.name.clone(), p.eq.clone(), p.col.clone()))
+        .collect();
+    let p_names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+    let extra_cns = if !raw_constraints.is_empty() {
+        crate::sem::linear_engine::parse_user_constraints_by_names(raw_constraints, &p_tuples)?
+    } else {
+        Vec::new()
+    };
+    let fixed_flags: Vec<(bool, Option<f64>, Option<String>)> = params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.is_fixed, p.fixed_val, cns_labels[i].clone()))
+        .collect();
+    let (t_mat, c_vec, mut free_theta, cns_mat) = if !extra_cns.is_empty() {
+        crate::sem::linear_engine::build_reparam_from_extra(
+            params.len(),
+            &fixed_flags,
+            &init_theta,
+            &extra_cns,
+        )
+    } else {
+        let (t, c, f) = build_simple_reparam(&params, &cns_labels, &init_theta);
+        (t, c, f, Vec::new())
+    };
 
-    let int_pts = spec.intpoints.unwrap_or(7).clamp(3, 31);
-    let (gh_nodes, gh_weights) = gauss_hermite_standard_normal(int_pts);
+    let int_pts = if matches!(spec.intmethod, crate::sem::IntMethod::Laplace) {
+        1
+    } else {
+        spec.intpoints.unwrap_or(7).clamp(3, 31)
+    };
+    let (gh_nodes, gh_weights) = if int_pts == 1 {
+        (vec![0.0], vec![1.0])
+    } else {
+        gauss_hermite_standard_normal(int_pts)
+    };
     // Use 7 mean-variance adaptive points for 1D continuous latent models by default (matches Stata 19 mvaghermite)
-    let int_pts_1d = spec.intpoints.unwrap_or(7).clamp(3, 31);
-    let (gh1_nodes, gh1_weights) = gauss_hermite_standard_normal(int_pts_1d);
+    let (gh1_nodes, gh1_weights) = (gh_nodes.clone(), gh_weights.clone());
 
     // Build per-observation group index
     let obs_group: Vec<usize> = if let Some(ref gv) = group_var {
@@ -1148,7 +1459,7 @@ pub fn fit_gsem(
         .map(|l| l.level_parts[0].clone())
         .collect();
     let is_crossed = distinct_lvl1_vars.len() >= 2;
-    let is_three_level = max_level_parts >= 2;
+    let is_three_level = latents.len() >= 2 && max_level_parts >= 2;
 
     // Smart starting values for latent class models (spread class intercepts!)
     if n_classes > 1 {
@@ -1161,16 +1472,37 @@ pub fn fit_gsem(
             n_obs,
             &user_classid,
         );
-        let (_, _, f2) = build_simple_reparam(&params, &cns_labels, &init_theta);
+    }
+    if let Some(ref from_s) = spec.from_spec {
+        crate::sem::linear_engine::apply_from_spec_by_names(
+            from_s,
+            &p_names,
+            &mut init_theta,
+            &lookup_mat,
+        );
+    }
+    if n_classes > 1 || spec.from_spec.is_some() {
+        let (_, _, f2) = if !extra_cns.is_empty() {
+            let (t2, c2, f2, _) = crate::sem::linear_engine::build_reparam_from_extra(
+                params.len(),
+                &fixed_flags,
+                &init_theta,
+                &extra_cns,
+            );
+            (t2, c2, f2)
+        } else {
+            build_simple_reparam(&params, &cns_labels, &init_theta)
+        };
         free_theta = f2;
     }
 
     // Compile flat arrays once before optimization (eliminates HashMap/String overhead in hot loops)
-    let compiled = compile_gsem(
+    let mut compiled = compile_gsem(
         &endog,
         &latents,
         &params,
         &obs_group,
+        &obs_weights,
         n_groups,
         n_classes,
         &class_rhs,
@@ -1199,6 +1531,44 @@ pub fn fit_gsem(
                 && es.rcensored.is_none()
                 && es.udepvar.is_none()
         });
+
+    // Reject weights and non-OIM VCE on crossed random-effects Laplace models
+    if is_crossed {
+        let non_unit_w = obs_weights.iter().any(|&w| (w - 1.0).abs() > 1e-12);
+        if non_unit_w
+            || svy.is_some()
+            || matches!(spec.vce, SemVce::Robust | SemVce::Cluster(_) | SemVce::Opg)
+        {
+            return Err(rc_err(
+                198,
+                "weights and non-OIM VCE are not supported for crossed random-effects gsem models",
+            ));
+        }
+    }
+    // Reject observed Gaussian error covariances combined with continuous latent variables
+    if !latents.is_empty() && !spec.cov_specs.is_empty() {
+        let is_obs_gauss = |v: &str| {
+            endog
+                .iter()
+                .any(|e| e.var == v && matches!(e.family, GsemFamily::Gaussian))
+        };
+        for cs in &spec.cov_specs {
+            let b1 = cs.var1.strip_prefix("e.").unwrap_or(&cs.var1);
+            let b2 = cs.var2.strip_prefix("e.").unwrap_or(&cs.var2);
+            if b1 != b2
+                && !latents.iter().any(|l| l.full_name == b1)
+                && !latents.iter().any(|l| l.full_name == b2)
+                && is_obs_gauss(b1)
+                && is_obs_gauss(b2)
+            {
+                return Err(rc_err(
+                    198,
+                    "cov(e.y1*e.y2) between observed Gaussian outcomes is not supported with continuous latent variables",
+                ));
+            }
+        }
+    }
+    let _ = is_fweight;
 
     // Build evaluation closure
     let eval_ll = |ft: &[f64]| -> Option<f64> {
@@ -1295,7 +1665,8 @@ pub fn fit_gsem(
         && !is_obs_plus_cluster
         && !all_gauss_uncensored
         && n_classes == 1
-        && latents.len() == 1;
+        && latents.len() == 1
+        && !matches!(spec.intmethod, crate::sem::IntMethod::Ghermite);
 
     // Optimize via preconditioned BFGS + NR polish (with multi-start for latent class randomid).
     // For 1D continuous latent models, follow BFGS with Stata 19 fixed-point MV-AGHQ Newton polish
@@ -1522,8 +1893,9 @@ pub fn fit_gsem(
             *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (((*s >> 33) as f64) / (u32::MAX as f64)) - 0.5
         };
-        let screen_iters = max_iter.min(120);
-        let mut best = maximize_bfgs_with_polish(&eval_u, &u0, screen_iters, tol, 0);
+        let em_tol = spec.emopts.tolerance.unwrap_or(tol);
+        let screen_iters = spec.emopts.iterate.unwrap_or(max_iter.min(120));
+        let mut best = maximize_bfgs_with_polish(&eval_u, &u0, screen_iters, em_tol, 0);
         for _ in 1..draws {
             let mut ui = u0.clone();
             for (fi, v) in ui.iter_mut().enumerate() {
@@ -1531,7 +1903,7 @@ pub fn fit_gsem(
                     *v += 1.2 * next_u(&mut rng);
                 }
             }
-            let cand = maximize_bfgs_with_polish(&eval_u, &ui, screen_iters, tol, 0);
+            let cand = maximize_bfgs_with_polish(&eval_u, &ui, screen_iters, em_tol, 0);
             if cand.1.is_finite() && (!best.1.is_finite() || cand.1 > best.1) {
                 best = cand;
             }
@@ -1654,7 +2026,349 @@ pub fn fit_gsem(
         vec![vec![0.0; nf]; nf]
     };
 
-    // Map V = T * V_free * T'
+    // Map V_oim = T * V_free_oim * T'
+    let v_free_oim = v_free;
+    let a_inv_free = v_free_oim.clone();
+    let v_modelbased = {
+        let mut vm = vec![vec![0.0; m]; m];
+        if nf > 0 {
+            let mut tv = vec![vec![0.0; nf]; m];
+            for i in 0..m {
+                for j in 0..nf {
+                    let mut s = 0.0;
+                    for k in 0..nf {
+                        s += t_mat[i][k] * v_free_oim[k][j];
+                    }
+                    tv[i][j] = s;
+                }
+            }
+            for i in 0..m {
+                for j in 0..m {
+                    let mut s = 0.0;
+                    for k in 0..nf {
+                        s += tv[i][k] * t_mat[j][k];
+                    }
+                    vm[i][j] = s;
+                }
+            }
+        }
+        vm
+    };
+
+    // Full-space gradient at optimum
+    let gradient = if spec.noestimate || m == 0 {
+        vec![0.0; m]
+    } else {
+        let mut g_full = vec![0.0; m];
+        if nf > 0 {
+            let mut g_free = vec![0.0; nf];
+            let mut up = opt_u.clone();
+            for i in 0..nf {
+                let hi = 1e-5 * opt_u[i].abs().max(1.0);
+                up[i] = opt_u[i] + hi;
+                let fp = eval_u_vce(&up).unwrap_or(ll_opt);
+                up[i] = opt_u[i] - hi;
+                let fm = eval_u_vce(&up).unwrap_or(ll_opt);
+                up[i] = opt_u[i];
+                g_free[i] = ((fp - fm) / (2.0 * hi)) / p_scales[i];
+            }
+            for i in 0..m {
+                let mut s = 0.0;
+                for fi in 0..nf {
+                    s += t_mat[i][fi] * g_free[fi];
+                }
+                g_full[i] = s;
+            }
+        }
+        g_full
+    };
+
+    // Per-observation unweighted free-parameter scores (needed for opg/robust/cluster/svy and Imhof lcstats)
+    let need_scores = !spec.noestimate
+        && nf > 0
+        && (svy.is_some()
+            || matches!(spec.vce, SemVce::Opg | SemVce::Robust | SemVce::Cluster(_))
+            || lclass_name.is_some());
+    let obs_scores_free: Vec<Vec<f64>> = if need_scores && (!has_latents || n_classes > 1) {
+        let mut scores = vec![vec![0.0; nf]; n_obs];
+        let mut fp = opt_free.clone();
+        for fi in 0..nf {
+            let hi = 1e-5 * opt_free[fi].abs().max(1.0);
+            fp[fi] = opt_free[fi] + hi;
+            let thp = expand_theta(&t_mat, &c_vec, &fp);
+            fp[fi] = opt_free[fi] - hi;
+            let thm = expand_theta(&t_mat, &c_vec, &fp);
+            fp[fi] = opt_free[fi];
+            let lp = if n_classes > 1 {
+                eval_gsem_lclass_obs_ll(&compiled, &endog, &thp)
+            } else {
+                eval_gsem_fixed_obs_ll(&compiled, &endog, &thp)
+            };
+            let lm = if n_classes > 1 {
+                eval_gsem_lclass_obs_ll(&compiled, &endog, &thm)
+            } else {
+                eval_gsem_fixed_obs_ll(&compiled, &endog, &thm)
+            };
+            let inv_2h = 0.5 / hi;
+            for i in 0..n_obs {
+                let d = (lp[i] - lm[i]) * inv_2h;
+                if d.is_finite() {
+                    scores[i][fi] = d;
+                }
+            }
+        }
+        scores
+    } else if need_scores && has_latents && n_classes == 1 && !is_crossed && !is_three_level {
+        // Compute unweighted per-cluster scores by temporarily substituting unit weights
+        // and each cluster one at a time, placing the score on the cluster's first row.
+        let mut scores = vec![vec![0.0; nf]; n_obs];
+        let saved_clusters = std::mem::take(&mut compiled.clusters);
+        let saved_weights = std::mem::replace(&mut compiled.obs_weights, vec![1.0; n_obs]);
+        let mut fp = opt_free.clone();
+        for (ci, (ckey, crows)) in saved_clusters.iter().enumerate() {
+            let Some(&first_row) = crows.first() else { continue };
+            compiled.clusters = vec![(ckey.clone(), crows.clone())];
+            for fi in 0..nf {
+                let hi = 1e-5 * opt_free[fi].abs().max(1.0);
+                fp[fi] = opt_free[fi] + hi;
+                let thp = expand_theta(&t_mat, &c_vec, &fp);
+                fp[fi] = opt_free[fi] - hi;
+                let thm = expand_theta(&t_mat, &c_vec, &fp);
+                fp[fi] = opt_free[fi];
+                let eval_one = |th: &[f64]| -> f64 {
+                    if is_obs_plus_cluster {
+                        eval_gsem_obs_plus_cluster_ll(&compiled, &endog, &latents, th, &gh_nodes, &gh_weights)
+                    } else if all_gauss_uncensored {
+                        eval_gsem_gaussian_woodbury_ll(&compiled, &endog, &latents, th)
+                    } else if let Some((ref mus, ref sds)) = final_1d_ms {
+                        eval_gsem_1d_fixed_ms_ll(
+                            &compiled,
+                            &endog,
+                            th,
+                            &gh1_nodes,
+                            &gh1_weights,
+                            &mus[ci..=ci],
+                            &sds[ci..=ci],
+                        )
+                    } else if latents.len() == 1 {
+                        eval_gsem_latent_ll(&compiled, &endog, &latents, th, &gh1_nodes, &gh1_weights)
+                    } else {
+                        eval_gsem_latent_ll(&compiled, &endog, &latents, th, &gh_nodes, &gh_weights)
+                    }
+                };
+                let d = (eval_one(&thp) - eval_one(&thm)) * (0.5 / hi);
+                if d.is_finite() {
+                    scores[first_row][fi] = d;
+                }
+            }
+        }
+        compiled.clusters = saved_clusters;
+        compiled.obs_weights = saved_weights;
+        scores
+    } else if need_scores && is_three_level && n_classes == 1 {
+        let mut scores = vec![vec![0.0; nf]; n_obs];
+        let mut fp = opt_free.clone();
+        if !compiled.tree_3level.is_empty() {
+            let saved_tree = std::mem::take(&mut compiled.tree_3level);
+            for subs in &saved_tree {
+                let Some(&first_row) = subs.first().and_then(|r| r.first()) else {
+                    continue;
+                };
+                compiled.tree_3level = vec![subs.clone()];
+                for fi in 0..nf {
+                    let hi = 1e-5 * opt_free[fi].abs().max(1.0);
+                    fp[fi] = opt_free[fi] + hi;
+                    let thp = expand_theta(&t_mat, &c_vec, &fp);
+                    fp[fi] = opt_free[fi] - hi;
+                    let thm = expand_theta(&t_mat, &c_vec, &fp);
+                    fp[fi] = opt_free[fi];
+                    let lp = eval_gsem_3level_ll(&compiled, &endog, &latents, &thp, &gh_nodes, &gh_weights, &param_map);
+                    let lm = eval_gsem_3level_ll(&compiled, &endog, &latents, &thm, &gh_nodes, &gh_weights, &param_map);
+                    let d = (lp - lm) * (0.5 / hi);
+                    if d.is_finite() {
+                        let w_fr = obs_weights[first_row];
+                        scores[first_row][fi] = if w_fr.abs() > 1e-12 { d / w_fr } else { d };
+                    }
+                }
+            }
+            compiled.tree_3level = saved_tree;
+        } else {
+            let saved_clusters = std::mem::take(&mut compiled.clusters);
+            for (ckey, crows) in &saved_clusters {
+                let Some(&first_row) = crows.first() else {
+                    continue;
+                };
+                compiled.clusters = vec![(ckey.clone(), crows.clone())];
+                for fi in 0..nf {
+                    let hi = 1e-5 * opt_free[fi].abs().max(1.0);
+                    fp[fi] = opt_free[fi] + hi;
+                    let thp = expand_theta(&t_mat, &c_vec, &fp);
+                    fp[fi] = opt_free[fi] - hi;
+                    let thm = expand_theta(&t_mat, &c_vec, &fp);
+                    fp[fi] = opt_free[fi];
+                    let lp = eval_gsem_3level_ll(&compiled, &endog, &latents, &thp, &gh_nodes, &gh_weights, &param_map);
+                    let lm = eval_gsem_3level_ll(&compiled, &endog, &latents, &thm, &gh_nodes, &gh_weights, &param_map);
+                    let d = (lp - lm) * (0.5 / hi);
+                    if d.is_finite() {
+                        let w_fr = obs_weights[first_row];
+                        scores[first_row][fi] = if w_fr.abs() > 1e-12 { d / w_fr } else { d };
+                    }
+                }
+            }
+            compiled.clusters = saved_clusters;
+        }
+        scores
+    } else {
+        Vec::new()
+    };
+
+    let v_free_final = if !obs_scores_free.is_empty() && nf > 0 {
+        let w_scores: Vec<Vec<f64>> = (0..n_obs)
+            .map(|i| {
+                let wi = obs_weights[i];
+                obs_scores_free[i].iter().map(|&s| s * wi).collect()
+            })
+            .collect();
+        if let Some(sd) = svy {
+            let strata: Vec<i64> = sample_indices
+                .iter()
+                .map(|&ri| sd.strata_ids.get(ri).copied().unwrap_or(1))
+                .collect();
+            let psus: Vec<i64> = sample_indices
+                .iter()
+                .map(|&ri| sd.psu_ids.get(ri).copied().unwrap_or(ri as i64))
+                .collect();
+            crate::sem::compute_svy_linearized_vce(
+                &v_free_oim,
+                &w_scores,
+                &strata,
+                &psus,
+                &sd.design_psus,
+            )
+        } else {
+            match &spec.vce {
+                SemVce::Opg => {
+                    let mut meat = vec![vec![0.0; nf]; nf];
+                    if is_fweight {
+                        for (i, sc) in obs_scores_free.iter().enumerate() {
+                            let wi = obs_weights[i];
+                            for a in 0..nf {
+                                for b in 0..nf {
+                                    meat[a][b] += wi * sc[a] * sc[b];
+                                }
+                            }
+                        }
+                    } else {
+                        for sc in &w_scores {
+                            for a in 0..nf {
+                                for b in 0..nf {
+                                    meat[a][b] += sc[a] * sc[b];
+                                }
+                            }
+                        }
+                    }
+                    invert_matrix(&meat).unwrap_or_else(|_| v_free_oim.clone())
+                }
+                SemVce::Robust => {
+                    let mut meat = vec![vec![0.0; nf]; nf];
+                    if is_fweight {
+                        for (i, sc) in obs_scores_free.iter().enumerate() {
+                            let wi = obs_weights[i];
+                            for a in 0..nf {
+                                for b in 0..nf {
+                                    meat[a][b] += wi * sc[a] * sc[b];
+                                }
+                            }
+                        }
+                    } else {
+                        for sc in &w_scores {
+                            for a in 0..nf {
+                                for b in 0..nf {
+                                    meat[a][b] += sc[a] * sc[b];
+                                }
+                            }
+                        }
+                    }
+                    let n_eff = if is_fweight {
+                        obs_weights.iter().sum::<f64>()
+                    } else {
+                        n_obs as f64
+                    };
+                    let scale = if n_eff > 1.0 {
+                        n_eff / (n_eff - 1.0)
+                    } else {
+                        1.0
+                    };
+                    let mut vm = vec![vec![0.0; nf]; nf];
+                    for i in 0..nf {
+                        for j in 0..nf {
+                            let mut s = 0.0;
+                            for k in 0..nf {
+                                s += v_free_oim[i][k] * meat[k][j];
+                            }
+                            vm[i][j] = s;
+                        }
+                    }
+                    let mut out = vec![vec![0.0; nf]; nf];
+                    for i in 0..nf {
+                        for j in 0..nf {
+                            let mut s = 0.0;
+                            for k in 0..nf {
+                                s += vm[i][k] * v_free_oim[j][k];
+                            }
+                            out[i][j] = s * scale;
+                        }
+                    }
+                    out
+                }
+                SemVce::Cluster(_) => {
+                    let mut cmap: HashMap<i64, Vec<f64>> = HashMap::new();
+                    for (i, sc) in w_scores.iter().enumerate() {
+                        let entry = cmap.entry(obs_clusters[i]).or_insert_with(|| vec![0.0; nf]);
+                        for j in 0..nf {
+                            entry[j] += sc[j];
+                        }
+                    }
+                    let mut meat = vec![vec![0.0; nf]; nf];
+                    for u in cmap.values() {
+                        for a in 0..nf {
+                            for b in 0..nf {
+                                meat[a][b] += u[a] * u[b];
+                            }
+                        }
+                    }
+                    let kc = cmap.len() as f64;
+                    let scale = if kc > 1.0 { kc / (kc - 1.0) } else { 1.0 };
+                    let mut vm = vec![vec![0.0; nf]; nf];
+                    for i in 0..nf {
+                        for j in 0..nf {
+                            let mut s = 0.0;
+                            for k in 0..nf {
+                                s += v_free_oim[i][k] * meat[k][j];
+                            }
+                            vm[i][j] = s;
+                        }
+                    }
+                    let mut out = vec![vec![0.0; nf]; nf];
+                    for i in 0..nf {
+                        for j in 0..nf {
+                            let mut s = 0.0;
+                            for k in 0..nf {
+                                s += vm[i][k] * v_free_oim[j][k];
+                            }
+                            out[i][j] = s * scale;
+                        }
+                    }
+                    out
+                }
+                _ => v_free_oim.clone(),
+            }
+        }
+    } else {
+        v_free_oim.clone()
+    };
+
+    // Map V = T * V_free_final * T'
     let mut vce_mat = vec![vec![0.0; m]; m];
     if nf > 0 {
         let mut tv = vec![vec![0.0; nf]; m];
@@ -1662,7 +2376,7 @@ pub fn fit_gsem(
             for j in 0..nf {
                 let mut s = 0.0;
                 for k in 0..nf {
-                    s += t_mat[i][k] * v_free[k][j];
+                    s += t_mat[i][k] * v_free_final[k][j];
                 }
                 tv[i][j] = s;
             }
@@ -1686,7 +2400,7 @@ pub fn fit_gsem(
     };
 
     // Compute empirical Bayes posterior means/modes if continuous latents present
-    let (eb_means, eb_modes) = if has_latents && !is_crossed && !is_three_level {
+    let (eb_means, eb_modes) = if has_latents && !is_crossed && !is_three_level && !is_obs_plus_cluster {
         compute_eb_scores(
             &compiled,
             &endog,
@@ -1701,6 +2415,23 @@ pub fn fit_gsem(
     };
 
     let has_class_covs = !class_rhs.is_empty();
+    let intmethod = spec.intmethod;
+    let svy_info = svy.map(|sd| {
+        let mut strata_set = HashSet::new();
+        for &(h, _c) in &sd.design_psus {
+            strata_set.insert(h);
+        }
+        let mut pop_size = 0.0;
+        for (ri, &keep) in e_sample.iter().enumerate() {
+            if !keep {
+                continue;
+            }
+            pop_size += sd.weights.get(ri).copied().unwrap_or(1.0);
+        }
+        let ns = strata_set.len().max(1);
+        let np = sd.design_psus.len().max(1);
+        (ns, np, pop_size, np.saturating_sub(ns))
+    });
     Ok(GsemFitResult {
         spec,
         endog,
@@ -1709,10 +2440,14 @@ pub fn fit_gsem(
         params,
         theta,
         vce_mat,
+        v_modelbased,
+        gradient,
+        cns_mat,
         t_mat,
         c_vec,
         free_theta: opt_free,
         n_obs,
+        n_clust,
         n_groups,
         group_var,
         group_levels,
@@ -1724,22 +2459,24 @@ pub fn fit_gsem(
         class_priors,
         eb_means,
         eb_modes,
-        eb_se: HashMap::new(),
         sample_indices,
         e_sample,
         ll: ll_opt,
         iterations,
         converged,
-        intmethod: IntMethod::Mvaghermite,
+        intmethod,
         intpoints: int_pts,
         eq_nobs,
         var_data: compact_data,
-        str_data: HashMap::new(),
         class_rhs,
         has_class_covs,
         lpa_unstructured,
         param_map,
         cov_indices,
+        svy_info,
+        obs_weights,
+        obs_scores_free,
+        a_inv_free,
     })
 }
 
@@ -2322,6 +3059,7 @@ fn build_gsem_params(
                     GsemFamily::Gaussian => Some(("var", format!("var(e.{})", es.var), y_var.max(0.1))),
                     GsemFamily::Nbinomial { .. } => Some(("lnalpha", format!("{}:lnalpha", es.var), -1.0)),
                     GsemFamily::Gamma => Some(("lnscale", format!("{}:lnscale", es.var), 0.0)),
+                    GsemFamily::Beta => Some(("lnscale", format!("{}:lnscale", es.var), 1.0)),
                     GsemFamily::Weibull => Some(("ln_p", format!("{}:ln_p", es.var), 0.0)),
                     GsemFamily::Lognormal => Some(("lnsigma", format!("{}:lnsigma", es.var), 0.0)),
                     GsemFamily::Loglogistic => Some(("logs", format!("{}:logs", es.var), 0.0)),
@@ -2539,7 +3277,22 @@ fn build_gsem_params(
         );
     }
 
-    // Explicit latent covariances from `cov(L1*L2)` or `cov(e.M1[id]*e.M2[id])`
+    // Explicit latent covariances from `cov(L1*L2)` or `cov(e.M1[id]*e.M2[id])`,
+    // and observed uncensored Gaussian error covariances `cov(e.y1*e.y2)`.
+    let is_obs_gauss = |v: &str| -> bool {
+        endog.iter().any(|es| {
+            es.var == v
+                && matches!(es.family, GsemFamily::Gaussian)
+                && matches!(es.link, GsemLink::Identity)
+                && es.lcensored.is_none()
+                && es.rcensored.is_none()
+                && es.udepvar.is_none()
+        })
+    };
+    let ginv_errcov = spec
+        .ginvariant
+        .as_ref()
+        .is_some_and(|v| v.iter().any(|s| s == "all" || s == "errcov"));
     for cs in &spec.cov_specs {
         let b1 = cs.var1.strip_prefix("e.").unwrap_or(&cs.var1).to_string();
         let b2 = cs.var2.strip_prefix("e.").unwrap_or(&cs.var2).to_string();
@@ -2567,6 +3320,46 @@ fn build_gsem_params(
             cov_indices.insert((b1.clone(), b2.clone()), idx);
             cov_indices.insert((b2.clone(), b1.clone()), idx);
             cov_pairs.push((b1, b2, idx));
+        } else if b1 != b2 && is_obs_gauss(&b1) && is_obs_gauss(&b2) && n_classes == 1 {
+            let ng = group_levels.len().max(1);
+            for g in 0..ng {
+                let col = if ng > 1 {
+                    format!("{}.{}:cov(e.{b1},e.{b2})", group_levels[g], group_var.as_deref().unwrap_or("group"))
+                } else {
+                    format!("cov(e.{b1},e.{b2})")
+                };
+                let cns = if let ParamConstraint::Named(ref nm) = cs.constraint {
+                    Some(format!("@u_{nm}"))
+                } else if ginv_errcov && ng > 1 {
+                    Some(format!("@gec_{b1}_{b2}"))
+                } else {
+                    None
+                };
+                let idx = push(
+                    GsemParamMeta {
+                        name: format!("/{col}"),
+                        eq: "/".to_string(),
+                        col,
+                        is_aux: true,
+                        is_var: false,
+                        is_cov: true,
+                        is_cut: false,
+                        is_cons: false,
+                        is_fixed: matches!(cs.constraint, ParamConstraint::Fixed(_)),
+                        fixed_val: if let ParamConstraint::Fixed(v) = cs.constraint { Some(v) } else { None },
+                        class_idx: None,
+                        group_idx: if ng > 1 { Some(g) } else { None },
+                        target_var: format!("e.{b1},e.{b2}"),
+                    },
+                    cs.init.unwrap_or(0.0),
+                    cns,
+                );
+                let k1 = if ng > 1 { format!("g{g}:e.{b1}") } else { format!("e.{b1}") };
+                let k2 = if ng > 1 { format!("g{g}:e.{b2}") } else { format!("e.{b2}") };
+                cov_indices.insert((k1.clone(), k2.clone()), idx);
+                cov_indices.insert((k2.clone(), k1.clone()), idx);
+                cov_pairs.push((k1, k2, idx));
+            }
         }
     }
 
@@ -2643,6 +3436,7 @@ struct CompiledEqData {
     ud: Vec<Option<f64>>,
     fl: Vec<Option<f64>>,
     lt: Vec<Option<f64>>,
+    tr: Vec<Option<f64>>,
     is_mlogit: bool,
     gc: Vec<Vec<CompiledEqGc>>, // [g][c]
 }
@@ -2652,6 +3446,7 @@ struct CompiledGsem {
     n_groups: usize,
     n_classes: usize,
     obs_group: Vec<usize>,
+    obs_weights: Vec<f64>,
     eqs: Vec<CompiledEqData>,
     // Multinomial logit groups: (base_outcome, Vec<(level, eq_idx)>)
     mlogit_groups: Vec<(i64, Vec<(i64, usize)>)>,
@@ -2662,6 +3457,10 @@ struct CompiledGsem {
     lpa_unstructured: bool,
     lpa_gauss_eqs: Vec<usize>,
     lpa_cov_idx: Vec<Vec<Vec<Option<usize>>>>, // [c][a][b]
+    // Observed uncensored Gaussian error covariance metadata
+    has_obs_gauss_cov: bool,
+    obs_gauss_eqs: Vec<usize>,
+    obs_gauss_cov_idx: Vec<Vec<Vec<Option<usize>>>>, // [g][a][b]
     // Continuous latent metadata
     lat_var_idx: Vec<usize>,
     lat_cov_idx: Vec<Vec<Option<usize>>>,
@@ -2679,6 +3478,7 @@ fn compile_gsem(
     latents: &[GsemLatentSpec],
     params: &[GsemParamMeta],
     obs_group: &[usize],
+    obs_weights: &[f64],
     n_groups: usize,
     n_classes: usize,
     class_rhs: &[GsemRhsDesignTerm],
@@ -2759,6 +3559,13 @@ fn compile_gsem(
             .as_ref()
             .and_then(|v| var_data.get(v).cloned())
             .unwrap_or_else(|| vec![None; n_obs]);
+        let tr = match &es.family {
+            GsemFamily::Binomial { trials: Some(tvar), .. } => var_data
+                .get(tvar)
+                .cloned()
+                .unwrap_or_else(|| vec![None; n_obs]),
+            _ => vec![None; n_obs],
+        };
 
         // Precompute non-latent RHS term arrays & obs validity once per equation
         let mut rhs_ok = vec![true; n_obs];
@@ -2876,6 +3683,7 @@ fn compile_gsem(
             ud,
             fl,
             lt,
+            tr,
             is_mlogit,
             gc,
         });
@@ -2983,15 +3791,24 @@ fn compile_gsem(
         }
     }
 
-    let cluster_var = latents.iter().find_map(|l| l.level_parts.first().cloned());
+    let cluster_parts: Option<Vec<String>> = latents
+        .iter()
+        .find(|l| !l.level_parts.is_empty())
+        .map(|l| l.level_parts.clone());
     let mut cmap: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for i in 0..n_obs {
-        let key = if let Some(ref cv) = cluster_var {
-            var_data
-                .get(cv)
-                .and_then(|v| v[i])
-                .map(|x| x.round().to_string())
-                .unwrap_or_else(|| "0".to_string())
+        let key = if let Some(ref parts) = cluster_parts {
+            parts
+                .iter()
+                .map(|cv| {
+                    var_data
+                        .get(cv)
+                        .and_then(|v| v[i])
+                        .map(|x| x.round().to_string())
+                        .unwrap_or_else(|| "0".to_string())
+                })
+                .collect::<Vec<_>>()
+                .join(">")
         } else {
             i.to_string()
         };
@@ -3025,11 +3842,45 @@ fn compile_gsem(
         Vec::new()
     };
 
+    let obs_gauss_eqs: Vec<usize> = endog
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            matches!(e.family, GsemFamily::Gaussian)
+                && matches!(e.link, GsemLink::Identity)
+                && e.lcensored.is_none()
+                && e.rcensored.is_none()
+                && e.udepvar.is_none()
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let d_obs_g = obs_gauss_eqs.len();
+    let mut obs_gauss_cov_idx = vec![vec![vec![None; d_obs_g]; d_obs_g]; n_groups];
+    let mut has_obs_gauss_cov = false;
+    if n_classes == 1 && d_obs_g >= 2 {
+        for g in 0..n_groups {
+            for a in 0..d_obs_g {
+                for b in (a + 1)..d_obs_g {
+                    let v1 = &endog[obs_gauss_eqs[a]].var;
+                    let v2 = &endog[obs_gauss_eqs[b]].var;
+                    let k1 = if n_groups > 1 { format!("g{g}:e.{v1}") } else { format!("e.{v1}") };
+                    let k2 = if n_groups > 1 { format!("g{g}:e.{v2}") } else { format!("e.{v2}") };
+                    if let Some(&ci) = cov_indices.get(&(k1, k2)) {
+                        obs_gauss_cov_idx[g][a][b] = Some(ci);
+                        obs_gauss_cov_idx[g][b][a] = Some(ci);
+                        has_obs_gauss_cov = true;
+                    }
+                }
+            }
+        }
+    }
+
     CompiledGsem {
         n_obs,
         n_groups,
         n_classes,
         obs_group: obs_group.to_vec(),
+        obs_weights: obs_weights.to_vec(),
         eqs,
         mlogit_groups,
         class_cons,
@@ -3037,6 +3888,9 @@ fn compile_gsem(
         lpa_unstructured,
         lpa_gauss_eqs,
         lpa_cov_idx,
+        has_obs_gauss_cov,
+        obs_gauss_eqs,
+        obs_gauss_cov_idx,
         lat_var_idx,
         lat_cov_idx,
         lat_struct_terms,
@@ -3060,6 +3914,36 @@ fn eval_gsem_fixed_ll(
     endog: &[GsemEndogSpec],
     theta: &[f64],
 ) -> f64 {
+    let obs = eval_gsem_fixed_obs_ll_inner(comp, endog, theta, true);
+    if obs.is_empty() {
+        return f64::NEG_INFINITY;
+    }
+    let mut total = 0.0;
+    for i in 0..comp.n_obs {
+        total += comp.obs_weights[i] * obs[i];
+    }
+    total
+}
+
+fn eval_gsem_fixed_obs_ll(
+    comp: &CompiledGsem,
+    endog: &[GsemEndogSpec],
+    theta: &[f64],
+) -> Vec<f64> {
+    let obs = eval_gsem_fixed_obs_ll_inner(comp, endog, theta, false);
+    if obs.is_empty() {
+        vec![f64::NAN; comp.n_obs]
+    } else {
+        obs
+    }
+}
+
+fn eval_gsem_fixed_obs_ll_inner(
+    comp: &CompiledGsem,
+    endog: &[GsemEndogSpec],
+    theta: &[f64],
+    abort_on_bad: bool,
+) -> Vec<f64> {
     // Validate variances & ordinal cutpoints once
     let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(comp.n_groups);
     for g in 0..comp.n_groups {
@@ -3071,13 +3955,13 @@ fn eval_gsem_fixed_ll(
                 .map(|p| theta[p])
                 .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
             if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-10 {
-                return f64::NEG_INFINITY;
+                return Vec::new();
             }
             let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
             if matches!(es.family, GsemFamily::Ordinal) {
                 for k in 1..cuts.len() {
                     if cuts[k] <= cuts[k - 1] + 1e-10 {
-                        return f64::NEG_INFINITY;
+                        return Vec::new();
                     }
                 }
             }
@@ -3086,10 +3970,91 @@ fn eval_gsem_fixed_ll(
         eq_aux.push(gaux);
     }
 
-    let mut ll = 0.0;
+    let mut obs_ll = vec![0.0; comp.n_obs];
+    let skip_gauss: HashSet<usize> = if comp.has_obs_gauss_cov {
+        comp.obs_gauss_eqs.iter().copied().collect()
+    } else {
+        HashSet::new()
+    };
+
+    if comp.has_obs_gauss_cov {
+        let d = comp.obs_gauss_eqs.len();
+        let mut g_chol: Vec<(Vec<Vec<f64>>, Vec<Vec<f64>>, f64)> = Vec::with_capacity(comp.n_groups);
+        for g in 0..comp.n_groups {
+            let mut sig = vec![vec![0.0; d]; d];
+            for a in 0..d {
+                sig[a][a] = eq_aux[g][comp.obs_gauss_eqs[a]].0;
+                for b in (a + 1)..d {
+                    if let Some(ci) = comp.obs_gauss_cov_idx[g][a][b] {
+                        sig[a][b] = theta[ci];
+                        sig[b][a] = theta[ci];
+                    }
+                }
+            }
+            let Some((sinv, ld)) = spd_inv_logdet(&sig) else {
+                return Vec::new();
+            };
+            g_chol.push((sig, sinv, ld));
+        }
+        let mut present = Vec::with_capacity(d);
+        let mut diffs = Vec::with_capacity(d);
+        for i in 0..comp.n_obs {
+            let g = comp.obs_group[i];
+            present.clear();
+            diffs.clear();
+            for (a, &ei) in comp.obs_gauss_eqs.iter().enumerate() {
+                let ed = &comp.eqs[ei];
+                let Some(y) = ed.y[i] else { continue };
+                let gc = &ed.gc[g][0];
+                if !gc.rhs_ok[i] {
+                    continue;
+                }
+                present.push(a);
+                diffs.push(y - eval_eq_eta(gc, theta, i));
+            }
+            let k = present.len();
+            if k == 0 {
+                continue;
+            }
+            let (ref sig, ref sinv_full, ld_full) = g_chol[g];
+            let ll_i = if k == d {
+                let mut q = 0.0;
+                for a in 0..d {
+                    let da = diffs[a];
+                    for b in 0..d {
+                        q += da * sinv_full[a][b] * diffs[b];
+                    }
+                }
+                -0.5 * (d as f64 * LN_2PI + ld_full + q)
+            } else {
+                let mut sub = vec![vec![0.0; k]; k];
+                for ra in 0..k {
+                    for rb in 0..k {
+                        sub[ra][rb] = sig[present[ra]][present[rb]];
+                    }
+                }
+                let Some((sub_inv, ld_sub)) = spd_inv_logdet(&sub) else {
+                    return Vec::new();
+                };
+                let mut q = 0.0;
+                for a in 0..k {
+                    let da = diffs[a];
+                    for b in 0..k {
+                        q += da * sub_inv[a][b] * diffs[b];
+                    }
+                }
+                -0.5 * (k as f64 * LN_2PI + ld_sub + q)
+            };
+            if abort_on_bad && !ll_i.is_finite() {
+                return Vec::new();
+            }
+            obs_ll[i] += ll_i;
+        }
+    }
+
     for (ei, es) in endog.iter().enumerate() {
         let ed = &comp.eqs[ei];
-        if ed.is_mlogit {
+        if ed.is_mlogit || skip_gauss.contains(&ei) {
             continue;
         }
         for i in 0..comp.n_obs {
@@ -3105,18 +4070,19 @@ fn eval_gsem_fixed_ll(
             }
             let eta = eval_eq_eta(gc, theta, i);
             let (aux1, ref cuts) = eq_aux[g][ei];
-            let d = obs_log_dens(
+            let d = obs_log_dens_trials(
                 es,
                 y,
                 eta,
                 aux1,
                 cuts,
                 (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ud, ed.fl[i], ed.lt[i]),
+                ed.tr[i],
             );
-            if !d.is_finite() {
-                return f64::NEG_INFINITY;
+            if abort_on_bad && !d.is_finite() {
+                return Vec::new();
             }
-            ll += d;
+            obs_ll[i] += d;
         }
     }
 
@@ -3147,11 +4113,11 @@ fn eval_gsem_fixed_ll(
                 continue;
             }
             if let Some(pos) = match_pos {
-                ll += etas[pos] - log_sum_exp(&etas);
+                obs_ll[i] += etas[pos] - log_sum_exp(&etas);
             }
         }
     }
-    ll
+    obs_ll
 }
 
 fn build_latent_phi(
@@ -3191,16 +4157,18 @@ fn eval_gsem_gaussian_woodbury_ll(
         return f64::NEG_INFINITY;
     };
     let n_eq = endog.len();
-    let mut r_inv = vec![0.0; n_eq];
-    let mut r_log = vec![0.0; n_eq];
-    for ei in 0..n_eq {
-        let gc = &comp.eqs[ei].gc[0][0];
-        let v = gc.aux_param.map(|p| theta[p]).unwrap_or(1.0);
-        if v <= 1e-10 || !v.is_finite() {
-            return f64::NEG_INFINITY;
+    let mut r_inv = vec![vec![0.0; n_eq]; comp.n_groups];
+    let mut r_log = vec![vec![0.0; n_eq]; comp.n_groups];
+    for g in 0..comp.n_groups {
+        for ei in 0..n_eq {
+            let gc = &comp.eqs[ei].gc[g][0];
+            let v = gc.aux_param.map(|p| theta[p]).unwrap_or(1.0);
+            if v <= 1e-10 || !v.is_finite() {
+                return f64::NEG_INFINITY;
+            }
+            r_inv[g][ei] = 1.0 / v;
+            r_log[g][ei] = v.ln();
         }
-        r_inv[ei] = 1.0 / v;
-        r_log[ei] = v.ln();
     }
 
     let mut total_ll = 0.0;
@@ -3233,7 +4201,7 @@ fn eval_gsem_gaussian_woodbury_ll(
             for ei in 0..n_eq {
                 let ed = &comp.eqs[ei];
                 let Some(y) = ed.y[i] else { continue };
-                let gc = &ed.gc[0][0];
+                let gc = &ed.gc[comp.obs_group[i]][0];
                 if !gc.rhs_ok[i] {
                     continue;
                 }
@@ -3245,10 +4213,11 @@ fn eval_gsem_gaussian_woodbury_ll(
                     z_row[lt.lat_idx] += lam;
                     mu += lam * lat_shift[lt.lat_idx];
                 }
+                let g = comp.obs_group[i];
                 let d = y - mu;
-                let ri = r_inv[ei];
+                let ri = r_inv[g][ei];
                 n_j += 1;
-                sum_log_r += r_log[ei];
+                sum_log_r += r_log[g][ei];
                 quad_d += d * d * ri;
                 for r in 0..q {
                     let zr = z_row[r];
@@ -3286,7 +4255,8 @@ fn eval_gsem_gaussian_woodbury_ll(
         }
         let logdet_v = sum_log_r + ld_phi + ld_a;
         let quad = (quad_d - b_ainv_b).max(0.0);
-        total_ll += -0.5 * (n_j as f64 * LN_2PI + logdet_v + quad);
+        let cl_w = rows.first().map(|&r| comp.obs_weights[r]).unwrap_or(1.0);
+        total_ll += cl_w * (-0.5 * (n_j as f64 * LN_2PI + logdet_v + quad));
     }
     total_ll
 }
@@ -3303,25 +4273,29 @@ fn compute_1d_mvaghermite_nodes(
     let (_, l_phi, _, _) = build_latent_phi(comp, theta)?;
     let sd0 = l_phi[0][0];
     let n_eq = endog.len();
-    let mut eq_aux: Vec<(f64, Vec<f64>)> = Vec::with_capacity(n_eq);
-    for (ei, es) in endog.iter().enumerate() {
-        let gc = &comp.eqs[ei].gc[0][0];
-        let aux1 = gc
-            .aux_param
-            .map(|p| theta[p])
-            .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-        if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-10 {
-            return None;
-        }
-        let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-        if matches!(es.family, GsemFamily::Ordinal) {
-            for k in 1..cuts.len() {
-                if cuts[k] <= cuts[k - 1] + 1e-10 {
-                    return None;
+    let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let mut gaux = Vec::with_capacity(n_eq);
+        for (ei, es) in endog.iter().enumerate() {
+            let gc = &comp.eqs[ei].gc[g][0];
+            let aux1 = gc
+                .aux_param
+                .map(|p| theta[p])
+                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+            if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-10 {
+                return None;
+            }
+            let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+            if matches!(es.family, GsemFamily::Ordinal) {
+                for k in 1..cuts.len() {
+                    if cuts[k] <= cuts[k - 1] + 1e-10 {
+                        return None;
+                    }
                 }
             }
+            gaux.push((aux1, cuts));
         }
-        eq_aux.push((aux1, cuts));
+        eq_aux.push(gaux);
     }
 
     let gh_logw: Vec<f64> = gh_weights.iter().map(|w| w.ln()).collect();
@@ -3369,7 +4343,7 @@ fn compute_1d_mvaghermite_nodes(
                         let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                         lam_z += theta[lt.param_idx] * mult * sd0;
                     }
-                    let ri = 1.0 / eq_aux[ei].0.max(1e-10);
+                    let ri = 1.0 / eq_aux[g][ei].0.max(1e-10);
                     let mu0 = eta0
                         + comp.eqs[ei].off[i].unwrap_or(0.0)
                         + (lam_z / sd0.max(1e-12)) * lat_shift0;
@@ -3387,19 +4361,21 @@ fn compute_1d_mvaghermite_nodes(
                 if ed.is_mlogit {
                     continue;
                 }
-                let gc = &ed.gc[comp.obs_group[i]][0];
+                let g = comp.obs_group[i];
+                let gc = &ed.gc[g][0];
                 let mut eta = eta0;
                 for lt in &gc.latent_terms {
                     let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                     eta += theta[lt.param_idx] * mult * u0;
                 }
-                s += obs_log_dens(
+                s += obs_log_dens_trials(
                     &endog[ei],
                     ed.y[i],
                     eta,
-                    eq_aux[ei].0,
-                    &eq_aux[ei].1,
+                    eq_aux[g][ei].0,
+                    &eq_aux[g][ei].1,
                     (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                    ed.tr[i],
                 );
             }
             if !comp.mlogit_groups.is_empty() {
@@ -3498,25 +4474,29 @@ fn eval_gsem_1d_fixed_ms_ll(
     };
     let sd0 = l_phi[0][0];
     let n_eq = endog.len();
-    let mut eq_aux: Vec<(f64, Vec<f64>)> = Vec::with_capacity(n_eq);
-    for (ei, es) in endog.iter().enumerate() {
-        let gc = &comp.eqs[ei].gc[0][0];
-        let aux1 = gc
-            .aux_param
-            .map(|p| theta[p])
-            .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-        if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-10 {
-            return f64::NEG_INFINITY;
-        }
-        let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-        if matches!(es.family, GsemFamily::Ordinal) {
-            for k in 1..cuts.len() {
-                if cuts[k] <= cuts[k - 1] + 1e-10 {
-                    return f64::NEG_INFINITY;
+    let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let mut gaux = Vec::with_capacity(n_eq);
+        for (ei, es) in endog.iter().enumerate() {
+            let gc = &comp.eqs[ei].gc[g][0];
+            let aux1 = gc
+                .aux_param
+                .map(|p| theta[p])
+                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+            if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-10 {
+                return f64::NEG_INFINITY;
+            }
+            let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+            if matches!(es.family, GsemFamily::Ordinal) {
+                for k in 1..cuts.len() {
+                    if cuts[k] <= cuts[k - 1] + 1e-10 {
+                        return f64::NEG_INFINITY;
+                    }
                 }
             }
+            gaux.push((aux1, cuts));
         }
-        eq_aux.push((aux1, cuts));
+        eq_aux.push(gaux);
     }
 
     let gh_logw: Vec<f64> = gh_weights.iter().map(|w| w.ln()).collect();
@@ -3559,19 +4539,21 @@ fn eval_gsem_1d_fixed_ms_ll(
                 if ed.is_mlogit {
                     continue;
                 }
-                let gc = &ed.gc[comp.obs_group[i]][0];
+                let g = comp.obs_group[i];
+                let gc = &ed.gc[g][0];
                 let mut eta = eta0;
                 for lt in &gc.latent_terms {
                     let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                     eta += theta[lt.param_idx] * mult * u0;
                 }
-                s += obs_log_dens(
+                s += obs_log_dens_trials(
                     &endog[ei],
                     ed.y[i],
                     eta,
-                    eq_aux[ei].0,
-                    &eq_aux[ei].1,
+                    eq_aux[g][ei].0,
+                    &eq_aux[g][ei].1,
                     (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                    ed.tr[i],
                 );
             }
             if !comp.mlogit_groups.is_empty() {
@@ -3616,7 +4598,8 @@ fn eval_gsem_1d_fixed_ms_ll(
             }
             lterms[k] = gh_logw[k] + lsd + 0.5 * (t * t - zk * zk) + s;
         }
-        total_ll += log_sum_exp(&lterms);
+        let cl_w = rows.first().map(|&r| comp.obs_weights[r]).unwrap_or(1.0);
+        total_ll += cl_w * log_sum_exp(&lterms);
     }
     total_ll
 }
@@ -3635,27 +4618,31 @@ fn eval_gsem_latent_ll(
         return f64::NEG_INFINITY;
     };
 
-    // Validate eq aux & cutpoints once
+    // Validate eq aux & cutpoints once per group
     let n_eq = endog.len();
-    let mut eq_aux: Vec<(f64, Vec<f64>)> = Vec::with_capacity(n_eq);
-    for (ei, es) in endog.iter().enumerate() {
-        let gc = &comp.eqs[ei].gc[0][0];
-        let aux1 = gc
-            .aux_param
-            .map(|p| theta[p])
-            .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-        if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-10 {
-            return f64::NEG_INFINITY;
-        }
-        let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-        if matches!(es.family, GsemFamily::Ordinal) {
-            for k in 1..cuts.len() {
-                if cuts[k] <= cuts[k - 1] + 1e-10 {
-                    return f64::NEG_INFINITY;
+    let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let mut gaux = Vec::with_capacity(n_eq);
+        for (ei, es) in endog.iter().enumerate() {
+            let gc = &comp.eqs[ei].gc[g][0];
+            let aux1 = gc
+                .aux_param
+                .map(|p| theta[p])
+                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+            if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-10 {
+                return f64::NEG_INFINITY;
+            }
+            let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+            if matches!(es.family, GsemFamily::Ordinal) {
+                for k in 1..cuts.len() {
+                    if cuts[k] <= cuts[k - 1] + 1e-10 {
+                        return f64::NEG_INFINITY;
+                    }
                 }
             }
+            gaux.push((aux1, cuts));
         }
-        eq_aux.push((aux1, cuts));
+        eq_aux.push(gaux);
     }
 
     let gh_logw: Vec<f64> = gh_weights.iter().map(|w| w.ln()).collect();
@@ -3726,13 +4713,14 @@ fn eval_gsem_latent_ll(
                     let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                     eta += theta[lt.param_idx] * mult * u[lt.lat_idx];
                 }
-                s += obs_log_dens(
+                s += obs_log_dens_trials(
                     &endog[ei],
                     ed.y[i],
                     eta,
-                    eq_aux[ei].0,
-                    &eq_aux[ei].1,
+                    eq_aux[g][ei].0,
+                    &eq_aux[g][ei].1,
                     (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                    ed.tr[i],
                 );
             }
             // Joint multinomial logit equations with random effects
@@ -3798,7 +4786,7 @@ fn eval_gsem_latent_ll(
                             let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                             lam_z += theta[lt.param_idx] * mult * sd0;
                         }
-                        let ri = 1.0 / eq_aux[ei].0.max(1e-10);
+                        let ri = 1.0 / eq_aux[g][ei].0.max(1e-10);
                         let mu0 = eta0
                             + comp.eqs[ei].off[i].unwrap_or(0.0)
                             + (lam_z / sd0.max(1e-12)) * lat_shift[0];
@@ -3844,8 +4832,9 @@ fn eval_gsem_latent_ll(
                 let zk = mu + sd * t;
                 lterms[k] = gh_logw[k] + lsd + 0.5 * (t * t - zk * zk) + eval_cond_z(&[zk]);
             }
-            total_ll += log_sum_exp(&lterms);
-        } else if q == 2 && k_pts <= 11 {
+            let cl_w = rows.first().map(|&r| comp.obs_weights[r]).unwrap_or(1.0);
+            total_ll += cl_w * log_sum_exp(&lterms);
+        } else if q == 2 && (3..=11).contains(&k_pts) {
             let has_gauss = endog.iter().any(|e| matches!(e.family, GsemFamily::Gaussian));
             let has_mlogit = !comp.mlogit_groups.is_empty();
             if !has_gauss && !has_mlogit {
@@ -3897,20 +4886,22 @@ fn eval_gsem_latent_ll(
                 let no_lat1_in = l_eff[1][0].abs() < 1e-14;
                 let ll_eq_at = |ei: usize, i: usize, eta0: f64, u0: f64, u1: f64| -> f64 {
                     let ed = &comp.eqs[ei];
-                    let gc = &ed.gc[comp.obs_group[i]][0];
+                    let g = comp.obs_group[i];
+                    let gc = &ed.gc[g][0];
                     let mut eta = eta0;
                     for lt in &gc.latent_terms {
                         let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                         let uval = if lt.lat_idx == 0 { u0 } else { u1 };
                         eta += theta[lt.param_idx] * mult * uval;
                     }
-                    obs_log_dens(
+                    obs_log_dens_trials(
                         &endog[ei],
                         ed.y[i],
                         eta,
-                        eq_aux[ei].0,
-                        &eq_aux[ei].1,
+                        eq_aux[g][ei].0,
+                        &eq_aux[g][ei].1,
                         (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                        ed.tr[i],
                     )
                 };
                 // Partition items in this cluster into depends-only-on-z0, depends-only-on-z1, and joint
@@ -3977,7 +4968,8 @@ fn eval_gsem_latent_ll(
                         lterms.push(s);
                     }
                 }
-                total_ll += log_sum_exp(&lterms);
+                let cl_w = rows.first().map(|&r| comp.obs_weights[r]).unwrap_or(1.0);
+                total_ll += cl_w * log_sum_exp(&lterms);
                 continue;
             }
             // 2D Adaptive MV-AGHQ for mixed/Gaussian/mlogit q=2 models
@@ -4062,7 +5054,8 @@ fn eval_gsem_latent_ll(
                     );
                 }
             }
-            total_ll += log_sum_exp(&lterms);
+            let cl_w = rows.first().map(|&r| comp.obs_weights[r]).unwrap_or(1.0);
+            total_ll += cl_w * log_sum_exp(&lterms);
         } else {
             // Laplace approximation in standardized z space for q >= 3
             let lp = |z: &[f64]| -> Option<f64> {
@@ -4087,7 +5080,8 @@ fn eval_gsem_latent_ll(
                 neg_h[i][i] = (-(fp - 2.0 * lp_hat + fm) / (h * h)).max(1e-6);
             }
             let ld = spd_inv_logdet(&neg_h).map(|x| x.1).unwrap_or(0.0);
-            total_ll += lp_hat + 0.5 * q as f64 * LN_2PI - 0.5 * ld;
+            let cl_w = rows.first().map(|&r| comp.obs_weights[r]).unwrap_or(1.0);
+            total_ll += cl_w * (lp_hat + 0.5 * q as f64 * LN_2PI - 0.5 * ld);
         }
     }
     total_ll
@@ -4113,15 +5107,19 @@ fn eval_gsem_obs_plus_cluster_ll(
     let sd_obs = v_obs.sqrt();
     let sd_cl = v_cl.sqrt();
     let n_eq = endog.len();
-    let mut eq_aux: Vec<(f64, Vec<f64>)> = Vec::with_capacity(n_eq);
-    for (ei, es) in endog.iter().enumerate() {
-        let gc = &comp.eqs[ei].gc[0][0];
-        let aux1 = gc
-            .aux_param
-            .map(|p| theta[p])
-            .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-        let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-        eq_aux.push((aux1, cuts));
+    let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let mut gaux = Vec::with_capacity(n_eq);
+        for (ei, es) in endog.iter().enumerate() {
+            let gc = &comp.eqs[ei].gc[g][0];
+            let aux1 = gc
+                .aux_param
+                .map(|p| theta[p])
+                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+            let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+            gaux.push((aux1, cuts));
+        }
+        eq_aux.push(gaux);
     }
     let gh_logw: Vec<f64> = gh_weights.iter().map(|w| w.ln()).collect();
     let k_pts = gh_nodes.len();
@@ -4142,7 +5140,8 @@ fn eval_gsem_obs_plus_cluster_ll(
                         if ed.y[i].is_none() && ed.ud[i].is_none() {
                             continue;
                         }
-                        let gc = &ed.gc[comp.obs_group[i]][0];
+                        let g = comp.obs_group[i];
+                        let gc = &ed.gc[g][0];
                         if !gc.rhs_ok[i] {
                             continue;
                         }
@@ -4152,13 +5151,14 @@ fn eval_gsem_obs_plus_cluster_ll(
                             let uval = if lt.lat_idx == cl_li { u_cl } else { u_ob };
                             eta += theta[lt.param_idx] * mult * uval;
                         }
-                        obs_ll += obs_log_dens(
+                        obs_ll += obs_log_dens_trials(
                             &endog[ei],
                             ed.y[i],
                             eta,
-                            eq_aux[ei].0,
-                            &eq_aux[ei].1,
+                            eq_aux[g][ei].0,
+                            &eq_aux[g][ei].1,
                             (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                            ed.tr[i],
                         );
                     }
                     inner[k_ob] = gh_logw[k_ob] + obs_ll;
@@ -4167,7 +5167,8 @@ fn eval_gsem_obs_plus_cluster_ll(
             }
             outer[k_cl] = gh_logw[k_cl] + cl_ll;
         }
-        total += log_sum_exp(&outer);
+        let cl_w = rows.first().map(|&r| comp.obs_weights[r]).unwrap_or(1.0);
+        total += cl_w * log_sum_exp(&outer);
     }
     total
 }
@@ -4192,19 +5193,24 @@ fn eval_gsem_3level_ll(
     let s2 = v2.sqrt();
     let es = &endog[0];
     let ed = &comp.eqs[0];
-    let gc = &ed.gc[0][0];
-    let aux1 = gc
-        .aux_param
-        .map(|p| theta[p])
-        .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-    let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+    let mut eq_aux_g: Vec<(f64, Vec<f64>)> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let gc = &ed.gc[g][0];
+        let aux1 = gc
+            .aux_param
+            .map(|p| theta[p])
+            .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+        let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+        eq_aux_g.push((aux1, cuts));
+    }
     let gh_logw: Vec<f64> = gh_weights.iter().map(|w| w.ln()).collect();
 
     // Re-group via top/sub cluster keys stored in latent level_parts? Fallback: use compiled clusters (1-level) if needed
     let _ = latents;
     let mut fixed_eta = vec![0.0; comp.n_obs];
     for i in 0..comp.n_obs {
-        fixed_eta[i] = eval_eq_eta(gc, theta, i);
+        let g = comp.obs_group[i];
+        fixed_eta[i] = eval_eq_eta(&ed.gc[g][0], theta, i);
     }
 
     let mut total = 0.0;
@@ -4215,14 +5221,16 @@ fn eval_gsem_3level_ll(
                 let u2 = s2 * z2;
                 let mut rll = 0.0;
                 for &i in rows {
-                    rll += obs_log_dens(
-                        es,
-                        ed.y[i],
-                        fixed_eta[i] + u1 + u2,
-                        aux1,
-                        &cuts,
-                        (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
-                    );
+                    let g = comp.obs_group[i];
+                    rll += comp.obs_weights[i]
+                        * obs_log_dens(
+                            es,
+                            ed.y[i],
+                            fixed_eta[i] + u1 + u2,
+                            eq_aux_g[g].0,
+                            &eq_aux_g[g].1,
+                            (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                        );
                 }
                 rll
             };
@@ -4296,14 +5304,16 @@ fn eval_gsem_3level_ll(
                 let u2 = s2 * z2;
                 let mut rll = 0.0;
                 for &i in rows {
-                    rll += obs_log_dens(
-                        es,
-                        ed.y[i],
-                        fixed_eta[i] + u1 + u2,
-                        aux1,
-                        &cuts,
-                        (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
-                    );
+                    let g = comp.obs_group[i];
+                    rll += comp.obs_weights[i]
+                        * obs_log_dens(
+                            es,
+                            ed.y[i],
+                            fixed_eta[i] + u1 + u2,
+                            eq_aux_g[g].0,
+                            &eq_aux_g[g].1,
+                            (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                        );
                 }
                 inner.push(gh_logw[k2] + rll);
             }
@@ -4514,33 +5524,67 @@ fn eval_gsem_lclass_ll(
     endog: &[GsemEndogSpec],
     theta: &[f64],
 ) -> f64 {
+    let obs = eval_gsem_lclass_obs_ll_inner(comp, endog, theta, true);
+    if obs.is_empty() {
+        return f64::NEG_INFINITY;
+    }
+    let mut total = 0.0;
+    for i in 0..comp.n_obs {
+        total += comp.obs_weights[i] * obs[i];
+    }
+    total
+}
+
+fn eval_gsem_lclass_obs_ll(
+    comp: &CompiledGsem,
+    endog: &[GsemEndogSpec],
+    theta: &[f64],
+) -> Vec<f64> {
+    let obs = eval_gsem_lclass_obs_ll_inner(comp, endog, theta, false);
+    if obs.is_empty() {
+        vec![f64::NAN; comp.n_obs]
+    } else {
+        obs
+    }
+}
+
+fn eval_gsem_lclass_obs_ll_inner(
+    comp: &CompiledGsem,
+    endog: &[GsemEndogSpec],
+    theta: &[f64],
+    abort_on_bad: bool,
+) -> Vec<f64> {
     let n_classes = comp.n_classes;
     let n_eq = endog.len();
 
-    // Precompute per-class aux / cutpoints / LPA Cholesky once per objective call!
-    let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(n_classes);
-    for c in 0..n_classes {
-        let mut caux = Vec::with_capacity(n_eq);
-        for (ei, es) in endog.iter().enumerate() {
-            let gc = &comp.eqs[ei].gc[0][c];
-            let aux1 = gc
-                .aux_param
-                .map(|p| theta[p])
-                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-            if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-8 {
-                return f64::NEG_INFINITY;
-            }
-            let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-            if matches!(es.family, GsemFamily::Ordinal) {
-                for k in 1..cuts.len() {
-                    if cuts[k] <= cuts[k - 1] + 1e-10 {
-                        return f64::NEG_INFINITY;
+    // Precompute per-group, per-class aux / cutpoints / LPA Cholesky once per objective call!
+    let mut eq_aux: Vec<Vec<Vec<(f64, Vec<f64>)>>> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let mut gaux = Vec::with_capacity(n_classes);
+        for c in 0..n_classes {
+            let mut caux = Vec::with_capacity(n_eq);
+            for (ei, es) in endog.iter().enumerate() {
+                let gc = &comp.eqs[ei].gc[g][c];
+                let aux1 = gc
+                    .aux_param
+                    .map(|p| theta[p])
+                    .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+                if matches!(es.family, GsemFamily::Gaussian) && aux1 <= 1e-8 {
+                    return Vec::new();
+                }
+                let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+                if matches!(es.family, GsemFamily::Ordinal) {
+                    for k in 1..cuts.len() {
+                        if cuts[k] <= cuts[k - 1] + 1e-10 {
+                            return Vec::new();
+                        }
                     }
                 }
+                caux.push((aux1, cuts));
             }
-            caux.push((aux1, cuts));
+            gaux.push(caux);
         }
-        eq_aux.push(caux);
+        eq_aux.push(gaux);
     }
 
     let lpa_chol: Vec<(Vec<Vec<f64>>, f64)> = if comp.lpa_unstructured {
@@ -4549,7 +5593,7 @@ fn eval_gsem_lclass_ll(
         for c in 0..n_classes {
             let mut sig = vec![vec![0.0; d]; d];
             for a in 0..d {
-                sig[a][a] = eq_aux[c][comp.lpa_gauss_eqs[a]].0;
+                sig[a][a] = eq_aux[0][c][comp.lpa_gauss_eqs[a]].0;
                 for b in (a + 1)..d {
                     if let Some(ci) = comp.lpa_cov_idx[c][a][b] {
                         sig[a][b] = theta[ci];
@@ -4558,7 +5602,7 @@ fn eval_gsem_lclass_ll(
                 }
             }
             let Some(res) = spd_inv_logdet(&sig) else {
-                return f64::NEG_INFINITY;
+                return Vec::new();
             };
             out.push(res);
         }
@@ -4571,9 +5615,10 @@ fn eval_gsem_lclass_ll(
     let mut logits = vec![0.0; n_classes];
     let mut log_comp = vec![0.0; n_classes];
     let mut diff = vec![0.0; d_gauss];
-    let mut total_ll = 0.0;
+    let mut obs_ll = vec![0.0; comp.n_obs];
 
     for i in 0..comp.n_obs {
+        let g = comp.obs_group[i];
         logits[0] = 0.0;
         for c in 1..n_classes {
             let mut l = comp.class_cons[c - 1].map(|p| theta[p]).unwrap_or(0.0);
@@ -4590,7 +5635,7 @@ fn eval_gsem_lclass_ll(
                 for a in 0..d_gauss {
                     let ei = comp.lpa_gauss_eqs[a];
                     let y = comp.eqs[ei].y[i].unwrap_or(0.0);
-                    let mu = eval_eq_eta(&comp.eqs[ei].gc[0][c], theta, i);
+                    let mu = eval_eq_eta(&comp.eqs[ei].gc[g][c], theta, i);
                     diff[a] = y - mu;
                 }
                 let mut q = 0.0;
@@ -4605,31 +5650,32 @@ fn eval_gsem_lclass_ll(
                 for ei in 0..n_eq {
                     let ed = &comp.eqs[ei];
                     let Some(y) = ed.y[i] else { continue };
-                    let gc = &ed.gc[0][c];
+                    let gc = &ed.gc[g][c];
                     if !gc.rhs_ok[i] {
                         continue;
                     }
                     let eta = eval_eq_eta(gc, theta, i);
-                    let (aux1, ref cuts) = eq_aux[c][ei];
-                    lc_val += obs_log_dens(
+                    let (aux1, ref cuts) = eq_aux[g][c][ei];
+                    lc_val += obs_log_dens_trials(
                         &endog[ei],
                         Some(y),
                         eta,
                         aux1,
                         cuts,
                         (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                        ed.tr[i],
                     );
                 }
             }
             log_comp[c] = lc_val;
         }
         let ll_i = log_sum_exp(&log_comp);
-        if !ll_i.is_finite() {
-            return f64::NEG_INFINITY;
+        if abort_on_bad && !ll_i.is_finite() {
+            return Vec::new();
         }
-        total_ll += ll_i;
+        obs_ll[i] = ll_i;
     }
-    total_ll
+    obs_ll
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4715,19 +5761,23 @@ fn compute_lclass_posteriors(
     let mut posts = vec![vec![0.0; n_classes]; n_obs];
     let mut mean_pr = vec![0.0; n_classes];
 
-    let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(n_classes);
-    for c in 0..n_classes {
-        let mut caux = Vec::with_capacity(n_eq);
-        for (ei, es) in endog.iter().enumerate() {
-            let gc = &comp.eqs[ei].gc[0][c];
-            let aux1 = gc
-                .aux_param
-                .map(|p| theta[p])
-                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
-            let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-            caux.push((aux1, cuts));
+    let mut eq_aux: Vec<Vec<Vec<(f64, Vec<f64>)>>> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let mut gaux = Vec::with_capacity(n_classes);
+        for c in 0..n_classes {
+            let mut caux = Vec::with_capacity(n_eq);
+            for (ei, es) in endog.iter().enumerate() {
+                let gc = &comp.eqs[ei].gc[g][c];
+                let aux1 = gc
+                    .aux_param
+                    .map(|p| theta[p])
+                    .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+                let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
+                caux.push((aux1, cuts));
+            }
+            gaux.push(caux);
         }
-        eq_aux.push(caux);
+        eq_aux.push(gaux);
     }
 
     let lpa_chol: Vec<Option<(Vec<Vec<f64>>, f64)>> = if comp.lpa_unstructured {
@@ -4736,7 +5786,7 @@ fn compute_lclass_posteriors(
             .map(|c| {
                 let mut sig = vec![vec![0.0; d]; d];
                 for a in 0..d {
-                    sig[a][a] = eq_aux[c][comp.lpa_gauss_eqs[a]].0.max(1e-8);
+                    sig[a][a] = eq_aux[0][c][comp.lpa_gauss_eqs[a]].0.max(1e-8);
                     for b in (a + 1)..d {
                         if let Some(ci) = comp.lpa_cov_idx[c][a][b] {
                             sig[a][b] = theta[ci];
@@ -4756,7 +5806,11 @@ fn compute_lclass_posteriors(
     let mut lcomp = vec![0.0; n_classes];
     let mut diff = vec![0.0; d_gauss];
 
+    let mut wsum = 0.0;
     for i in 0..n_obs {
+        let wi = comp.obs_weights.get(i).copied().unwrap_or(1.0);
+        wsum += wi;
+        let g = comp.obs_group[i];
         logits[0] = 0.0;
         for c in 1..n_classes {
             let mut l = comp.class_cons[c - 1].map(|p| theta[p]).unwrap_or(0.0);
@@ -4769,14 +5823,14 @@ fn compute_lclass_posteriors(
         for c in 0..n_classes {
             let pr = (logits[c] - lse_p).exp();
             priors[i][c] = pr;
-            mean_pr[c] += pr;
+            mean_pr[c] += wi * pr;
             let mut lc_val = logits[c] - lse_p;
             if comp.lpa_unstructured {
                 if let Some(Some((ref sinv, ld))) = lpa_chol.get(c) {
                     for a in 0..d_gauss {
                         let ei = comp.lpa_gauss_eqs[a];
                         let y = comp.eqs[ei].y[i].unwrap_or(0.0);
-                        let mu = eval_eq_eta(&comp.eqs[ei].gc[0][c], theta, i);
+                        let mu = eval_eq_eta(&comp.eqs[ei].gc[g][c], theta, i);
                         diff[a] = y - mu;
                     }
                     let mut q = 0.0;
@@ -4792,19 +5846,20 @@ fn compute_lclass_posteriors(
                 for ei in 0..n_eq {
                     let ed = &comp.eqs[ei];
                     let Some(y) = ed.y[i] else { continue };
-                    let gc = &ed.gc[0][c];
+                    let gc = &ed.gc[g][c];
                     if !gc.rhs_ok[i] {
                         continue;
                     }
                     let eta = eval_eq_eta(gc, theta, i);
-                    let (aux1, ref cuts) = eq_aux[c][ei];
-                    lc_val += obs_log_dens(
+                    let (aux1, ref cuts) = eq_aux[g][c][ei];
+                    lc_val += obs_log_dens_trials(
                         &endog[ei],
                         Some(y),
                         eta,
                         aux1,
                         cuts,
                         (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                        ed.tr[i],
                     );
                 }
             }
@@ -4815,8 +5870,9 @@ fn compute_lclass_posteriors(
             posts[i][c] = (lcomp[c] - lse_c).exp();
         }
     }
-    for c in 0..n_classes {
-        mean_pr[c] /= n_obs.max(1) as f64;
+    let denom_w = if wsum > 0.0 { wsum } else { n_obs.max(1) as f64 };
+    for v in &mut mean_pr {
+        *v /= denom_w;
     }
     (mean_pr, priors, posts)
 }
@@ -4832,25 +5888,283 @@ fn compute_eb_scores(
 ) -> (HashMap<String, HashMap<String, f64>>, HashMap<String, HashMap<String, f64>>) {
     let mut means: HashMap<String, HashMap<String, f64>> = HashMap::new();
     let mut modes: HashMap<String, HashMap<String, f64>> = HashMap::new();
-    if latents.len() != 1 {
-        return (means, modes);
-    }
-    let ls = &latents[0];
-    let sd = theta[comp.lat_var_idx[0]].max(1e-8).sqrt();
     let n_eq = endog.len();
-    let eq_aux: Vec<(f64, Vec<f64>)> = (0..n_eq)
-        .map(|ei| {
-            let gc = &comp.eqs[ei].gc[0][0];
+    let mut eq_aux: Vec<Vec<(f64, Vec<f64>)>> = Vec::with_capacity(comp.n_groups);
+    for g in 0..comp.n_groups {
+        let mut gaux = Vec::with_capacity(n_eq);
+        for (ei, es) in endog.iter().enumerate() {
+            let gc = &comp.eqs[ei].gc[g][0];
             let aux1 = gc
                 .aux_param
                 .map(|p| theta[p])
-                .unwrap_or(if matches!(endog[ei].family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
+                .unwrap_or(if matches!(es.family, GsemFamily::Gaussian) { 1.0 } else { 0.0 });
             let cuts: Vec<f64> = gc.cut_params.iter().map(|&p| theta[p]).collect();
-            (aux1, cuts)
-        })
-        .collect();
+            gaux.push((aux1, cuts));
+        }
+        eq_aux.push(gaux);
+    }
     let gh_logw: Vec<f64> = gh_weights.iter().map(|w| w.ln()).collect();
 
+    if latents.len() >= 2 {
+        let q = latents.len();
+        let Some((phi, _, _, _)) = build_latent_phi(comp, theta) else {
+            return (means, modes);
+        };
+        // Reduced-form structural latent mapping: u = B * u + shift + e  =>  u = H * (shift + e)
+        let mut i_minus_b = vec![vec![0.0; q]; q];
+        for r in 0..q {
+            i_minus_b[r][r] = 1.0;
+            for &(src_li, pi) in &comp.lat_lat_terms[r] {
+                if src_li < q {
+                    i_minus_b[r][src_li] -= theta[pi];
+                }
+            }
+        }
+        let h_rf = invert_matrix(&i_minus_b).unwrap_or_else(|_| {
+            (0..q)
+                .map(|r| (0..q).map(|c| if r == c { 1.0 } else { 0.0 }).collect())
+                .collect()
+        });
+        let mut h_phi = vec![vec![0.0; q]; q];
+        for r in 0..q {
+            for c in 0..q {
+                let mut s = 0.0;
+                for k in 0..q {
+                    s += h_rf[r][k] * phi[k][c];
+                }
+                h_phi[r][c] = s;
+            }
+        }
+        let mut sigma_u = vec![vec![0.0; q]; q];
+        for r in 0..q {
+            for c in 0..q {
+                let mut s = 0.0;
+                for k in 0..q {
+                    s += h_phi[r][k] * h_rf[c][k];
+                }
+                sigma_u[r][c] = s;
+            }
+        }
+        let Some((sigma_u_inv, _)) = spd_inv_logdet(&sigma_u) else {
+            return (means, modes);
+        };
+        let (gh_eb_n, gh_eb_w) = gauss_hermite_standard_normal(3);
+        let gh_eb_logw: Vec<f64> = gh_eb_w.iter().map(|w| w.ln()).collect();
+        let mut per_lat_means: Vec<HashMap<String, f64>> = (0..q).map(|_| HashMap::new()).collect();
+        let mut per_lat_modes: Vec<HashMap<String, f64>> = (0..q).map(|_| HashMap::new()).collect();
+        for (cid, rows) in &comp.clusters {
+            let r0 = rows[0];
+            let mut lat_shift = vec![0.0; q];
+            for li in 0..q {
+                for &(pi, ref xv) in &comp.lat_struct_terms[li] {
+                    lat_shift[li] += theta[pi] * xv[r0];
+                }
+            }
+            let mut u_mean = vec![0.0; q];
+            for r in 0..q {
+                let mut s = 0.0;
+                for k in 0..q {
+                    s += h_rf[r][k] * lat_shift[k];
+                }
+                u_mean[r] = s;
+            }
+            if all_gauss_uncensored {
+                let mut prec = sigma_u_inv.clone();
+                let mut rhs = vec![0.0; q];
+                for r in 0..q {
+                    for c in 0..q {
+                        rhs[r] += sigma_u_inv[r][c] * u_mean[c];
+                    }
+                }
+                let mut lam_vec = vec![0.0; q];
+                for &i in rows {
+                    let g = comp.obs_group[i];
+                    for ei in 0..n_eq {
+                        let ed = &comp.eqs[ei];
+                        let Some(y) = ed.y[i] else { continue };
+                        let gc = &ed.gc[g][0];
+                        if !gc.rhs_ok[i] {
+                            continue;
+                        }
+                        let eta = eval_eq_eta(gc, theta, i);
+                        lam_vec.fill(0.0);
+                        for lt in &gc.latent_terms {
+                            lam_vec[lt.lat_idx] +=
+                                theta[lt.param_idx] * lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
+                        }
+                        let ri = 1.0 / eq_aux[g][ei].0.max(1e-10);
+                        let resid = y - eta;
+                        for r in 0..q {
+                            if lam_vec[r] == 0.0 {
+                                continue;
+                            }
+                            rhs[r] += lam_vec[r] * resid * ri;
+                            for c in 0..q {
+                                prec[r][c] += lam_vec[r] * lam_vec[c] * ri;
+                            }
+                        }
+                    }
+                }
+                if let Ok(pinv) = invert_matrix(&prec) {
+                    for li in 0..q {
+                        let mut u_li = 0.0;
+                        for c in 0..q {
+                            u_li += pinv[li][c] * rhs[c];
+                        }
+                        if u_li.is_finite() {
+                            per_lat_means[li].insert(cid.clone(), u_li);
+                            per_lat_modes[li].insert(cid.clone(), u_li);
+                        }
+                    }
+                }
+            } else {
+                let eval_post = |u: &[f64]| -> f64 {
+                    let mut s = 0.0;
+                    for r in 0..q {
+                        let dr = u[r] - u_mean[r];
+                        for c in 0..q {
+                            s -= 0.5 * dr * sigma_u_inv[r][c] * (u[c] - u_mean[c]);
+                        }
+                    }
+                    for &i in rows {
+                        let g = comp.obs_group[i];
+                        for ei in 0..n_eq {
+                            let ed = &comp.eqs[ei];
+                            if ed.y[i].is_none() && ed.ud[i].is_none() {
+                                continue;
+                            }
+                            let gc = &ed.gc[g][0];
+                            if !gc.rhs_ok[i] {
+                                continue;
+                            }
+                            let mut eta = eval_eq_eta(gc, theta, i);
+                            for lt in &gc.latent_terms {
+                                eta += theta[lt.param_idx]
+                                    * lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0)
+                                    * u[lt.lat_idx];
+                            }
+                            s += obs_log_dens_trials(
+                                &endog[ei],
+                                ed.y[i],
+                                eta,
+                                eq_aux[g][ei].0,
+                                &eq_aux[g][ei].1,
+                                (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                                ed.tr[i],
+                            );
+                        }
+                    }
+                    s
+                };
+                let mut u_hat = u_mean.clone();
+                let mut last_neg_h = sigma_u_inv.clone();
+                let h = 1e-4;
+                for _ in 0..12 {
+                    let f0 = eval_post(&u_hat);
+                    let mut grad = vec![0.0; q];
+                    let mut neg_h = vec![vec![0.0; q]; q];
+                    let mut up = u_hat.clone();
+                    for a in 0..q {
+                        up[a] = u_hat[a] + h;
+                        let fp = eval_post(&up);
+                        up[a] = u_hat[a] - h;
+                        let fm = eval_post(&up);
+                        up[a] = u_hat[a];
+                        grad[a] = (fp - fm) / (2.0 * h);
+                        neg_h[a][a] = (-(fp - 2.0 * f0 + fm) / (h * h)).max(1e-4);
+                        for b in (a + 1)..q {
+                            up[a] = u_hat[a] + h;
+                            up[b] = u_hat[b] + h;
+                            let fpp = eval_post(&up);
+                            up[b] = u_hat[b] - h;
+                            let fpm = eval_post(&up);
+                            up[a] = u_hat[a] - h;
+                            let fmm = eval_post(&up);
+                            up[b] = u_hat[b] + h;
+                            let fmp = eval_post(&up);
+                            up[a] = u_hat[a];
+                            up[b] = u_hat[b];
+                            let hij = -(fpp - fpm - fmp + fmm) / (4.0 * h * h);
+                            neg_h[a][b] = hij;
+                            neg_h[b][a] = hij;
+                        }
+                    }
+                    last_neg_h = neg_h.clone();
+                    let Ok(hinv) = invert_matrix(&neg_h) else { break };
+                    let mut step = vec![0.0; q];
+                    let mut max_s = 0.0f64;
+                    for a in 0..q {
+                        let mut sa = 0.0;
+                        for b in 0..q {
+                            sa += hinv[a][b] * grad[b];
+                        }
+                        step[a] = sa.clamp(-5.0, 5.0);
+                        max_s = max_s.max(step[a].abs());
+                    }
+                    if max_s < 1e-6 {
+                        break;
+                    }
+                    for a in 0..q {
+                        u_hat[a] += step[a];
+                    }
+                }
+                let mut u_ebmean = u_hat.clone();
+                if q == 2 {
+                    if let Some((hinv, _)) = spd_inv_logdet(&last_neg_h) {
+                        if let Some(l_post) = cholesky_spd(&hinv) {
+                            let k = gh_eb_n.len();
+                            let mut log_ws = Vec::with_capacity(k * k);
+                            let mut pts: Vec<[f64; 2]> = Vec::with_capacity(k * k);
+                            for k1 in 0..k {
+                                let t1 = gh_eb_n[k1];
+                                for k2 in 0..k {
+                                    let t2 = gh_eb_n[k2];
+                                    let u0 = u_hat[0] + l_post[0][0] * t1;
+                                    let u1 = u_hat[1] + l_post[1][0] * t1 + l_post[1][1] * t2;
+                                    let lw = gh_eb_logw[k1]
+                                        + gh_eb_logw[k2]
+                                        + 0.5 * (t1 * t1 + t2 * t2)
+                                        + eval_post(&[u0, u1]);
+                                    log_ws.push(lw);
+                                    pts.push([u0, u1]);
+                                }
+                            }
+                            let lse = log_sum_exp(&log_ws);
+                            if lse.is_finite() {
+                                let mut m0 = 0.0;
+                                let mut m1 = 0.0;
+                                for (idx, &lw) in log_ws.iter().enumerate() {
+                                    let w = (lw - lse).exp();
+                                    m0 += w * pts[idx][0];
+                                    m1 += w * pts[idx][1];
+                                }
+                                if m0.is_finite() && m1.is_finite() {
+                                    u_ebmean[0] = m0;
+                                    u_ebmean[1] = m1;
+                                }
+                            }
+                        }
+                    }
+                }
+                for li in 0..q {
+                    if u_hat[li].is_finite() {
+                        per_lat_modes[li].insert(cid.clone(), u_hat[li]);
+                    }
+                    if u_ebmean[li].is_finite() {
+                        per_lat_means[li].insert(cid.clone(), u_ebmean[li]);
+                    }
+                }
+            }
+        }
+        for li in 0..q {
+            means.insert(latents[li].full_name.clone(), per_lat_means[li].clone());
+            modes.insert(latents[li].full_name.clone(), per_lat_modes[li].clone());
+        }
+        return (means, modes);
+    }
+
+    let ls = &latents[0];
+    let sd = theta[comp.lat_var_idx[0]].max(1e-8).sqrt();
     let mut m_map = HashMap::new();
     let mut md_map = HashMap::new();
     for (cid, rows) in &comp.clusters {
@@ -4858,10 +6172,11 @@ fn compute_eb_scores(
             let mut prec = 1.0 / (sd * sd);
             let mut rhs = 0.0;
             for &i in rows {
+                let g = comp.obs_group[i];
                 for ei in 0..n_eq {
                     let ed = &comp.eqs[ei];
                     let Some(y) = ed.y[i] else { continue };
-                    let gc = &ed.gc[comp.obs_group[i]][0];
+                    let gc = &ed.gc[g][0];
                     if !gc.rhs_ok[i] {
                         continue;
                     }
@@ -4870,7 +6185,7 @@ fn compute_eb_scores(
                     for lt in &gc.latent_terms {
                         lam += theta[lt.param_idx] * lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                     }
-                    let ri = 1.0 / eq_aux[ei].0.max(1e-10);
+                    let ri = 1.0 / eq_aux[g][ei].0.max(1e-10);
                     prec += lam * lam * ri;
                     rhs += lam * (y - eta) * ri;
                 }
@@ -4883,12 +6198,13 @@ fn compute_eb_scores(
         let eval_cond = |u: f64| -> f64 {
             let mut s = 0.0;
             for &i in rows {
+                let g = comp.obs_group[i];
                 for ei in 0..n_eq {
                     let ed = &comp.eqs[ei];
                     if ed.y[i].is_none() && ed.ud[i].is_none() {
                         continue;
                     }
-                    let gc = &ed.gc[comp.obs_group[i]][0];
+                    let gc = &ed.gc[g][0];
                     if !gc.rhs_ok[i] {
                         continue;
                     }
@@ -4896,13 +6212,14 @@ fn compute_eb_scores(
                     for lt in &gc.latent_terms {
                         eta += theta[lt.param_idx] * lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0) * u;
                     }
-                    s += obs_log_dens(
+                    s += obs_log_dens_trials(
                         &endog[ei],
                         ed.y[i],
                         eta,
-                        eq_aux[ei].0,
-                        &eq_aux[ei].1,
+                        eq_aux[g][ei].0,
+                        &eq_aux[g][ei].1,
                         (ed.exp[i], ed.off[i], ed.lc[i], ed.rc[i], ed.ud[i], ed.fl[i], ed.lt[i]),
+                        ed.tr[i],
                     );
                 }
             }
@@ -4949,7 +6266,12 @@ fn compute_eb_scores(
 
 pub fn build_gsem_r_table(fit: &GsemFitResult, opts: &SemModelSpec) -> StataMatrix {
     let m = fit.params.len();
-    let zcrit = normal_inv_cdf(0.5 + opts.level / 200.0);
+    let svy_df = fit.svy_info.and_then(|(_, _, _, df)| if df > 0 { Some(df as f64) } else { None });
+    let crit = if let Some(df) = svy_df {
+        crate::regression::t_inv_two_sided(1.0 - opts.level / 100.0, df)
+    } else {
+        normal_inv_cdf(0.5 + opts.level / 200.0)
+    };
     let mut flat = vec![f64::NAN; 9 * m];
     for i in 0..m {
         let b = fit.theta[i];
@@ -4964,12 +6286,18 @@ pub fn build_gsem_r_table(fit: &GsemFitResult, opts: &SemModelSpec) -> StataMatr
         if se > 0.0 {
             let z = b / se;
             flat[2 * m + i] = z;
-            flat[3 * m + i] = 2.0 * (1.0 - normal_cdf(z.abs()));
-            let lo = b - zcrit * se;
-            let hi = b + zcrit * se;
+            flat[3 * m + i] = if let Some(df) = svy_df {
+                crate::regression::t_two_sided_p(z.abs(), df)
+            } else {
+                2.0 * (1.0 - normal_cdf(z.abs()))
+            };
+            let lo = b - crit * se;
+            let hi = b + crit * se;
             flat[4 * m + i] = if eform { lo.exp() } else { lo };
             flat[5 * m + i] = if eform { hi.exp() } else { hi };
         }
+        flat[6 * m + i] = svy_df.unwrap_or(f64::NAN);
+        flat[7 * m + i] = crit;
         flat[8 * m + i] = if eform { 1.0 } else { 0.0 };
     }
     StataMatrix {
@@ -4986,34 +6314,138 @@ pub fn build_gsem_r_table(fit: &GsemFitResult, opts: &SemModelSpec) -> StataMatr
     }
 }
 
+fn strip_gsem_group_class_tags(
+    col: &str,
+    group_var: Option<&str>,
+    lclass_name: Option<&str>,
+    is_cons: bool,
+) -> String {
+    let is_gc_tag = |s: &str| -> bool {
+        if let Some((num_part, vname)) = s.split_once('.') {
+            let clean = num_part
+                .trim_end_matches("bn")
+                .trim_end_matches('b')
+                .trim_end_matches('n');
+            if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_digit()) {
+                return false;
+            }
+            group_var == Some(vname) || lclass_name == Some(vname)
+        } else {
+            false
+        }
+    };
+    let mut s = col;
+    // Iteratively strip leading `<num>[bn|b|n].<gc_var>#` segments (class + group prefixes).
+    while let Some((head, tail)) = s.split_once('#') {
+        if is_gc_tag(head) {
+            s = tail;
+        } else {
+            break;
+        }
+    }
+    // Strip leading `<num>[bn|b|n].<gc_var>:` colon prefix (e.g. `1.grp:cov(e.y1,e.y2)`).
+    if let Some((head, tail)) = s.split_once(':') {
+        if is_gc_tag(head) {
+            s = tail;
+        }
+    }
+    // Strip trailing `#<num>[bn|b|n].<gc_var>` suffix (e.g. `studytime:ln_p#1bn.drug`).
+    while let Some((head, tail)) = s.rsplit_once('#') {
+        if is_gc_tag(tail) {
+            s = head;
+        } else {
+            break;
+        }
+    }
+    if is_cons && !s.contains('#') && is_gc_tag(s) {
+        "_cons".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
 pub fn print_gsem_result(fit: &GsemFitResult, opts: &SemModelSpec) {
     let level = opts.level;
-    let zcrit = normal_inv_cdf(0.5 + level / 200.0);
+    let svy_df = fit.svy_info.and_then(|(_, _, _, df)| if df > 0 { Some(df as f64) } else { None });
+    let zcrit = if let Some(df) = svy_df {
+        crate::regression::t_inv_two_sided(1.0 - level / 100.0, df)
+    } else {
+        normal_inv_cdf(0.5 + level / 200.0)
+    };
+    let n_reported = fit.effective_n_obs().round() as usize;
     if !opts.noheader {
         println!();
         println!(
             "{:<48} Number of obs = {:>10}",
-            "Generalized structural equation model", fit.n_obs
+            "Generalized structural equation model", n_reported
         );
         println!("Log likelihood = {:>12.5}", fit.ll);
     }
     if opts.notable {
         return;
     }
+    let vce_lbl = if fit.svy_info.is_some() {
+        "Linearized"
+    } else {
+        match &fit.spec.vce {
+            SemVce::Robust | SemVce::Cluster(_) => "Robust",
+            SemVce::Opg => "OPG",
+            _ => "OIM",
+        }
+    };
+    let (stat_hdr, p_hdr) = if svy_df.is_some() { ("t", "P>|t|") } else { ("z", "P>|z|") };
     println!("------------------------------------------------------------------------------");
     println!(
         "{:<18} | {:>11} {:>10} {:>7} {:>6} {:>11} {:>11}",
         "",
         if opts.eform { "exp(b)" } else { "Coefficient" },
-        "OIM std. err.",
-        "z",
-        "P>|z|",
+        format!("{vce_lbl} std. err."),
+        stat_hdr,
+        p_hdr,
         format!("[{level:.0}% conf."),
         "interval]"
     );
     println!("-------------------+----------------------------------------------------------");
     let mut cur_eq = String::new();
-    for (i, pm) in fit.params.iter().enumerate() {
+    let order: Vec<usize> = if opts.byparm && (fit.n_groups > 1 || fit.n_classes > 1) {
+        let mut eq_rank: HashMap<&str, usize> = HashMap::new();
+        for (idx, es) in fit.endog.iter().enumerate() {
+            eq_rank.entry(es.var.as_str()).or_insert(idx);
+        }
+        let mut idxs: Vec<usize> = (0..fit.params.len()).collect();
+        idxs.sort_by(|&a, &b| {
+            let pa = &fit.params[a];
+            let pb = &fit.params[b];
+            let ra = eq_rank.get(pa.eq.as_str()).copied().unwrap_or(usize::MAX);
+            let rb = eq_rank.get(pb.eq.as_str()).copied().unwrap_or(usize::MAX);
+            let ba = strip_gsem_group_class_tags(
+                &pa.col,
+                fit.group_var.as_deref(),
+                fit.lclass_name.as_deref(),
+                pa.is_cons,
+            );
+            let bb = strip_gsem_group_class_tags(
+                &pb.col,
+                fit.group_var.as_deref(),
+                fit.lclass_name.as_deref(),
+                pb.is_cons,
+            );
+            pa.is_aux
+                .cmp(&pb.is_aux)
+                .then_with(|| ra.cmp(&rb))
+                .then_with(|| pa.eq.cmp(&pb.eq))
+                .then_with(|| pa.is_cons.cmp(&pb.is_cons))
+                .then_with(|| ba.cmp(&bb))
+                .then_with(|| pa.group_idx.unwrap_or(0).cmp(&pb.group_idx.unwrap_or(0)))
+                .then_with(|| pa.class_idx.unwrap_or(0).cmp(&pb.class_idx.unwrap_or(0)))
+                .then_with(|| a.cmp(&b))
+        });
+        idxs
+    } else {
+        (0..fit.params.len()).collect()
+    };
+    for i in order {
+        let pm = &fit.params[i];
         if !pm.is_aux && pm.eq != cur_eq {
             cur_eq = pm.eq.clone();
             println!("{:<18} |", cur_eq);
@@ -5026,7 +6458,11 @@ pub fn print_gsem_result(fit: &GsemFitResult, opts: &SemModelSpec) {
             "(constrained)".to_string()
         } else {
             let z = b / se;
-            let pv = 2.0 * (1.0 - normal_cdf(z.abs()));
+            let pv = if let Some(df) = svy_df {
+                crate::regression::t_two_sided_p(z.abs(), df)
+            } else {
+                2.0 * (1.0 - normal_cdf(z.abs()))
+            };
             let lo = b - zcrit * se;
             let hi = b + zcrit * se;
             let (dlo, dhi) = if opts.eform && !pm.is_cons && !pm.is_aux { (lo.exp(), hi.exp()) } else { (lo, hi) };

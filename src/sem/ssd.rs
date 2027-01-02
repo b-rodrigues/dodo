@@ -119,11 +119,27 @@ pub fn extract_ssd_data(ds: &Dataset) -> Result<Option<SsdData>, String> {
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(1);
 
-    let g_col = ds
+    let mut g_col = ds
         .variable_index(&group_var)
-        .or_else(|| ds.variable_index(&all_vars[0]))
-        .or_else(|| ds.variable_index("_group"))
-        .ok_or_else(|| rc_err(459, format!("SSD group variable {group_var} not found")))?;
+        .or_else(|| ds.variable_index("_group"));
+    let t_col = ds
+        .variable_index("_type")
+        .ok_or_else(|| rc_err(459, "SSD _type variable not found"))?;
+    if g_col.is_none() {
+        let known_vars: std::collections::HashSet<&str> = all_vars
+            .iter()
+            .skip(1)
+            .map(|s| s.as_str())
+            .filter(|&s| s != "_type")
+            .collect();
+        g_col = ds
+            .variables
+            .iter()
+            .enumerate()
+            .position(|(ci, vm)| ci != t_col && !known_vars.contains(vm.name.as_str()))
+            .or_else(|| ds.variable_index(&all_vars[0]));
+    }
+    let g_col = g_col.ok_or_else(|| rc_err(459, format!("SSD group variable {group_var} not found")))?;
     let actual_g_name = ds.variables[g_col].name.clone();
     let vars: Vec<String> = all_vars
         .iter()
@@ -135,17 +151,48 @@ pub fn extract_ssd_data(ds: &Dataset) -> Result<Option<SsdData>, String> {
         })
         .cloned()
         .collect();
+    let mut vars_resolved: Vec<String> = Vec::with_capacity(vars.len());
+    let mut var_cols: Vec<usize> = Vec::with_capacity(vars.len());
+    let all_present = vars.iter().all(|v| ds.variable_index(v).is_some());
+    if all_present {
+        for v in &vars {
+            let ci = ds.variable_index(v).unwrap();
+            vars_resolved.push(v.clone());
+            var_cols.push(ci);
+        }
+    } else {
+        // Recover renamed variables preserving dataset column order when ssd_pos
+        // was dropped by `rename` on any variable; otherwise order by `ssd_pos`.
+        let mut by_pos: Vec<(Option<usize>, usize, String)> = Vec::new();
+        for (ci, vm) in ds.variables.iter().enumerate() {
+            if ci == g_col || ci == t_col {
+                continue;
+            }
+            let pos = ds
+                .characteristics
+                .iter()
+                .find(|c| {
+                    matches!(c.target(), CharacteristicTarget::Variable(ref vn) if vn == &vm.name)
+                        && c.name() == "ssd_pos"
+                })
+                .and_then(|c| c.value().trim().parse::<usize>().ok());
+            by_pos.push((pos, ci, vm.name.clone()));
+        }
+        if by_pos.iter().all(|x| x.0.is_some()) {
+            by_pos.sort_by_key(|x| (x.0.unwrap(), x.1));
+        } else {
+            by_pos.sort_by_key(|x| x.1);
+        }
+        if by_pos.is_empty() {
+            return Err(rc_err(459, "no SSD analysis variables found"));
+        }
+        for (_, ci, nm) in by_pos {
+            vars_resolved.push(nm);
+            var_cols.push(ci);
+        }
+    }
+    let vars = vars_resolved;
     let k = vars.len();
-    let t_col = ds
-        .variable_index("_type")
-        .ok_or_else(|| rc_err(459, "SSD _type variable not found"))?;
-    let var_cols: Vec<usize> = vars
-        .iter()
-        .map(|v| {
-            ds.variable_index(v)
-                .ok_or_else(|| rc_err(459, format!("SSD variable {v} not found")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
 
     let mut groups = Vec::with_capacity(g_count);
     for gi in 1..=g_count {
@@ -238,7 +285,7 @@ pub fn extract_ssd_data(ds: &Dataset) -> Result<Option<SsdData>, String> {
     }
 
     Ok(Some(SsdData {
-        group_var,
+        group_var: actual_g_name,
         vars,
         groups,
     }))
@@ -607,6 +654,7 @@ pub fn ssd_set(
     ds: &Dataset,
     main_args: &str,
     lookup_mat: impl Fn(&str) -> Option<StataMatrix>,
+    lookup_mata: impl Fn(&str) -> Option<StataMatrix>,
     quiet: bool,
 ) -> Result<Dataset, String> {
     let mut ssd = extract_ssd_data(ds)?
@@ -687,6 +735,15 @@ pub fn ssd_set(
                 (0..k)
                     .map(|i| (0..k).map(|j| m.data[i * k + j]).collect())
                     .collect()
+            } else if let Some(mname) = val_str.strip_prefix("(mata)") {
+                let m = lookup_mata(mname.trim())
+                    .ok_or_else(|| rc_err(3499, format!("Mata matrix {} not found", mname.trim())))?;
+                if m.rows != k || m.cols != k {
+                    return Err(rc_err(503, format!("matrix {} must be {k} x {k}", mname.trim())));
+                }
+                (0..k)
+                    .map(|i| (0..k).map(|j| m.data[i * k + j]).collect())
+                    .collect()
             } else {
                 parse_tri_matrix(val_str, k, false)?
             };
@@ -703,6 +760,15 @@ pub fn ssd_set(
             let mat = if let Some(mname) = val_str.strip_prefix("(stata)") {
                 let m = lookup_mat(mname.trim())
                     .ok_or_else(|| rc_err(111, format!("matrix {} not found", mname.trim())))?;
+                if m.rows != k || m.cols != k {
+                    return Err(rc_err(503, format!("matrix {} must be {k} x {k}", mname.trim())));
+                }
+                (0..k)
+                    .map(|i| (0..k).map(|j| m.data[i * k + j]).collect())
+                    .collect()
+            } else if let Some(mname) = val_str.strip_prefix("(mata)") {
+                let m = lookup_mata(mname.trim())
+                    .ok_or_else(|| rc_err(3499, format!("Mata matrix {} not found", mname.trim())))?;
                 if m.rows != k || m.cols != k {
                     return Err(rc_err(503, format!("matrix {} must be {k} x {k}", mname.trim())));
                 }

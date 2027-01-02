@@ -35,7 +35,7 @@ pub fn parse_sem_command(rest: &str, is_gsem: bool, svy: bool, default_level: f6
         let (_rem, if_in) = split_qualifiers(tail_part)?;
         spec.if_expr = if_in.condition;
         spec.in_range = if_in.in_range;
-        if let Some(w) = parse_weight_clause(tail_part) {
+        if let Some(w) = parse_weight_clause(tail_part)? {
             spec.weight = Some(w);
         }
     }
@@ -186,19 +186,32 @@ fn starts_with_kw(s: &str, kw: &str) -> bool {
     }
 }
 
-fn parse_weight_clause(s: &str) -> Option<(WeightKind, String)> {
-    let start = s.find('[')?;
-    let end = s[start..].find(']')?;
-    let inside = s[start + 1..start + end].trim();
-    let (kind_s, expr_s) = inside.split_once('=')?;
+fn parse_weight_clause(s: &str) -> Result<Option<(WeightKind, String)>, String> {
+    let Some(start) = s.find('[') else {
+        return Ok(None);
+    };
+    let Some(end_rel) = s[start..].find(']') else {
+        return Err(rc_err(198, "unclosed weight bracket '['"));
+    };
+    let inside = s[start + 1..start + end_rel].trim();
+    if inside.is_empty() {
+        return Ok(None);
+    }
+    let (kind_s, expr_s) = inside
+        .split_once('=')
+        .ok_or_else(|| rc_err(198, format!("invalid weight specification '[{inside}]'")))?;
     let kind = match kind_s.trim().to_ascii_lowercase().as_str() {
         "fw" | "fweight" | "fweights" => WeightKind::FWeight,
         "pw" | "pweight" | "pweights" => WeightKind::PWeight,
         "aw" | "aweight" | "aweights" => WeightKind::AWeight,
         "iw" | "iweight" | "iweights" => WeightKind::IWeight,
-        _ => return None,
+        other => return Err(rc_err(198, format!("unknown weight type '{other}'"))),
     };
-    Some((kind, expr_s.trim().to_string()))
+    let wvar = expr_s.trim();
+    if wvar.is_empty() {
+        return Err(rc_err(198, "weight expression required"));
+    }
+    Ok(Some((kind, wvar.to_string())))
 }
 
 fn parse_paths(paths_part: &str, spec: &mut SemModelSpec) -> Result<(), String> {
@@ -889,6 +902,7 @@ fn parse_sem_options(opts_str: &str, spec: &mut SemModelSpec) -> Result<(), Stri
                     };
                 } else if let Some(val) = opt_arg(opt, &["vce"]) {
                     spec.vce = parse_vce_spec(&val)?;
+                    spec.svy_vce_explicit = true;
                 } else if let Some(val) = opt_arg(opt, &["latent", "lat"]) {
                     for v in val.split_whitespace() {
                         if !v.is_empty() {

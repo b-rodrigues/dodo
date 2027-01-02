@@ -20736,6 +20736,10 @@ struct SterEntry {
     meta_mv: Option<toml::Value>,
     #[serde(default)]
     mv_state: Option<toml::Value>,
+    #[serde(default)]
+    sem: Option<toml::Value>,
+    #[serde(default)]
+    gsem: Option<toml::Value>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20821,6 +20825,8 @@ impl SterEntry {
             meta_me: snap.meta_me.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             meta_mv: snap.meta_mv.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             mv_state,
+            sem: snap.sem.as_ref().and_then(|s| toml::Value::try_from(s).ok()),
+            gsem: snap.gsem.as_ref().and_then(|g| toml::Value::try_from(g).ok()),
         })
     }
 
@@ -20954,7 +20960,17 @@ impl SterEntry {
             .meta_mv
             .as_ref()
             .and_then(|v| v.clone().try_into().ok());
+        let sem: Option<crate::sem::SemFitResult> = self
+            .sem
+            .as_ref()
+            .and_then(|v| v.clone().try_into().ok());
+        let gsem: Option<crate::sem::GsemFitResult> = self
+            .gsem
+            .as_ref()
+            .and_then(|v| v.clone().try_into().ok());
         let e_sample = e_sample
+            .or_else(|| sem.as_ref().map(|s| s.e_sample.clone()))
+            .or_else(|| gsem.as_ref().map(|g| g.e_sample.clone()))
             .or_else(|| meta_me.as_ref().map(|m| m.sample_mask.clone()))
             .or_else(|| meta_mv.as_ref().map(|m| m.sample_mask.clone()));
         StoredEclass::new(StoredEclassData {
@@ -20971,8 +20987,8 @@ impl SterEntry {
             arch: None,
             irt: None,
             fmm,
-            sem: None,
-            gsem: None,
+            sem,
+            gsem,
             choice_model: None,
             dsge: None,
             erm: erm_model,

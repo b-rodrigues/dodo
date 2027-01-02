@@ -3177,6 +3177,7 @@ impl Interpreter {
             ll: f64,
             rank: usize,
             fmm: Option<FmmResult>,
+            gsem: Option<crate::sem::GsemFitResult>,
             entropy: Option<f64>,
         }
         let mut models: Vec<LcEntry> = Vec::with_capacity(raw_names.len());
@@ -3191,20 +3192,23 @@ impl Interpreter {
                         ll: fmm_res.ll,
                         rank: fmm_res.rank,
                         fmm: Some(fmm_res),
+                        gsem: None,
                         entropy: ent,
                     });
                 } else if let Some(g) = self.last_gsem.clone() {
                     if g.n_classes < 2 {
                         return Err(rc_err(321, "active gsem model has no latent classes"));
                     }
+                    let ent = gsem_entropy(&g);
                     models.push(LcEntry {
                         name: nm.clone(),
                         n_classes: g.n_classes,
-                        n_obs_eff: g.n_obs as f64,
+                        n_obs_eff: g.effective_n_obs(),
                         ll: g.ll,
                         rank: g.free_theta.len(),
                         fmm: None,
-                        entropy: gsem_entropy(&g),
+                        gsem: Some(g),
+                        entropy: ent,
                     });
                 } else {
                     return Err(rc_err(301, "last estimates not found"));
@@ -3219,20 +3223,23 @@ impl Interpreter {
                         ll: fmm_res.ll,
                         rank: fmm_res.rank,
                         fmm: Some(fmm_res),
+                        gsem: None,
                         entropy: ent,
                     });
                 } else if let Some(g) = snap.gsem.clone() {
                     if g.lclass_name.is_none() {
                         return Err(rc_err(111, format!("estimation result '{nm}' is not a latent class model")));
                     }
+                    let ent = gsem_entropy(&g);
                     models.push(LcEntry {
                         name: nm.clone(),
                         n_classes: g.n_classes,
-                        n_obs_eff: g.n_obs as f64,
+                        n_obs_eff: g.effective_n_obs(),
                         ll: g.ll,
                         rank: g.free_theta.len(),
                         fmm: None,
-                        entropy: gsem_entropy(&g),
+                        gsem: Some(g),
+                        entropy: ent,
                     });
                 } else {
                     return Err(rc_err(111, format!("estimation result '{nm}' is not an fmm model")));
@@ -3242,18 +3249,25 @@ impl Interpreter {
             }
         }
         fn gsem_entropy(g: &crate::sem::GsemFitResult) -> Option<f64> {
-            if g.n_classes < 2 || g.n_obs == 0 {
+            let n_eff = g.effective_n_obs();
+            if g.n_classes < 2 || n_eff <= 0.0 {
                 return None;
             }
+            let is_fw = g.is_fweight();
             let mut s = 0.0;
-            for row in &g.class_posteriors {
+            for (i, row) in g.class_posteriors.iter().enumerate() {
+                let w = if is_fw {
+                    g.obs_weights.get(i).copied().unwrap_or(1.0)
+                } else {
+                    1.0
+                };
                 for &p in row {
                     if p > 1e-300 {
-                        s += p * p.ln();
+                        s += w * p * p.ln();
                     }
                 }
             }
-            Some((1.0 + s / (g.n_obs as f64 * (g.n_classes as f64).ln())).clamp(0.0, 1.0))
+            Some((1.0 + s / (n_eff * (g.n_classes as f64).ln())).clamp(0.0, 1.0))
         }
 
         // Compute all 14 canonical statistics for each row
@@ -3296,18 +3310,30 @@ impl Interpreter {
                         rows_mat[i][13] = pl;
                         any_lr_pair = true;
                     }
-                } else if m.n_classes == models[i - 1].n_classes + 1 && m.rank > models[i - 1].rank {
-                    let df = (m.rank - models[i - 1].rank) as f64;
-                    let lr = (2.0 * (m.ll - models[i - 1].ll)).max(0.0);
-                    let pv = crate::regression::chi2_sf(lr, df);
-                    let lmr = lr / (1.0 + (df / (n * (m.n_classes as f64))).min(0.5));
-                    let pl = crate::regression::chi2_sf(lmr, df);
-                    rows_mat[i][9] = df;
-                    rows_mat[i][10] = lr;
-                    rows_mat[i][11] = pv;
-                    rows_mat[i][12] = lmr;
-                    rows_mat[i][13] = pl;
-                    any_lr_pair = true;
+                } else if let (Some(ref g1), Some(ref g2)) = (&models[i - 1].gsem, &m.gsem) {
+                    if g2.n_classes == g1.n_classes + 1 && g1.e_sample == g2.e_sample {
+                        if let Some((df, vlmr, pv, lmr, pl)) =
+                            crate::fmm::compute_vlmr_lmr_from_scores(
+                                g2.effective_n_obs(),
+                                g1.ll,
+                                g2.ll,
+                                g1.free_theta.len(),
+                                g2.free_theta.len(),
+                                &g2.obs_weights,
+                                &g1.obs_scores_free,
+                                &g1.a_inv_free,
+                                &g2.obs_scores_free,
+                                &g2.a_inv_free,
+                            )
+                        {
+                            rows_mat[i][9] = df;
+                            rows_mat[i][10] = vlmr;
+                            rows_mat[i][11] = pv;
+                            rows_mat[i][12] = lmr;
+                            rows_mat[i][13] = pl;
+                            any_lr_pair = true;
+                        }
+                    }
                 }
             }
         }
