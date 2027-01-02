@@ -1316,7 +1316,7 @@ impl Interpreter {
             pn.push("_cons".to_string());
             pn
         };
-        let suppress_fe_u = is_fe && nosigmau;
+        let suppress_fe_u = is_fe && (nosigmau || nouitest);
 
         let store_vce = if is_fe && dkraay_spec.is_some() {
             VceMode::Robust
@@ -1447,7 +1447,7 @@ impl Interpreter {
                             out.apm_iters_x.iter().sum::<usize>() / out.apm_iters_x.len()
                         }
                     );
-                    if !nosigmau {
+                    if !suppress_fe_u {
                         println!("Halperin APM for panel effects:");
                         println!("  Panel effects:          {} iterations", out.apm_iters_u);
                     }
@@ -1459,7 +1459,7 @@ impl Interpreter {
                     }
                 }
                 let stat_lbl = format!("F({}, {})", out.df_m, out.df_r);
-                let corr_lbl = if nosigmau {
+                let corr_lbl = if nosigmau || (is_fe && nouitest) {
                     String::new()
                 } else {
                     format!("corr(u_i, Xb) = {:>6.4}", out.corr)
@@ -1737,11 +1737,11 @@ impl Interpreter {
                 );
             } else if !is_be {
                 println!("{}", "-".repeat(78));
-                if !(is_fe && nosigmau) {
+                if !suppress_fe_u {
                     println!("{:>12}   {:>10.8}", "sigma_u", out.sigma_u);
                 }
                 println!("{:>12}   {:>10.8}", "sigma_e", out.sigma_e);
-                if !(is_fe && nosigmau) {
+                if !suppress_fe_u {
                     println!(
                         "{:>12}   {:>10.8}   (fraction of variance due to u_i)",
                         "rho", out.rho

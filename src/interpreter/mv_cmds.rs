@@ -2972,8 +2972,7 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
             }
             let k_out = ev_use.len();
             let comp_names: Vec<String> = (1..=k_out).map(|i| format!("Comp{i}")).collect();
-            if ci_table && ci_bands.is_some() && !quiet {
-                let bands = ci_bands.as_ref().unwrap();
+            if let (true, Some(bands), false) = (ci_table, ci_bands.as_ref(), quiet) {
                 println!("                                    eigval            low       high");
                 println!();
                 for i in 0..k_out {

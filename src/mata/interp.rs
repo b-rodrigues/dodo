@@ -2956,7 +2956,7 @@ pub fn fmt_num(x: f64) -> String {
     }
     let s = format!("{x:.7}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() { "0".to_string() } else { s.to_string() }
+    if s.is_empty() || s == "-0" { "0".to_string() } else { s.to_string() }
 }
 
 pub fn print_value(v: &Value) {
@@ -2995,5 +2995,17 @@ pub fn print_value(v: &Value) {
         Value::Assoc(a) => println!("  <asarray {} entries>", a.borrow().map.len()),
         Value::Obj(o) => println!("  <class {}>", o.borrow().class),
         Value::Opt(_) => println!("  <moptimize object>"),
+    }
+}
+
+#[cfg(test)]
+mod fmt_num_tests {
+    #[test]
+    fn formats_rounded_negative_zero_as_zero() {
+        assert_eq!(super::fmt_num(-1e-12), "0");
+        assert_eq!(super::fmt_num(-0.0), "0");
+        assert_eq!(super::fmt_num(-0.0000001), "-0.0000001");
+        assert_eq!(super::fmt_num(-0.25), "-0.25");
+        assert_eq!(super::fmt_num(1e-12), "0");
     }
 }

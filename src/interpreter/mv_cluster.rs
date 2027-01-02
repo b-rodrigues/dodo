@@ -1984,11 +1984,8 @@ fn exec_measures(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
             if ci < nrows {
                 let mut v = Vec::with_capacity(col_idx.len());
                 for &c in &col_idx {
-                    if let Some(x) = ds_ref.rows[ci][c].as_number() {
-                        v.push(x);
-                    } else {
-                        return None;
-                    }
+                    let x = ds_ref.rows[ci][c].as_number()?;
+                    v.push(x);
                 }
                 Some(v)
             } else {
