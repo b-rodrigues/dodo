@@ -3428,7 +3428,7 @@ impl Interpreter {
                 if p.exists() {
                     let s = fs::read_to_string(&p).map_err(|e| format!("could not read {}: {e}", p.display()))?;
                     panels.push(s);
-                } else if self.options.allow_gui_noop {
+                } else if self.options.allow_gui_noop && !self.cleared_graphs.contains(nm) {
                     if !quiet {
                         println!("[dodo] skipping missing graph in graph combine: {nm}");
                     }

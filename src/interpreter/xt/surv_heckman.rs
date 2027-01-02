@@ -914,7 +914,6 @@ impl Interpreter {
         let p_x = meta.term_names.len();
         let has_cons = !meta.noconstant;
         let aux: Vec<f64> = meta.aux_vals.clone();
-        let p_w = aux.first().copied().unwrap_or(0.0).exp();
         let rule = gh_rule(meta.n_quad);
 
         let vals = {
@@ -946,7 +945,7 @@ impl Interpreter {
                     "mean" => {
                         // Verified Stata 19 `xtstreg, predict(mean)` scaling: mean0 * exp(sigma2_u / 2).
                         let m0 = surv_cond_mean_u0(meta.dist, meta.aft, xb, &aux);
-                        let fr = if meta.dist == SurvDist::Weibull && !meta.aft { 0.5 * meta.sigma2_u / (p_w * p_w) } else { 0.5 * meta.sigma2_u };
+                        let fr = 0.5 * meta.sigma2_u;
                         m0 * fr.exp()
                     }
                     "median" => {
@@ -2080,7 +2079,6 @@ impl Interpreter {
         let eval_st_x = |th: &[f64], x: &[f64], off: f64, t_obs: f64| -> f64 {
             let xb: f64 = (0..p_x).map(|j| x[j] * th[j]).sum::<f64>() + off;
             let aux = &th[p_x..p_x + n_aux];
-            let p_w = aux.first().copied().unwrap_or(0.0).exp();
             let s2u = if s2_idx < th.len() { th[s2_idx].max(0.0) } else { meta.sigma2_u };
             let su = s2u.sqrt();
             match stat.as_str() {
@@ -2088,7 +2086,7 @@ impl Interpreter {
                 "mean0" => surv_cond_mean_u0(meta.dist, meta.aft, xb, aux),
                 "mean" => {
                     let m0 = surv_cond_mean_u0(meta.dist, meta.aft, xb, aux);
-                    let fr = if meta.dist == SurvDist::Weibull && !meta.aft { 0.5 * s2u / (p_w * p_w) } else { 0.5 * s2u };
+                    let fr = 0.5 * s2u;
                     m0 * fr.exp()
                 }
                 "median0" => surv_cond_median_u0(meta.dist, meta.aft, xb, aux),

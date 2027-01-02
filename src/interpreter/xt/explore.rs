@@ -328,6 +328,7 @@ impl Interpreter {
                     }
                     let mut cur_pk: Option<crate::xt::PanelKey> = None;
                     let mut prev_t: Option<f64> = None;
+                    let mut nonmultiple_delta = false;
                     for &r in &order {
                         let tv_opt = ds.rows[r][tc].as_number();
                         if let Some(pc) = pcol {
@@ -354,10 +355,7 @@ impl Interpreter {
                                     }
                                     let ratio = diff / delta_v;
                                     if (ratio - ratio.round()).abs() > 1e-6 {
-                                        return Err(rc_err(
-                                            451,
-                                            "time values with period less than delta() or not multiples of delta() found",
-                                        ));
+                                        nonmultiple_delta = true;
                                     }
                                 }
                                 prev_t = Some(tv);
@@ -379,14 +377,17 @@ impl Interpreter {
                                 }
                                 let ratio = diff / delta_v;
                                 if (ratio - ratio.round()).abs() > 1e-6 {
-                                    return Err(rc_err(
-                                        451,
-                                        "time values with period less than delta() or not multiples of delta() found",
-                                    ));
+                                    nonmultiple_delta = true;
                                 }
                             }
                             prev_t = Some(tv);
                         }
+                    }
+                    if nonmultiple_delta {
+                        return Err(rc_err(
+                            451,
+                            "time values with period less than delta() or not multiples of delta() found",
+                        ));
                     }
                     delta_v
                 } else {

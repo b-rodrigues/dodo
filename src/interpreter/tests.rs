@@ -9196,3 +9196,66 @@ assert sqrt(e(V)[1,1]) < 1e-12
 
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn export_delimited_accepts_filters_after_output_filename() {
+    let dir = std::env::temp_dir().join(format!("dodo_export_post_filters_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+input id
+1
+2
+3
+end
+export delimited id using "after if.txt" if id >= 2, replace
+export delimited using "range.csv" in 2/3, replace
+export delimited id if id == 1 using "before.csv", replace
+"#).unwrap();
+    assert_eq!(fs::read_to_string(dir.join("after if.txt")).unwrap(), "id\n2\n3\n");
+    assert_eq!(fs::read_to_string(dir.join("range.csv")).unwrap(), "id\n2\n3\n");
+    assert_eq!(fs::read_to_string(dir.join("before.csv")).unwrap(), "id\n1\n");
+    assert!(interp.exec_snippet(r#"export delimited id if id == 1 using "dup.csv" if id == 2, replace"#).is_err());
+    assert!(!dir.join("dup.csv").exists());
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn gui_noop_graph_combine_rejects_cleared_graphs() {
+    let dir = std::env::temp_dir().join(format!("dodo_gui_noop_cleared_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.options.allow_gui_noop = true;
+    interp.exec_snippet(r#"
+clear
+set obs 5
+generate x = _n
+scatter x x, name(g1, replace)
+clear all
+capture graph combine g1
+assert _rc == 111
+graph combine never_created
+"#).unwrap();
+    interp.exec_snippet(r#"
+set obs 5
+generate x = _n
+scatter x x, name(g1, replace)
+graph combine g1
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn xtset_reports_short_delta_after_nonmultiple_interval() {
+    let dir = std::env::temp_dir().join(format!("dodo_xtset_delta_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet("clear\ninput id t\n1 0\n1 3\n1 4\nend").unwrap();
+    let short = interp.exec_snippet("xtset id t, delta(2)").unwrap_err();
+    assert!(short.contains("time values with period less than delta() found"), "{short}");
+    interp.exec_snippet("drop in 3").unwrap();
+    let other = interp.exec_snippet("xtset id t, delta(2)").unwrap_err();
+    assert!(other.contains("or not multiples of delta()"), "{other}");
+    fs::remove_dir_all(&dir).ok();
+}

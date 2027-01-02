@@ -223,8 +223,9 @@ impl Interpreter {
                         .map(|v| v.name.clone())
                         .collect()
                 } else {
-                    split_names(varlist_s)
+                    super::expand_varlist_columns(ds, varlist_s)?
                         .into_iter()
+                        .map(|ci| ds.variables[ci].name.clone())
                         .filter(|v| group_var.as_deref() != Some(v.as_str()))
                         .collect()
                 };
@@ -282,6 +283,32 @@ impl Interpreter {
         }
     }
 
+    fn clear_other_estimators_for_sem(&mut self, keep_sem: bool, keep_gsem: bool) {
+        self.last_regression = None;
+        self.last_bayes = None;
+        self.last_lasso = None;
+        self.last_arima = None;
+        self.last_capm = None;
+        self.last_arch = None;
+        self.last_irt = None;
+        self.last_fmm = None;
+        if !keep_sem {
+            self.last_sem = None;
+        }
+        if !keep_gsem {
+            self.last_gsem = None;
+        }
+        self.last_choice_model = None;
+        self.last_dsge = None;
+        self.last_erm = None;
+        self.last_me = None;
+        self.mi_est_cache = None;
+        self.last_meta_reg = None;
+        self.last_meta_me = None;
+        self.last_meta_mv = None;
+        self.spatial.last_model = None;
+    }
+
     pub(super) fn exec_sem(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         self.exec_sem_with_svy(rest, false, None, None, None, None, None, quiet)
     }
@@ -308,6 +335,9 @@ impl Interpreter {
             }
         }
         if spec.is_replay {
+            if !matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "sem") {
+                return Err(rc_err(301, "last estimates not found"));
+            }
             let fit = self
                 .last_sem
                 .clone()
@@ -366,10 +396,8 @@ impl Interpreter {
             svy_design.as_ref(),
         )?;
         self.store_sem_eclass(&fit);
+        self.clear_other_estimators_for_sem(true, false);
         self.last_sem = Some(fit.clone());
-        self.last_gsem = None;
-        self.last_fmm = None;
-        self.spatial.last_model = None;
         let rtab = build_sem_r_table(&fit, &spec);
         self.r_matrices.insert("table".to_string(), rtab);
         if !quiet {
@@ -713,6 +741,11 @@ impl Interpreter {
             }
         }
         if spec.is_replay {
+            if !matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "gsem")
+                || self.e_results.contains_key("cmd2")
+            {
+                return Err(rc_err(301, "last estimates not found"));
+            }
             let fit = self
                 .last_gsem
                 .clone()
@@ -771,10 +804,8 @@ impl Interpreter {
             &raw_cns,
         )?;
         self.store_gsem_eclass(&fit);
+        self.clear_other_estimators_for_sem(false, true);
         self.last_gsem = Some(fit.clone());
-        self.last_sem = None;
-        self.last_fmm = None;
-        self.spatial.last_model = None;
         let rtab = build_gsem_r_table(&fit, &spec);
         self.r_matrices.insert("table".to_string(), rtab);
         if !quiet {
@@ -924,10 +955,19 @@ impl Interpreter {
     }
 
     pub(super) fn exec_sem_predict(&mut self, rest: &str) -> Result<(), String> {
+        if !matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "sem") {
+            return Err(rc_err(301, "last estimates not found"));
+        }
         let fit = self
             .last_sem
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        if fit.is_ssd {
+            return Err(rc_err(
+                459,
+                "predict not allowed after sem on summary statistics data",
+            ));
+        }
         let ds = self
             .dataset
             .as_ref()
@@ -974,10 +1014,19 @@ impl Interpreter {
     }
 
     pub(super) fn exec_sem_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if !matches!(self.e_results.get("cmd"), Some(Cell::String(s)) if s == "sem") {
+            return Err(rc_err(301, "last estimates not found"));
+        }
         let fit = self
             .last_sem
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        if fit.is_ssd {
+            return Err(rc_err(
+                459,
+                "margins not allowed after sem on summary statistics data",
+            ));
+        }
         let ds = self
             .dataset
             .as_ref()
@@ -1627,6 +1676,9 @@ impl Interpreter {
             in_factor && !in_cont
         };
         let base_grid: Vec<(String, Vec<(String, f64)>)> = if let Some(ref fv) = main_var {
+            if !fit.var_data.contains_key(fv) {
+                return Err(rc_err(111, format!("variable {fv} not found in gsem model")));
+            }
             let mut vals = std::collections::BTreeSet::new();
             if let Some(col) = fit.var_data.get(fv) {
                 for (loc, &orig) in fit.sample_indices.iter().enumerate() {
