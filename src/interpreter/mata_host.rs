@@ -348,7 +348,8 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     fn chdir(&mut self, raw: &str) -> Result<(), String> {
         let p = self.interp.resolve_path(raw)?;
         if p.is_dir() {
-            self.interp.cwd = fs::canonicalize(&p).unwrap_or(p);
+            self.interp.cwd =
+                crate::interpreter::strip_windows_verbatim_prefix(fs::canonicalize(&p).unwrap_or(p));
             Ok(())
         } else {
             Err(crate::errors::rc_err(170, format!("unable to chdir to {}", p.display())))
@@ -390,6 +391,9 @@ impl<'a> crate::mata::Host for MataHost<'a> {
     fn uniform(&mut self) -> f64 {
         let bits = self.interp.rng_state.borrow_mut().next_u64();
         (bits >> 11) as f64 / ((1u64 << 53) as f64)
+    }
+    fn uniform_int(&mut self, lo: i64, hi: i64) -> Option<f64> {
+        self.interp.rng_state.borrow_mut().uniform_int(lo, hi)
     }
     fn rng_seed_get(&self) -> String {
         self.interp.rng_state.borrow().to_state_string()

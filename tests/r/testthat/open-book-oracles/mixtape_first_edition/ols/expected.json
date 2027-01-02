@@ -1,0 +1,39 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, ols",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "reg_tb": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": -0.04990881994793545,
+          "x": 5.556901644571306
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": -0.04990881994793545,
+            "Std. Error": 0.11890035064970754,
+            "t value": -0.4197533453452285,
+            "Pr(>|t|)": 0.6746746698203752
+          },
+          "x": {
+            "Estimate": 5.556901644571306,
+            "Std. Error": 0.11745252046494616,
+            "t value": 47.31189779984135,
+            "Pr(>|t|)": 0
+          }
+        },
+        "r.squared": 0.1829306663947706,
+        "adj.r.squared": 0.18284894311675448,
+        "sigma": 11.889787163963414,
+        "nobs": 10000,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": -0.04990881994793545,
+          "x": 5.556901644571306
+        }
+      }
+    }
+  }
+}

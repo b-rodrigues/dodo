@@ -60,6 +60,31 @@ impl Mt64 {
         x
     }
 
+    /// Stata 19 `runiformint(lo, hi)` using top-bits rejection sampling on MT19937-64.
+    pub fn uniform_int(&mut self, lo: i64, hi: i64) -> Option<f64> {
+        if hi < lo {
+            return None;
+        }
+        let span = (hi as i128 - lo as i128 + 1) as u128;
+        if span == 1 {
+            return Some(lo as f64);
+        }
+        if span <= u64::MAX as u128 {
+            let span_u64 = span as u64;
+            let bits = 64 - (span_u64 - 1).leading_zeros();
+            let shift = 64 - bits;
+            loop {
+                let x = self.next_u64() >> shift;
+                if x < span_u64 {
+                    return Some((lo as i128 + x as i128) as f64);
+                }
+            }
+        }
+        let u = (self.next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+        let v = (lo as f64 + (u * (span as f64)).floor()).min(hi as f64);
+        Some(v)
+    }
+
     /// Serialize full MT19937-64 state for `rseed()` / `c(rngstate)`.
     pub fn to_state_string(&self) -> String {
         let mut s = format!("XMT64:{}:", self.idx);

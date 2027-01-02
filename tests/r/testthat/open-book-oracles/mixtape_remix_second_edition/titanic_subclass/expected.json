@@ -1,0 +1,28 @@
+{
+  "source": "Causal Inference: The Remix, second edition, titanic_subclass",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "numeric_objects": {
+      "ate": [
+        0.1959842516862476
+      ],
+      "att": [
+        0.23754208994237605
+      ],
+      "atu": [
+        0.1887847327985921
+      ],
+      "n_control": [
+        1876
+      ],
+      "n_total": [
+        2201
+      ],
+      "n_treated": [
+        325
+      ]
+    }
+  }
+}

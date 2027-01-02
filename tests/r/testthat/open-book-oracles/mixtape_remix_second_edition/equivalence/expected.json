@@ -1,0 +1,25 @@
+{
+  "source": "Causal Inference: The Remix, second edition, equivalence",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 1.2518458976999092,
+          "post::1": -0.05539814157775513,
+          "treat::1": 0.5342235691996926,
+          "post:treat": 0.06823586661493763
+        },
+        "nobs": 462
+      }
+    },
+    "numeric_objects": {
+      "did": [
+        0.06823586661493763
+      ]
+    }
+  }
+}

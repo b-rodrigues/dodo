@@ -1258,6 +1258,7 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
         self.e_sample = Some(res.sample_mask.clone());
         self.last_regression = Some(reg);
+        self.last_me = None;
         self.last_fmm = Some(res.clone());
     }
 
@@ -1376,6 +1377,7 @@ impl Interpreter {
         self.se_coefs = Some(se_map);
         self.e_sample = Some(res.sample_mask.clone());
         self.last_regression = Some(reg);
+        self.last_me = None;
         self.last_fmm = None;
     }
 

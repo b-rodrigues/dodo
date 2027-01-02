@@ -62,18 +62,30 @@
             flexmix
             geigen
             glmnet
+            glmmTMB
             haven
             jsonlite
+            lme4
+            lmerTest
             maxLik
+            meta
+            metafor
             mice
             mirt
+            mixmeta
             mlogit
             mvtnorm
+            nlme
             numDeriv
+            ordinal
+            pbkrtest
             pscl
+            psychmeta
             quadprog
             sampleSelection
             sandwich
+            statmod
+            survival
             testthat
             tidyr
             truncreg

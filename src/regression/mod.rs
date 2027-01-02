@@ -33,7 +33,7 @@ pub enum VceMode {
     Cluster(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ModelKind {
     Ols,
     Areg,
@@ -96,7 +96,7 @@ impl DesignTerm {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FittedRegression {
     pub kind: ModelKind,
     pub depvar_col: usize,
@@ -130,6 +130,7 @@ pub struct FittedRegression {
     pub offset_is_log: bool,
     pub categories: Vec<f64>,
     pub base_outcome: Option<f64>,
+    #[serde(skip)]
     pub extra_e: HashMap<String, Cell>,
 }
 
@@ -347,7 +348,14 @@ impl FittedRegression {
                 map.insert("mss".to_string(), Cell::Number(self.mss));
                 map.insert("rss".to_string(), Cell::Number(self.rss));
                 map.insert("r2".to_string(), Cell::Number(self.r2));
-                map.insert("r2_a".to_string(), Cell::Number(self.r2_a));
+                map.insert(
+                    "r2_a".to_string(),
+                    if self.r2_a.is_finite() {
+                        Cell::Number(self.r2_a)
+                    } else {
+                        Cell::Missing
+                    },
+                );
                 map.insert("rmse".to_string(), Cell::Number(self.rmse));
                 if let Some(f) = self.f_stat {
                     map.insert("F".to_string(), Cell::Number(f));
@@ -486,9 +494,19 @@ impl FittedRegression {
     }
 
     pub fn coef_map(&self) -> HashMap<String, f64> {
+        let names = self.param_names();
+        let first_eq = names.iter().find_map(|n| {
+            let (eq, _) = n.split_once(':')?;
+            (!eq.is_empty() && !eq.starts_with('/')).then(|| eq.to_string())
+        });
         let mut map = HashMap::new();
-        for (idx, name) in self.param_names().into_iter().enumerate() {
+        for (idx, name) in names.into_iter().enumerate() {
             if let Some(&val) = self.coefs.get(idx) {
+                if let (Some(feq), Some((eq, bare))) = (&first_eq, name.split_once(':')) {
+                    if eq == feq {
+                        map.entry(bare.to_string()).or_insert(val);
+                    }
+                }
                 map.insert(name, val);
             }
         }
@@ -496,9 +514,19 @@ impl FittedRegression {
     }
 
     pub fn se_map(&self) -> HashMap<String, f64> {
+        let names = self.param_names();
+        let first_eq = names.iter().find_map(|n| {
+            let (eq, _) = n.split_once(':')?;
+            (!eq.is_empty() && !eq.starts_with('/')).then(|| eq.to_string())
+        });
         let mut map = HashMap::new();
-        for (idx, name) in self.param_names().into_iter().enumerate() {
+        for (idx, name) in names.into_iter().enumerate() {
             if let Some(&val) = self.ses.get(idx) {
+                if let (Some(feq), Some((eq, bare))) = (&first_eq, name.split_once(':')) {
+                    if eq == feq {
+                        map.entry(bare.to_string()).or_insert(val);
+                    }
+                }
                 map.insert(name, val);
             }
         }

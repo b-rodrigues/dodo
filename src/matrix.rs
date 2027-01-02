@@ -43,7 +43,7 @@ pub fn mat_f64_to_cell(x: f64) -> Cell {
     Cell::Missing
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StataMatrix {
     pub rows: usize,
     pub cols: usize,
@@ -94,6 +94,19 @@ impl StataMatrix {
             m.set(i, i, 1.0);
         }
         m
+    }
+
+    pub fn from_vec_row(data: Vec<f64>, col_eqs: Vec<String>, col_names: Vec<String>) -> Self {
+        let k = data.len();
+        Self {
+            rows: 1,
+            cols: k,
+            data,
+            row_names: vec!["y1".to_string()],
+            row_eqs: vec![String::new()],
+            col_names,
+            col_eqs,
+        }
     }
 
     pub fn from_regression_b(reg: &FittedRegression) -> Self {
@@ -304,6 +317,9 @@ impl StataMatrix {
     }
 
     pub fn diag(&self) -> Result<Self, String> {
+        if self.rows == 0 || self.cols == 0 {
+            return Err("diag() requires a non-empty row or column vector".to_string());
+        }
         if self.rows != 1 && self.cols != 1 {
             return Err("diag() requires a row or column vector".to_string());
         }

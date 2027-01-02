@@ -1,0 +1,27 @@
+{
+  "source": "Adkins and Hill, Using Stata for Principles of Econometrics, 3rd edition, companion chap02.do",
+  "command": "regress food_exp income",
+  "oracle": "independent OLS computed in Python from food.dta; not Stata output",
+  "results": {
+    "N": 40,
+    "r2": 0.3850022234808774,
+    "r2_a": 0.36881807146721624,
+    "rmse": 89.5170041283277,
+    "F": 23.788841278548002,
+    "df_r": 38,
+    "rss": 304505.17306821945,
+    "mss": 190626.97975307005,
+    "coefficients": {
+      "_cons": {
+        "coef": 83.41600704183021,
+        "se": 43.41016231061841,
+        "t": 1.9215778656839095
+      },
+      "income": {
+        "coef": 10.209642625791867,
+        "se": 2.093263477739676,
+        "t": 4.877380575529043
+      }
+    }
+  }
+}

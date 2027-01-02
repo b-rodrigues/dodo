@@ -2,6 +2,29 @@ use super::*;
 use crate::output::println;
 
 
+pub(crate) fn strip_windows_verbatim_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(..4).is_some_and(|p| p.eq_ignore_ascii_case(br"UNC\")) {
+            return std::borrow::Cow::Owned(format!(r"\\{}", &rest[4..]));
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return std::borrow::Cow::Borrowed(rest);
+        }
+    }
+    std::borrow::Cow::Borrowed(s)
+}
+
+pub(crate) fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(s) = path.to_str() else {
+        return path;
+    };
+    match strip_windows_verbatim_str(s) {
+        std::borrow::Cow::Borrowed(stripped) if stripped.len() == s.len() => path,
+        stripped => PathBuf::from(stripped.into_owned()),
+    }
+}
+
 pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String> {
     use std::path::Component;
     let mut lex = PathBuf::new();
@@ -37,7 +60,7 @@ pub(super) fn normalize_and_canonicalize(path: &Path) -> Result<PathBuf, String>
     for part in tail.into_iter().rev() {
         resolved.push(part);
     }
-    Ok(resolved)
+    Ok(strip_windows_verbatim_prefix(resolved))
 }
 
 fn brace_delta_mata(line: &str) -> i32 {
@@ -69,7 +92,7 @@ fn brace_delta_mata(line: &str) -> i32 {
 pub(super) fn strip_if_prefix(s: &str) -> Option<&str> {
     let t = s.trim_start();
     if let Some(rest) = t.strip_prefix("if") {
-        if rest.starts_with('(') {
+        if rest.starts_with(['(', '!', '~']) {
             return Some(rest);
         }
         if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
@@ -689,6 +712,49 @@ fn parse_statements_inner(
                 continue;
             }
         }
+        // Single-line prefixed `if`, e.g. `qui if _rc levels ...` or `cap noi if x==1 di "hi"`.
+        if !line.ends_with('{') {
+            if let Some((capture, quiet, inner_line)) = strip_prefix_before_block(&line) {
+                if strip_if_prefix(&inner_line).is_some() {
+                    if let Some((cond, cmd)) = split_single_line_if(&inner_line) {
+                        *index += 1;
+                        let else_body = parse_else_chain(lines, index, depth + 1)?;
+                        let mut inner = Stmt::Command(cmd);
+                        let mut stack = vec![cond];
+                        while let Stmt::Command(ref c) = inner {
+                            if strip_if_prefix(c).is_some()
+                                && split_single_line_if(c).is_some()
+                            {
+                                let (c2, cmd2) = split_single_line_if(c).unwrap();
+                                stack.push(c2);
+                                inner = Stmt::Command(cmd2);
+                            } else {
+                                break;
+                            }
+                        }
+                        let mut cur = inner;
+                        while let Some(c_cond) = stack.pop() {
+                            let eb = if stack.is_empty() {
+                                else_body.clone()
+                            } else {
+                                Vec::new()
+                            };
+                            cur = Stmt::If {
+                                condition: c_cond,
+                                then_body: vec![cur],
+                                else_body: eb,
+                            };
+                        }
+                        statements.push(Stmt::PrefixBlock {
+                            capture,
+                            quiet,
+                            body: vec![cur],
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
         if let Some(after_else) = line.strip_prefix("else").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim_start) {
             if strip_if_prefix(after_else).is_some() && line.ends_with('{') {
                 let nested_line = after_else.to_string();
@@ -744,8 +810,12 @@ pub(super) fn parse_else_chain(
     index: &mut usize,
     depth: usize,
 ) -> Result<Vec<Stmt>, String> {
+    let is_blank_or_comment = |l: &str| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with('*') || t.starts_with("//")
+    };
     let mut scan = *index;
-    while scan < lines.len() && lines[scan].trim().is_empty() {
+    while scan < lines.len() && is_blank_or_comment(&lines[scan]) {
         scan += 1;
     }
     if scan >= lines.len() {
@@ -788,7 +858,7 @@ pub(super) fn parse_else_chain(
         // Bare `else` followed by a command or `{` block on the next non-empty line
         // (e.g. `if cond /// \n cmd1 \n else \n cmd2`).
         let mut scan2 = scan + 1;
-        while scan2 < lines.len() && lines[scan2].trim().is_empty() {
+        while scan2 < lines.len() && is_blank_or_comment(&lines[scan2]) {
             scan2 += 1;
         }
         if scan2 >= lines.len() {
@@ -1305,7 +1375,7 @@ pub(super) fn compute_grouping(dataset: &Dataset, key_columns: &[usize], sort_ke
     }
 }
 
-pub(super) fn expand_grouped_ts_tokens(tokens: &[String]) -> Result<Vec<String>, String> {
+pub(in crate::interpreter) fn expand_grouped_ts_tokens(tokens: &[String]) -> Result<Vec<String>, String> {
     // First rejoin tokens that were split inside `OP(numlist).(v1 v2 ...)`
     let mut joined: Vec<String> = Vec::new();
     let mut i = 0;
@@ -1410,6 +1480,38 @@ pub(super) fn expand_varlist_columns(dataset: &Dataset, text: &str) -> Result<Ve
     Ok(columns)
 }
 
+pub(super) fn expand_varlist_columns_allow_dups(
+    dataset: &Dataset,
+    text: &str,
+) -> Result<Vec<usize>, String> {
+    let mut columns = Vec::new();
+    for name in split_names(text) {
+        if name == "_all" || name == "*" {
+            columns.extend(0..dataset.variables.len());
+        } else if let Some((start_name, end_name)) = name.split_once('-') {
+            if !start_name.is_empty() && !end_name.is_empty() && !end_name.contains('-') {
+                let start_idx = dataset.column_index(start_name)?;
+                let end_idx = dataset.column_index(end_name)?;
+                if start_idx > end_idx {
+                    return Err(format!("variables out of order in varlist range: {name}"));
+                }
+                columns.extend(start_idx..=end_idx);
+            } else {
+                columns.push(dataset.column_index(&name)?);
+            }
+        } else if name.contains('*') || name.contains('?') {
+            for (index, variable) in dataset.variables.iter().enumerate() {
+                if wildcard_match(&name, &variable.name) {
+                    columns.push(index);
+                }
+            }
+        } else {
+            columns.push(dataset.column_index(&name)?);
+        }
+    }
+    Ok(columns)
+}
+
 #[derive(Default)]
 pub(super) struct EgenOptions {
     pub(super) by: Option<String>,
@@ -1427,6 +1529,7 @@ pub(super) struct EgenOptions {
     pub(super) group: Option<usize>,
     pub(super) mean: Option<f64>,
     pub(super) std: Option<f64>,
+    pub(super) p: Option<f64>,
 }
 
 pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
@@ -1471,6 +1574,15 @@ pub(super) fn parse_egen_options(text: &str) -> Result<EgenOptions, String> {
                 return Err(rc_err(198, format!("egen std({inner}) must be positive")));
             }
             opts.std = Some(s);
+        } else if let Some(inner) = parse_paren_option(&tok, &["p"]) {
+            let pv = inner
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| rc_err(198, format!("invalid egen p({inner})")))?;
+            if !(pv > 0.0 && pv < 100.0) {
+                return Err(rc_err(198, format!("egen p({inner}) must be strictly between 0 and 100")));
+            }
+            opts.p = Some(pv);
         } else if let Some(inner) = parse_paren_option(&tok, &["lname"]) {
             opts.label = true;
             opts.lname = Some(inner.trim().to_string());
@@ -1718,8 +1830,7 @@ fn parse_numlist_mode(
         }
     }
     let mut values = Vec::new();
-    for token in norm.split_whitespace() {
-        let token = token.trim_matches(',');
+    for token in norm.split(|c: char| c.is_whitespace() || c == ',') {
         if token.is_empty() {
             continue;
         }
@@ -1980,7 +2091,7 @@ pub(super) fn split_syntax_comma(text: &str) -> (&str, &str) {
     (text, "")
 }
 
-pub(super) fn split_comma(text: &str) -> (&str, &str) {
+pub(crate) fn split_comma(text: &str) -> (&str, &str) {
     let bytes = text.as_bytes();
     let mut in_string = false;
     let mut comp_depth = 0usize;
@@ -2193,16 +2304,21 @@ pub(super) fn parse_postfile_varlist(spec: &str) -> Result<Vec<VariableMeta>, St
 }
 
 pub(super) fn build_r_table(fitted: &FittedRegression) -> StataMatrix {
+    build_r_table_with_level(fitted, 95.0)
+}
+
+pub(super) fn build_r_table_with_level(fitted: &FittedRegression, level: f64) -> StataMatrix {
     let col_names = fitted.param_names();
     let k = col_names.len();
     let use_t = matches!(
         fitted.kind,
         ModelKind::Ols | ModelKind::Areg | ModelKind::IvRegress | ModelKind::Rreg | ModelKind::Qreg
     ) && fitted.df_r > 0;
+    let alpha = 1.0 - level / 100.0;
     let crit = if use_t {
-        t_inv_two_sided(0.05, fitted.df_r as f64)
+        t_inv_two_sided(alpha, fitted.df_r as f64)
     } else {
-        normal_inv_cdf(0.975)
+        normal_inv_cdf(1.0 - alpha / 2.0)
     };
     let mut data = vec![f64::NAN; 6 * k];
     for j in 0..k {
@@ -2534,7 +2650,7 @@ pub(super) fn parse_replace(rest: &str) -> Result<(String, String, Qualifiers), 
     Ok((name.to_string(), expression, qualifiers))
 }
 
-pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), String> {
+pub(crate) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), String> {
     let bytes = text.as_bytes();
     let mut words: Vec<(usize, usize)> = Vec::new();
     let mut in_string = false;
@@ -2586,12 +2702,14 @@ pub(super) fn split_qualifiers(text: &str) -> Result<(String, Qualifiers), Strin
                     break;
                 }
             }
-            let followed_ok = index == bytes.len() || bytes[index].is_ascii_whitespace();
-            if followed_ok {
-                let word = &text[start..index];
-                if word.eq_ignore_ascii_case("if") || word.eq_ignore_ascii_case("in") {
-                    words.push((start, index));
-                }
+            let word = &text[start..index];
+            // Stata keywords `if` and `in` are strictly lowercase; Stata also accepts
+            // `if(cond)`, `if!(cond)` and `if~(cond)` with no space after `if`.
+            let followed_ok = index == bytes.len()
+                || bytes[index].is_ascii_whitespace()
+                || (matches!(bytes[index], b'(' | b'!' | b'~') && word == "if");
+            if followed_ok && (word == "if" || word == "in") {
+                words.push((start, index));
             }
             continue;
         }
@@ -3746,7 +3864,12 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
     let normalized = if let Some(rest) = cleaned.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let eq = rest[..close].trim();
-            let var = rest[close + 1..].trim().trim_start_matches(':').trim();
+            let raw_var = rest[close + 1..].trim().trim_start_matches(':').trim();
+            let var = raw_var
+                .strip_prefix("_b[")
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(raw_var)
+                .trim();
             if !eq.is_empty() && !var.is_empty() {
                 Some(format!("{eq}:{var}"))
             } else {
@@ -3792,6 +3915,14 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
                         if !num.is_empty() && num.parse::<f64>().is_ok() {
                             return format!("{num}.{}", v.to_ascii_lowercase());
                         }
+                    }
+                    // Normalize `l1.` <-> `l.`, `d1.` <-> `d.`, `f1.` <-> `f.`, `s1.` <-> `s.`.
+                    match ol.as_str() {
+                        "l1" => return format!("l.{}", v.to_ascii_lowercase()),
+                        "d1" => return format!("d.{}", v.to_ascii_lowercase()),
+                        "f1" => return format!("f.{}", v.to_ascii_lowercase()),
+                        "s1" => return format!("s.{}", v.to_ascii_lowercase()),
+                        _ => {}
                     }
                 }
                 p.to_ascii_lowercase()
@@ -3845,22 +3976,24 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
             return Ok(pos);
         }
     }
-    // For multi-equation models (e.g. ERM), allow unqualified references to equation #1.
+    // If no equation was specified (`1.cc`, `1.cc#1.tv`, `1.south`), match against the
+    // bare term name within the first equation (e.g., `thk:1.cc`, `union:1.south`, ERM eq #1).
     if !target.contains(':') {
-        if let Some(first_eq) = param_names
-            .first()
-            .and_then(|p| p.split_once(':').map(|(e, _)| e))
-        {
-            let q_target = format!("{first_eq}:{target}");
-            let q_canon = canon_factor(&q_target);
+        let first_eq = param_names.iter().find_map(|p| {
+            let (eq, _) = p.split_once(':')?;
+            (!eq.is_empty() && !eq.starts_with('/')).then(|| eq.to_string())
+        });
+        if let Some(feq) = first_eq {
+            let t_eq = format!("{feq}:{target}");
+            let t_eq_canon = canon_factor(&t_eq);
             if let Some(pos) = param_names
                 .iter()
-                .position(|p| p.eq_ignore_ascii_case(&q_target) || canon_factor(p) == q_canon)
+                .position(|p| p.eq_ignore_ascii_case(&t_eq) || canon_factor(p) == t_eq_canon)
             {
                 return Ok(pos);
             }
             if target.contains('#') {
-                let eq_lc = first_eq.to_ascii_lowercase();
+                let eq_lc = feq.to_ascii_lowercase();
                 let norm_parts = |s: &str| -> Vec<String> {
                     let mut v: Vec<String> = canon_factor(s)
                         .split('#')
@@ -3979,7 +4112,9 @@ fn split_top_level_mul_div(expr: &str) -> Vec<(char, String)> {
             }
             '*' | '/' if bdepth == 0 && pdepth == 0 => {
                 let t = cur.trim();
-                if !t.is_empty() {
+                if ch == '/' && t.is_empty() {
+                    cur.push(ch);
+                } else if !t.is_empty() {
                     parts.push((op, t.to_string()));
                     cur.clear();
                     op = ch;
@@ -4517,7 +4652,7 @@ pub(super) fn split_quoted_tokens(text: &str) -> Vec<String> {
     tokens
 }
 
-pub(super) fn split_option_tokens(options: &str) -> Vec<String> {
+pub(crate) fn split_option_tokens(options: &str) -> Vec<String> {
     let chars: Vec<char> = options.chars().collect();
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -4592,7 +4727,7 @@ pub(super) fn split_option_tokens(options: &str) -> Vec<String> {
     merged
 }
 
-pub(super) fn parse_paren_option(option: &str, allowed_names: &[&str]) -> Option<String> {
+pub(crate) fn parse_paren_option(option: &str, allowed_names: &[&str]) -> Option<String> {
     let open = option.find('(')?;
     if !option.ends_with(')') {
         return None;
@@ -5278,7 +5413,30 @@ pub(super) fn format_stata_number(value: f64) -> String {
     }
 }
 
+pub(super) fn canonical_xt_summary_cmd(cmd: &str) -> Option<&'static str> {
+    if cmd == "xtsum" || (cmd.len() >= 4 && "xtsummarize".starts_with(cmd)) {
+        Some("xtsum")
+    } else if cmd == "xttab" || (cmd.len() >= 4 && "xttabulate".starts_with(cmd)) {
+        Some("xttab")
+    } else if cmd.len() >= 4 && "xttrans".starts_with(cmd) {
+        Some("xttrans")
+    } else if cmd.len() >= 4 && "xtdata".starts_with(cmd) {
+        Some("xtdata")
+    } else if cmd.len() >= 4 && "xtline".starts_with(cmd) {
+        Some("xtline")
+    } else if cmd.len() >= 5 && "xtdescribe".starts_with(cmd) {
+        Some("xtdescribe")
+    } else if cmd.len() >= 5 && "quadchk".starts_with(cmd) {
+        Some("quadchk")
+    } else {
+        None
+    }
+}
+
 pub(super) fn is_builtin_command(cmd: &str) -> bool {
+    if canonical_xt_summary_cmd(cmd).is_some() {
+        return true;
+    }
     matches!(
         cmd,
         "append"
@@ -5467,6 +5625,35 @@ pub(super) fn is_builtin_command(cmd: &str) -> bool {
             | "adopath"
             | "xtile"
             | "xtreg"
+            | "xttest0"
+            | "xtregar"
+            | "xtgls"
+            | "xtpcse"
+            | "xtrc"
+            | "xtivreg"
+            | "xthtaylor"
+            | "xtfrontier"
+            | "xtunitroot"
+            | "xtcointtest"
+            | "xtabond"
+            | "xtdpd"
+            | "xtdpdsys"
+            | "xtvar"
+            | "xtvarsoc"
+            | "xtprobit"
+            | "xtologit"
+            | "xtoprobit"
+            | "xtmlogit"
+            | "xtnbreg"
+            | "xttobit"
+            | "xtintreg"
+            | "xtstreg"
+            | "xtheckman"
+            | "stcurve"
+            | "varwle"
+            | "vargranger"
+            | "varstable"
+            | "irf"
             | "factor"
             | "alpha"
             | "varsoc"

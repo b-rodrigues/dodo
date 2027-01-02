@@ -1,0 +1,32 @@
+{
+  "source": "Christopher F. Baum, An Introduction to Stata Programming, 2nd edition, companion chapter5.do",
+  "command": "regress deaths duration troop",
+  "oracle": "independent OLS computed in Python from un.dta, dropping missing values; not Stata output",
+  "results": {
+    "N": 42,
+    "r2": 0.6296052472842495,
+    "r2_a": 0.6106106445808777,
+    "rmse": 39.48897720443585,
+    "F": 33.14653415585709,
+    "df_r": 39,
+    "rss": 60815.79350544571,
+    "mss": 103376.03982788761,
+    "coefficients": {
+      "_cons": {
+        "coef": -6.5560927163605855,
+        "se": 8.179624299681727,
+        "t": -0.8015151400799284
+      },
+      "duration": {
+        "coef": 0.13780304251589529,
+        "se": 0.04059771116573969,
+        "t": 3.3943549663013255
+      },
+      "troop": {
+        "coef": 0.005916607148041597,
+        "se": 0.0007647557725797485,
+        "t": 7.736596911302968
+      }
+    }
+  }
+}

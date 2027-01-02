@@ -1,0 +1,31 @@
+{
+  "source": "Hernan and Robins, Causal Inference: What If, companion code, program_12_1",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "printed": [
+      "Call:\nlm(formula = wt82_71 ~ qsmk, data = nhefs.nmv)\n\nCoefficients:\n(Intercept)         qsmk  \n      1.984        2.541",
+      "1 \n4.525079",
+      "1 \n1.984498",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n  25.00   33.00   42.00   42.79   51.00   72.00",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n  40.82   59.19   68.49   70.30   79.38  151.73",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n   1.00   15.00   20.00   21.19   30.00   60.00",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n   1.00   15.00   23.00   24.09   32.00   64.00",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n  25.00   35.00   46.00   46.17   56.00   74.00",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n  39.58   60.67   71.21   72.35   81.08  136.98",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n    1.0    10.0    20.0    18.6    25.0    80.0",
+      "Min. 1st Qu.  Median    Mean 3rd Qu.    Max. \n   1.00   15.00   26.00   26.03   35.00   60.00",
+      "0   1\n  0 542 621\n  1 220 183",
+      "0         1\n  0 0.4660361 0.5339639\n  1 0.5459057 0.4540943",
+      "0   1\n  0 993 170\n  1 367  36",
+      "0          1\n  0 0.85382631 0.14617369\n  1 0.91066998 0.08933002",
+      "1   2   3   4   5\n  0 210 266 480  92 115\n  1  81  74 157  29  62",
+      "1          2          3          4          5\n  0 0.18056750 0.22871883 0.41272571 0.07910576 0.09888220\n  1 0.20099256 0.18362283 0.38957816 0.07196030 0.15384615",
+      "0   1   2\n  0 237 485 441\n  1  63 176 164",
+      "0         1         2\n  0 0.2037833 0.4170249 0.3791917\n  1 0.1563275 0.4367246 0.4069479",
+      "0   1   2\n  0 532 527 104\n  1 170 188  45",
+      "0         1         2\n  0 0.4574377 0.4531384 0.0894239\n  1 0.4218362 0.4665012 0.1116625"
+    ]
+  }
+}

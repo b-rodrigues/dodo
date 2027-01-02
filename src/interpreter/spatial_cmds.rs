@@ -2,7 +2,7 @@
 //! Clean-room implementation based on the Stata 19 Spatial Reference Manual.
 
 use super::*;
-use crate::output::{print, println};
+use crate::output::println;
 use dta::stata::dta::characteristic::CharacteristicTarget;
 use std::collections::{HashMap, HashSet};
 
@@ -17,6 +17,7 @@ pub(super) struct SpatialMatrix {
 }
 
 #[derive(Debug, Clone, Default)]
+#[allow(dead_code)]
 pub(super) struct SpatialModel {
     pub kind: String, // spregress / spivregress / spxtregress
     pub estimator: String, // gs2sls / ml / re / fe
@@ -57,6 +58,7 @@ pub(super) struct SpatialModel {
 }
 
 #[derive(Debug, Default)]
+#[allow(dead_code)]
 pub(super) struct SpatialState {
     pub mats: HashMap<String, SpatialMatrix>,
     pub order: Vec<String>,
@@ -95,25 +97,6 @@ pub(super) fn sp_mat_vec(a: &[Vec<f64>], x: &[f64]) -> Vec<f64> {
 
 pub(super) fn sp_dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-pub(super) fn sp_transpose(a: &[Vec<f64>]) -> Vec<Vec<f64>> {
-    if a.is_empty() { return Vec::new(); }
-    let r = a.len();
-    let c = a[0].len();
-    let mut out = vec![vec![0.0; r]; c];
-    for i in 0..r {
-        for j in 0..c {
-            out[j][i] = a[i][j];
-        }
-    }
-    out
-}
-
-pub(super) fn sp_identity(n: usize) -> Vec<Vec<f64>> {
-    let mut m = sp_zero(n);
-    for i in 0..n { m[i][i] = 1.0; }
-    m
 }
 
 pub(super) fn sp_inv(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
@@ -156,7 +139,7 @@ pub(super) fn sp_normalize_matrix(mat: &mut [Vec<f64>], mode: &str) {
             let max_row = mat.iter().map(|r| r.iter().map(|v| v.abs()).sum::<f64>()).fold(0.0_f64, f64::max);
             let mut max_col = 0.0_f64;
             for j in 0..n {
-                let s: f64 = (0..n).map(|i| mat[i][j].abs()).sum();
+                let s: f64 = mat.iter().take(n).map(|row| row[j].abs()).sum();
                 if s > max_col { max_col = s; }
             }
             let c = max_row.min(max_col);
@@ -281,6 +264,7 @@ fn sp_parse_qualifiers_after(main_and_opts: &str) -> Result<(String, Option<Stri
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 struct ShpPolygon {
     parts: Vec<Vec<(f64, f64)>>,
     bbox: (f64, f64, f64, f64),
@@ -574,7 +558,7 @@ impl Interpreter {
                     let maxlen = vals.iter().map(|c| match c {
                         Cell::String(s) => s.len(),
                         _ => 0,
-                    }).max().unwrap_or(0).max(1).min(2045);
+                    }).max().unwrap_or(0).clamp(1, 2045);
                     (VariableType::FixedString(maxlen as u16), format!("%{}s", maxlen))
                 }
                 _ => {
@@ -624,7 +608,6 @@ impl Interpreter {
             let mut parts: Vec<&Vec<(f64, f64)>> = poly.parts.iter().collect();
             if parts.is_empty() {
                 shp_rows.push(vec![Cell::Number(id), Cell::Missing, Cell::Missing, Cell::String(String::new()), Cell::Number(order as f64)]);
-                order += 1;
             } else {
                 for ring in parts.drain(..) {
                     shp_rows.push(vec![Cell::Number(id), Cell::Missing, Cell::Missing, Cell::String(String::new()), Cell::Number(order as f64)]);
@@ -636,12 +619,12 @@ impl Interpreter {
                 }
             }
         }
-        let mut shp_ds = Dataset {
+        let shp_ds = Dataset {
             release: data_release,
             byte_order: data_byte_order,
             dataset_label: String::new(),
             timestamp: None,
-            variables: shp_vars.drain(..).collect(),
+            variables: std::mem::take(&mut shp_vars),
             rows: shp_rows,
             value_labels: Vec::new(),
             characteristics: Vec::new(),
@@ -658,12 +641,16 @@ impl Interpreter {
     }
 }
 
-fn shapefile_geoms(path: &Path) -> Result<HashMap<i64, Vec<Vec<(i64, i64)>>>, String> {
+type IntPoint = (i64, i64);
+type ShpRingsMap = HashMap<i64, Vec<Vec<IntPoint>>>;
+type SegMap = HashMap<(IntPoint, IntPoint), Vec<usize>>;
+
+fn shapefile_geoms(path: &Path) -> Result<ShpRingsMap, String> {
     let ds = Dataset::from_dta(path)?;
     let idcol = ds.column_index("_ID")?;
     let xcol = ds.column_index("_X")?;
     let ycol = ds.column_index("_Y")?;
-    let mut out: HashMap<i64, Vec<Vec<(i64, i64)>>> = HashMap::new();
+    let mut out: ShpRingsMap = HashMap::new();
     let mut cur_id: Option<i64> = None;
     let mut cur_ring: Vec<(i64, i64)> = Vec::new();
     for row in &ds.rows {
@@ -741,7 +728,7 @@ fn build_contiguity(
     }
     if rook {
         // Rebuild rook adjacency with proper segment keys.
-        let mut seg_map: HashMap<((i64, i64), (i64, i64)), Vec<usize>> = HashMap::new();
+        let mut seg_map: SegMap = HashMap::new();
         for (&id, rings) in geoms {
             let Some(&idx) = idx_of.get(&id) else { continue; };
             for ring in rings {
@@ -796,13 +783,7 @@ fn build_contiguity(
         for i in 0..n {
             for j in 0..n {
                 if i == j || adj[i][j] > 0.0 { continue; }
-                let mut found = false;
-                for k in 0..n {
-                    if adj[i][k] > 0.0 && adj[k][j] > 0.0 {
-                        found = true;
-                        break;
-                    }
-                }
+                let found = adj.iter().take(n).enumerate().any(|(k, row)| adj[i][k] > 0.0 && row[j] > 0.0);
                 if found { out[i][j] = w; }
             }
         }
@@ -892,6 +873,7 @@ impl Interpreter {
         }
     }
 
+    #[inline(never)]
     pub(super) fn exec_spset(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(rest);
         let main_trim = main.trim();
@@ -1154,6 +1136,7 @@ impl Interpreter {
     // spmatrix
     // -----------------------------------------------------------------------
 
+    #[inline(never)]
     pub(super) fn exec_spmatrix(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (sub, arg) = split_word(rest.trim());
         let sub = sub.to_ascii_lowercase();
@@ -1358,7 +1341,7 @@ impl Interpreter {
     }
 
     fn spmatrix_summarize(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
-        let name = arg.trim().split_whitespace().next().unwrap_or("").to_string();
+        let name = arg.split_whitespace().next().unwrap_or("").to_string();
         let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         let n = m.mat.len();
         let mut min = f64::INFINITY;
@@ -1468,7 +1451,7 @@ impl Interpreter {
     }
 
     fn spmatrix_export(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
-        let mut tokens = arg.trim().split_whitespace();
+        let mut tokens = arg.split_whitespace();
         let name = tokens.next().unwrap_or("").to_string();
         let using_kw = tokens.next().unwrap_or("");
         let filename = tokens.next().unwrap_or("");
@@ -1514,13 +1497,13 @@ impl Interpreter {
         let n: usize = lines.next().ok_or_else(|| rc_err(198, "invalid spmatrix export file"))?.trim().parse().map_err(|_| rc_err(198, "invalid matrix size"))?;
         let mut ids = Vec::with_capacity(n);
         let mut mat = vec![vec![0.0; n]; n];
-        for i in 0..n {
+        for row in mat.iter_mut().take(n) {
             let line = lines.next().ok_or_else(|| rc_err(198, "invalid spmatrix export file"))?;
             let toks: Vec<&str> = line.split_whitespace().collect();
             if toks.len() != n + 1 { return Err(rc_err(198, "invalid spmatrix export file row")); }
             ids.push(toks[0].parse::<f64>().map_err(|_| rc_err(198, "invalid ID in matrix file"))?);
-            for j in 0..n {
-                mat[i][j] = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid matrix value"))?;
+            for (j, cell) in row.iter_mut().enumerate().take(n) {
+                *cell = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid matrix value"))?;
             }
         }
         let sm = SpatialMatrix { name: name.clone(), ids, mat, kind: "custom".to_string(), norm: "none".to_string(), note: String::new() };
@@ -1580,12 +1563,14 @@ impl Interpreter {
         let n: usize = lines.next().unwrap_or("0").trim().parse().unwrap_or(0);
         let mut ids = Vec::with_capacity(n);
         let mut mat = vec![vec![0.0; n]; n];
-        for i in 0..n {
+        for row in mat.iter_mut().take(n) {
             let line = lines.next().ok_or_else(|| rc_err(198, "invalid matrix file"))?;
             let toks: Vec<&str> = line.split_whitespace().collect();
             if toks.len() != n + 1 { return Err(rc_err(198, "invalid matrix file")); }
             ids.push(toks[0].parse::<f64>().map_err(|_| rc_err(198, "invalid ID"))?);
-            for j in 0..n { mat[i][j] = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid value"))?; }
+            for (j, cell) in row.iter_mut().enumerate().take(n) {
+                *cell = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid value"))?;
+            }
         }
         let sm = SpatialMatrix { name: name.clone(), ids, mat, kind, norm, note: note.clone() };
         self.spatial.mats.insert(name.clone(), sm);
@@ -1619,10 +1604,10 @@ impl Interpreter {
         let ids = sp_ids_for_dataset(&ds, None)?;
         if ids.len() != n { return Err(rc_err(198, "data do not have one observation per spatial unit")); }
         let mut mat = vec![vec![0.0; n]; n];
-        for i in 0..n {
-            for j in 0..n {
+        for (i, row) in mat.iter_mut().enumerate().take(n) {
+            for (j, cell) in row.iter_mut().enumerate().take(n) {
                 let v = ds.rows[i][cols[j]].as_number().unwrap_or(f64::NAN);
-                mat[i][j] = if idist { if v == 0.0 || !v.is_finite() { 0.0 } else { 1.0 / v } } else if v.is_finite() { v } else { 0.0 };
+                *cell = if idist { if v == 0.0 || !v.is_finite() { 0.0 } else { 1.0 / v } } else if v.is_finite() { v } else { 0.0 };
             }
         }
         sp_normalize_matrix(&mut mat, &norm);
@@ -1644,7 +1629,7 @@ impl Interpreter {
         let name = lhs;
         let (body, opts2, quals) = sp_parse_qualifiers_after(&rhs)?;
         rhs = body.trim().to_string();
-        let optsv: Vec<String> = split_option_tokens(opts).into_iter().chain(split_option_tokens(&opts2.unwrap_or_default()).into_iter()).collect();
+        let optsv: Vec<String> = split_option_tokens(opts).into_iter().chain(split_option_tokens(&opts2.unwrap_or_default())).collect();
         let replace = optsv.iter().any(|o| o.eq_ignore_ascii_case("replace"));
         let mut norm = "spectral".to_string();
         for opt in optsv.iter() {
@@ -1712,7 +1697,7 @@ impl Interpreter {
         // Expect: matamatrix matavec = spmatname
         let eqpos = main.find('=').ok_or_else(|| rc_err(198, "spmatrix matafromsp requires = spmatname"))?;
         let lhs: Vec<String> = main[..eqpos].split_whitespace().map(|s| s.to_string()).collect();
-        let name = main[eqpos + 1..].trim().split_whitespace().next().unwrap_or("").to_string();
+        let name = main[eqpos + 1..].split_whitespace().next().unwrap_or("").to_string();
         if lhs.len() < 2 || name.is_empty() { return Err(rc_err(198, "spmatrix matafromsp requires: matamatrix matavec = spmatname")); }
         let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         let n = m.mat.len();
@@ -1751,8 +1736,8 @@ impl Interpreter {
         let n = mat.r;
         if idsmat.d.len() != n { return Err(rc_err(3499, "ID vector must have one element per row")); }
         let mut matrix = vec![vec![0.0; n]; n];
-        for i in 0..n {
-            matrix[i].copy_from_slice(mat.row_vec(i));
+        for (i, row) in matrix.iter_mut().enumerate().take(n) {
+            row.copy_from_slice(mat.row_vec(i));
         }
         sp_normalize_matrix(&mut matrix, &norm);
         let sm = SpatialMatrix { name: name.clone(), ids: idsmat.d.clone(), mat: matrix, kind: "custom".to_string(), norm, note: String::new() };
@@ -1767,6 +1752,7 @@ impl Interpreter {
     // spgenerate
     // -----------------------------------------------------------------------
 
+    #[inline(never)]
     pub(super) fn exec_spgenerate(&mut self, rest: &str) -> Result<(), String> {
         let (main_part, _opts_part) = split_comma(rest);
         let (type_name, name, expression, qualifiers) = parse_assignment(main_part)?;
@@ -1803,9 +1789,9 @@ impl Interpreter {
             if let Some(idv) = id {
                 if let Some(i) = sm.ids.iter().position(|x| x.to_bits() == idv.to_bits()) {
                     let mut acc = 0.0;
-                    for j in 0..nmat {
-                        if sm.mat[i][j] != 0.0 && xvec[j].is_finite() {
-                            acc += sm.mat[i][j] * xvec[j];
+                    for (j, &xv) in xvec.iter().enumerate().take(nmat) {
+                        if sm.mat[i][j] != 0.0 && xv.is_finite() {
+                            acc += sm.mat[i][j] * xv;
                         }
                     }
                     out_vals.push(Cell::Number(acc));
@@ -1832,6 +1818,7 @@ impl Interpreter {
     // spdistance
     // -----------------------------------------------------------------------
 
+    #[inline(never)]
     pub(super) fn exec_spdistance(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let parts: Vec<String> = rest.split_whitespace().map(|s| s.to_string()).collect();
         if parts.len() < 2 {
@@ -1886,6 +1873,7 @@ impl Interpreter {
     // spbalance
     // -----------------------------------------------------------------------
 
+    #[inline(never)]
     pub(super) fn exec_spbalance(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (_, opts) = split_comma(rest);
         let do_balance = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("balance"));
@@ -1947,7 +1935,7 @@ impl Interpreter {
         if !quiet {
             println!("  balancing data ...");
             let list: Vec<String> = dropped_times.iter().map(|t| format!("{tv} == {}", sp_fmt_num(*t))).collect();
-            println!("    {} observations dropped.  Dropped were {}.  Data are now", ndrop, if list.len() == 1 { format!("{}", list[0].replace(&format!("{tv} == "), "")) } else { list.join(", ") });
+            println!("    {} observations dropped.  Dropped were {}.  Data are now", ndrop, if list.len() == 1 { list[0].replace(&format!("{tv} == "), "") } else { list.join(", ") });
             println!("    strongly balanced.");
         }
         Ok(())
@@ -1957,6 +1945,7 @@ impl Interpreter {
     // spcompress
     // -----------------------------------------------------------------------
 
+    #[inline(never)]
     pub(super) fn exec_spcompress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (_, opts) = split_comma(rest);
         let force = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("force"));
@@ -2002,6 +1991,7 @@ impl Interpreter {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 struct SWMatrix {
     ids: Vec<f64>,
     rows: Vec<Vec<(usize, f64)>>,
@@ -2093,7 +2083,7 @@ impl SpWOp {
     fn apply(&self, x: &[f64]) -> Vec<f64> {
         let n = self.row_pos.len();
         let mut out = vec![0.0; n];
-        for r in 0..n {
+        for (r, slot) in out.iter_mut().enumerate().take(n) {
             let g = self.row_group[r];
             let p = self.row_pos[r];
             let mut s = 0.0;
@@ -2105,7 +2095,7 @@ impl SpWOp {
                     }
                 }
             }
-            out[r] = s;
+            *slot = s;
         }
         out
     }
@@ -2113,10 +2103,9 @@ impl SpWOp {
     fn apply_transpose(&self, x: &[f64]) -> Vec<f64> {
         let n = self.row_pos.len();
         let mut out = vec![0.0; n];
-        for r in 0..n {
+        for (r, &val) in x.iter().enumerate().take(n) {
             let g = self.row_group[r];
             let p = self.row_pos[r];
-            let val = x[r];
             if !val.is_finite() || val == 0.0 { continue; }
             if let Some(rows) = self.sw.rows.get(p) {
                 for &(j, w) in rows {
@@ -2165,14 +2154,14 @@ impl SpWOp {
         for _ in 0..nvec {
             let v: Vec<f64> = (0..n).map(|_| if rng() & 1 == 0 { 1.0 } else { -1.0 }).collect();
             let mut cur = v.clone();
-            for k in 1..=kmax {
+            for tr in traces.iter_mut().take(kmax + 1).skip(1) {
                 cur = self.sw.matvec(&cur);
                 let t: f64 = v.iter().zip(cur.iter()).map(|(a, b)| a * b).sum::<f64>() / (n.max(1) as f64);
-                traces[k] += t;
+                *tr += t;
             }
         }
-        for k in 1..=kmax {
-            traces[k] = traces[k] / (nvec as f64) * (self.ngroups.max(1) as f64);
+        for tr in traces.iter_mut().take(kmax + 1).skip(1) {
+            *tr = *tr / (nvec as f64) * (self.ngroups.max(1) as f64);
         }
         traces[1] = 0.0;
         traces
@@ -2183,9 +2172,9 @@ fn sp_logdet_from_traces(beta: f64, traces: &[f64]) -> f64 {
     if beta == 0.0 { return 0.0; }
     let mut s = 0.0;
     let mut p = beta;
-    for k in 1..traces.len() {
+    for (k, &tr) in traces.iter().enumerate().skip(1) {
         if k > 1 { p *= beta; }
-        s -= p * traces[k] / (k as f64);
+        s -= p * tr / (k as f64);
     }
     s
 }
@@ -2283,11 +2272,6 @@ fn sp_valid_num(v: Option<f64>) -> f64 {
     }
 }
 
-fn sp_var_numeric(ds: &Dataset, name: &str) -> Result<Vec<f64>, String> {
-    let col = ds.column_index(name)?;
-    Ok(ds.rows.iter().map(|r| sp_valid_num(r[col].as_number())).collect())
-}
-
 fn sp_expand_factor_part(ds: &Dataset, part: &str, mask: &[bool]) -> Result<Vec<(String, Vec<f64>)>, String> {
     let p = part.trim();
     if p.is_empty() { return Err(rc_err(198, "empty factor variable")); }
@@ -2331,8 +2315,7 @@ fn sp_expand_factor_part(ds: &Dataset, part: &str, mask: &[bool]) -> Result<Vec<
     for lv in levels {
         if (lv - base_val).abs() == 0.0 { continue; }
         let mut colv = Vec::with_capacity(vals.len());
-        for r in 0..vals.len() {
-            let v = vals[r];
+        for &v in &vals {
             colv.push(if !v.is_finite() { f64::NAN } else if (v - lv).abs() == 0.0 { 1.0 } else { 0.0 });
         }
         out.push((format!("{}.{}", sp_fmt_num(lv), var), colv));
@@ -2373,8 +2356,8 @@ fn sp_design_columns(ds: &Dataset, tokens: &[String], mask: &[bool], group: Opti
             let m = chunks.len();
             for bits in 1usize..(1usize << m) {
                 let mut chosen = Vec::new();
-                for j in 0..m {
-                    if bits & (1 << j) != 0 { chosen.push(chunks[j].clone()); }
+                for (j, ch) in chunks.iter().enumerate().take(m) {
+                    if bits & (1 << j) != 0 { chosen.push(ch.clone()); }
                 }
                 expanded_tokens.push(chosen.join("#"));
             }
@@ -2582,8 +2565,8 @@ fn sp_weighted_traces(wop: &SpWOp) -> (f64, f64, f64) {
                 }
             }
         }
-        for i in 0..m {
-            a2[i][i] -= sw.col_norm2.get(i).copied().unwrap_or(0.0);
+        for (i, row) in a2.iter_mut().enumerate().take(m) {
+            row[i] -= sw.col_norm2.get(i).copied().unwrap_or(0.0);
         }
         let mut tr12 = 0.0;
         for (i, row) in sw.rows.iter().enumerate() {
@@ -2641,8 +2624,6 @@ fn sp_fit_gs2sls(
     let mut xall: Vec<Vec<f64>> = Vec::new();
     xall.extend(x_cols.iter().cloned());
     xall.extend(wy_cols.iter().cloned());
-    let kx = x_cols.len();
-    let kwy = wy_cols.len();
     let mut z_all: Vec<Vec<f64>> = Vec::new();
     z_all.extend(z_base.iter().cloned());
     z_all.extend(z_lag.iter().cloned());
@@ -2691,9 +2672,9 @@ fn sp_fit_gs2sls(
         // Vdd = n * second.vcov
         let vdd = |a: &[f64], b: &[f64]| -> f64 {
             let mut s = 0.0;
-            for i in 0..kk {
-                for j in 0..kk {
-                    s += a[i] * second.vcov[i][j] * b[j];
+            for (i, &ai) in a.iter().enumerate().take(kk) {
+                for (j, &bj) in b.iter().enumerate().take(kk) {
+                    s += ai * second.vcov[i][j] * bj;
                 }
             }
             s * nf
@@ -2721,6 +2702,7 @@ fn sp_fit_gs2sls(
     Ok(SpGmmResult { beta, vcov, rho, rho_se, iterations })
 }
 
+#[allow(dead_code)]
 struct SpMlResult {
     beta: Vec<f64>,
     vcov: Vec<Vec<f64>>,
@@ -2800,7 +2782,7 @@ fn sp_fit_ml(
             let e = yt[i] - pred;
             rss += e * e;
         }
-        if !(rss > 0.0) || !rss.is_finite() { return None; }
+        if !rss.is_finite() || rss <= 0.0 { return None; }
         let sigma2 = rss / nf;
         let ld = if has_dv { sp_logdet_from_traces(lambda, &dv_traces) } else { 0.0 }
             + if has_err { sp_logdet_from_traces(rho, &err_traces) } else { 0.0 };
@@ -2937,9 +2919,12 @@ fn sp_fit_ml(
     });
     let last = np - 1;
     let mut vparam = vtheta.clone();
-    for a in 0..np {
-        vparam[a][last] *= sigma2;
-        vparam[last][a] *= sigma2;
+    for row in vparam.iter_mut().take(np) {
+        row[last] *= sigma2;
+    }
+    let row_last = &mut vparam[last];
+    for val in row_last.iter_mut().take(np) {
+        *val *= sigma2;
     }
     let sigma2_se = (sigma2 * sigma2 * vtheta[last][last]).abs().sqrt();
     let mut vcov = vec![vec![0.0; np]; np];
@@ -2973,6 +2958,7 @@ struct SpCrossDesign {
 }
 
 impl Interpreter {
+    #[allow(clippy::too_many_arguments)]
     fn sp_build_cross_design(
         &self,
         ds: &Dataset,
@@ -3000,22 +2986,22 @@ impl Interpreter {
         }
         let mut mask = selected.to_vec();
         let ycol = ds.column_index(depvar)?;
-        for r in 0..rowcount {
-            if !mask[r] { continue; }
+        for (r, m) in mask.iter_mut().enumerate().take(rowcount) {
+            if !*m { continue; }
             if !ds.rows[r][ycol].as_number().map(|v| v.is_finite()).unwrap_or(false) {
-                mask[r] = false;
+                *m = false;
             }
         }
         let all_raw_cols = main_cols.iter().chain(ivlag_full.iter()).chain(iv_cols.iter());
         for col in all_raw_cols {
-            for r in 0..rowcount {
-                if mask[r] && !col.vals[r].is_finite() { mask[r] = false; }
+            for (r, m) in mask.iter_mut().enumerate().take(rowcount) {
+                if *m && !col.vals[r].is_finite() { *m = false; }
             }
         }
         let idcol = ds.column_index(&sp_id_var(ds))?;
-        for r in 0..rowcount {
-            if mask[r] && !ds.rows[r][idcol].as_number().map(|v| v.is_finite()).unwrap_or(false) {
-                mask[r] = false;
+        for (r, m) in mask.iter_mut().enumerate().take(rowcount) {
+            if *m && !ds.rows[r][idcol].as_number().map(|v| v.is_finite()).unwrap_or(false) {
+                *m = false;
             }
         }
         let sample_rows: Vec<usize> = (0..rowcount).filter(|&r| mask[r]).collect();
@@ -3133,6 +3119,7 @@ fn sp_solve_reduced_form(xb: &[f64], ops: &[SpWOp], lambdas: &[f64]) -> Vec<f64>
     yhat
 }
 
+#[allow(dead_code)]
 struct SpEmit {
     title: String,
     estimator_line: String,
@@ -3271,7 +3258,7 @@ impl Interpreter {
             self.e_results.insert("model".to_string(), Cell::String(if model.panel_model.is_empty() { info.estimator.clone() } else { model.panel_model.clone() }));
             let ng = model.sample_groups.iter().copied().max().map(|x| x + 1).unwrap_or(0);
             self.e_results.insert("N_g".to_string(), Cell::Number(model.n as f64));
-            self.e_results.insert("g".to_string(), Cell::Number((model.n / model.sample_rows.len().max(1) * 0) as f64 + 0.0));
+            self.e_results.insert("g".to_string(), Cell::Number(0.0));
             let _ = ng;
         }
         let mut bmat = StataMatrix::new(1, k, model.coefs.clone());
@@ -3314,6 +3301,7 @@ impl Interpreter {
 fn quiet_global(_opts: &SpEstOpts) -> bool { false }
 
 impl Interpreter {
+    #[inline(never)]
     pub(super) fn exec_spregress_cmd(&mut self, rest: &str, quiet: bool, iv_mode: bool) -> Result<(), String> {
         let (head, opts_part) = split_comma(rest);
         let head_trim = head.trim();
@@ -3328,11 +3316,10 @@ impl Interpreter {
         }
         let (main_str, quals) = sp_qualifiers(head_trim)?;
         let mut opts = sp_parse_est_opts(opts_part)?;
-        let level = opts.level.unwrap_or(self.level);
         let ds = self.sp_require_set()?.clone();
         let selected = self.selected_mask(&ds, &quals)?;
 
-        let mut exog_tokens: Vec<String> = Vec::new();
+        let exog_tokens: Vec<String>;
         let mut endog_tokens: Vec<String> = Vec::new();
         let mut iv_tokens: Vec<String> = Vec::new();
         let depvar: String;
@@ -3393,7 +3380,7 @@ impl Interpreter {
             }
         }
 
-        let (full_coefs, full_vcov, sel_estimator, loglik, iterations, sigma_pair, err_rho, err_se) = if opts.method == "gs2sls" {
+        let (full_coefs, full_vcov, sel_estimator, loglik, iterations, sigma_pair, err_rho, _err_se) = if opts.method == "gs2sls" {
             if opts.errorlag.len() > 1 {
                 return Err(rc_err(198, "higher-order errorlag() is not supported yet"));
             }
@@ -3406,8 +3393,8 @@ impl Interpreter {
             let total_k = base_k + if has_err { 1 } else { 0 };
             let mut coefs = fit.beta.clone();
             let mut vcov = vec![vec![0.0; total_k]; total_k];
-            for i in 0..base_k {
-                for j in 0..base_k { vcov[i][j] = fit.vcov[i][j]; }
+            for (dst_row, src_row) in vcov.iter_mut().zip(fit.vcov.iter()).take(base_k) {
+                dst_row[..base_k].copy_from_slice(&src_row[..base_k]);
             }
             if has_err {
                 coefs.push(fit.rho);
@@ -3427,7 +3414,7 @@ impl Interpreter {
             let mat = err_mat.clone().unwrap_or_default();
             coef_names.push(format!("{mat}:e.{depvar}"));
         }
-        if let Some(_) = sigma_pair {
+        if sigma_pair.is_some() {
             coef_names.push(format!("var(e.{depvar})"));
         }
         let kfull = coef_names.len();
@@ -3611,6 +3598,7 @@ impl Interpreter {
         let _ = model;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sp_print_fit_table(
         &self,
         model: &SpatialModel,
@@ -3678,17 +3666,26 @@ impl Interpreter {
 }
 
 impl Interpreter {
-    pub(super) fn exec_spatial_extra(&mut self, command: &str, rest: &str, quiet: bool) -> Result<(), String> {
+    #[inline(never)]
+    pub(super) fn exec_spatial_cmd(&mut self, command: &str, rest: &str, quiet: bool) -> Result<(), String> {
         match command {
+            "spset" => self.exec_spset(rest, quiet),
+            "spmatrix" => self.exec_spmatrix(rest, quiet),
+            "spgenerate" => self.exec_spgenerate(rest),
+            "spdistance" => self.exec_spdistance(rest, quiet),
+            "spbalance" => self.exec_spbalance(rest, quiet),
+            "spcompress" => self.exec_spcompress(rest, quiet),
             "spshape2dta" => self.exec_spshape2dta(rest, quiet),
             "spregress" => self.exec_spregress_cmd(rest, quiet, false),
             "spivregress" => self.exec_spregress_cmd(rest, quiet, true),
             _ => Err(rc_err(199, format!("{command} is not implemented yet"))),
         }
     }
+    #[inline(never)]
     pub(super) fn exec_spatial_estat(&mut self, _rest: &str, _quiet: bool) -> Result<bool, String> {
         Ok(false)
     }
+    #[inline(never)]
     pub(super) fn exec_spatial_predict(&mut self, _rest: &str) -> Result<bool, String> {
         Ok(false)
     }
