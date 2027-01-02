@@ -29,6 +29,7 @@ mod regression;
 mod repl;
 mod rng;
 mod sas7bdat;
+mod sem;
 mod xt;
 mod ts_models;
 

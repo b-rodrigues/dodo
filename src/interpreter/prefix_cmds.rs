@@ -4421,6 +4421,8 @@ impl Interpreter {
                     arch: None,
                     irt: None,
                     fmm: None,
+                    sem: None,
+                    gsem: None,
                     choice_model: None,
                     dsge: None,
                     erm: None,

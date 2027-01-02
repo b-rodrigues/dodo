@@ -117,6 +117,17 @@ impl Interpreter {
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "xtvar") {
             return Err(rc_err(321, "margins not appropriate after xtvar"));
         }
+        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "sem")
+            && self.last_sem.is_some()
+        {
+            return self.exec_sem_margins(rest, quiet);
+        }
+        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "gsem")
+            && self.e_results.get("cmd2").is_none()
+            && self.last_gsem.is_some()
+        {
+            return self.exec_gsem_margins(rest, quiet);
+        }
         if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
             && self.last_fmm.is_some()
         {
@@ -6241,6 +6252,11 @@ impl Interpreter {
         // Estimators that register `e(estat_cmd)` own their `estat` subcommands.
         let is_fmm = matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
             && self.last_fmm.is_some();
+        let is_sem = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "sem")
+            && self.last_sem.is_some();
+        let is_gsem = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "gsem")
+            && self.e_results.get("cmd2").is_none()
+            && self.last_gsem.is_some();
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
             if !cmd.is_empty()
@@ -6254,6 +6270,8 @@ impl Interpreter {
                 )
                 && !(is_irt && cmd == "irt_estat")
                 && !(is_fmm && cmd == "gsem_estat")
+                && !(is_sem && cmd == "sem_estat")
+                && !(is_gsem && cmd == "gsem_estat")
             {
                 let line = format!("{cmd} {}", rest.trim());
                 self.exec_command_line(&line, quiet)?;
@@ -6267,6 +6285,12 @@ impl Interpreter {
         } else {
             format!("{}, {}", after.trim(), opts_part.trim())
         };
+        if is_sem {
+            return self.exec_sem_estat(sub, &full_after, quiet);
+        }
+        if is_gsem {
+            return self.exec_gsem_estat(sub, &full_after, quiet);
+        }
         if self.exec_me_estat(sub, &full_after, quiet)? {
             return Ok(());
         }
@@ -16352,6 +16376,17 @@ impl Interpreter {
         if self.active_irt().is_some() {
             return self.exec_irt_predict(rest);
         }
+        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "sem")
+            && self.last_sem.is_some()
+        {
+            return self.exec_sem_predict(rest);
+        }
+        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "gsem")
+            && self.e_results.get("cmd2").is_none()
+            && self.last_gsem.is_some()
+        {
+            return self.exec_gsem_predict(rest);
+        }
         if matches!(self.e_results.get("cmd2"), Some(Cell::String(c)) if c == "fmm")
             && self.last_fmm.is_some()
         {
@@ -19233,6 +19268,8 @@ impl Interpreter {
                             arch: None,
                             irt: None,
                             fmm: None,
+                            sem: None,
+                            gsem: None,
                             choice_model: None,
                             dsge: None,
                             erm: None,
@@ -20183,6 +20220,8 @@ impl Interpreter {
                                 arch: None,
                                 irt: None,
                                 fmm: None,
+                                sem: None,
+                                gsem: None,
                                 choice_model: None,
                                 dsge: None,
                                 erm: None,
@@ -20501,6 +20540,23 @@ impl Interpreter {
             } else {
                 None
             },
+            sem: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "sem"
+            ) {
+                self.last_sem.clone()
+            } else {
+                None
+            },
+            gsem: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "gsem"
+            ) && self.e_results.get("cmd2").is_none()
+            {
+                self.last_gsem.clone()
+            } else {
+                None
+            },
             choice_model: self.last_choice_model.clone(),
             dsge: self.last_dsge.clone(),
             erm: self.active_erm().ok(),
@@ -20552,6 +20608,8 @@ impl Interpreter {
         self.last_arch = snap.arch;
         self.last_irt = snap.irt;
         self.last_fmm = snap.fmm;
+        self.last_sem = snap.sem;
+        self.last_gsem = snap.gsem;
         self.last_choice_model = snap.choice_model;
         self.last_dsge = snap.dsge;
         self.last_erm = snap.erm;
@@ -20818,6 +20876,8 @@ impl SterEntry {
             arch: None,
             irt: None,
             fmm,
+            sem: None,
+            gsem: None,
             choice_model: None,
             dsge: None,
             erm: erm_model,
@@ -25619,6 +25679,8 @@ mod xt_ster_tests {
             meta_reg: None,
             meta_me: None,
             meta_mv: None,
+            sem: None,
+            gsem: None,
         };
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");

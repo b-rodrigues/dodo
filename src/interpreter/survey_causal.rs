@@ -1240,6 +1240,10 @@ impl Interpreter {
                 "fmm"
                     | "fmm:"
                     | "fmm,"
+                    | "sem"
+                    | "sem,"
+                    | "gsem"
+                    | "gsem,"
                     | "meglm"
                     | "melogit"
                     | "meqrlogit"
@@ -1478,6 +1482,22 @@ impl Interpreter {
                 sm.as_deref(),
                 quiet,
             );
+        }
+        if matches!(low.as_str(), "sem" | "sem,") {
+            let sem_rest = if low == "sem," {
+                format!(", {subrest}")
+            } else {
+                subrest.to_string()
+            };
+            return self.exec_sem_with_svy(&sem_rest, true, quiet);
+        }
+        if matches!(low.as_str(), "gsem" | "gsem,") {
+            let gsem_rest = if low == "gsem," {
+                format!(", {subrest}")
+            } else {
+                subrest.to_string()
+            };
+            return self.exec_gsem_with_svy(&gsem_rest, true, quiet);
         }
         if matches!(low.as_str(), "fmm" | "fmm:" | "fmm,") {
             let fmm_rest = if low == "fmm:" {
