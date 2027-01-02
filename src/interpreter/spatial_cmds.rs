@@ -55,6 +55,17 @@ pub(super) struct SpatialModel {
     pub panel: bool,
     pub ml: bool,
     pub panel_model: String,
+    // Display/replay metadata.
+    pub title: String,
+    pub estimator_line: String,
+    pub display_rows: Vec<(Option<String>, String, usize)>,
+    pub chi2_val: f64,
+    pub p_val: f64,
+    pub chi2_c: f64,
+    pub p_c: f64,
+    pub df_c: usize,
+    pub loglik: Option<f64>,
+    pub level: f64,
 }
 
 #[derive(Debug, Default)]
@@ -103,24 +114,638 @@ pub(super) fn sp_inv(a: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
     crate::regression::invert_matrix(a)
 }
 
-pub(super) fn sp_spectral_radius(a: &[Vec<f64>]) -> f64 {
+/// Eigenvalues of a real symmetric matrix via Householder tridiagonalization
+/// and implicit QL iteration. Uses a flat row-major buffer for cache efficiency.
+fn sp_sym_eigenvalues(a: &[Vec<f64>]) -> Vec<f64> {
     let n = a.len();
-    if n == 0 { return 0.0; }
-    let mut v = vec![1.0 / (n as f64).sqrt(); n];
-    let mut lam = 0.0;
-    for iter_i in 0..2000 {
-        let y = sp_mat_vec(a, &v);
-        let norm = y.iter().map(|x| x * x).sum::<f64>().sqrt();
-        if norm == 0.0 || !norm.is_finite() { return 0.0; }
-        let new_lam = sp_dot(&v, &y) / sp_dot(&v, &v);
-        if (new_lam - lam).abs() <= 1e-13 * (1.0 + new_lam.abs()) && iter_i > 10 {
-            lam = new_lam;
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return vec![a[0][0]];
+    }
+    let mut z = vec![0.0_f64; n * n];
+    for (i, row) in a.iter().enumerate() {
+        z[i * n..(i + 1) * n].copy_from_slice(&row[..n]);
+    }
+    let mut d = vec![0.0_f64; n];
+    let mut e = vec![0.0_f64; n];
+    // Householder reduction to tridiagonal form (working from i = n-1 down to 1).
+    for i in (1..n).rev() {
+        let l = i - 1;
+        let mut h = 0.0_f64;
+        let mut scale = 0.0_f64;
+        if l > 0 {
+            let row = i * n;
+            for k in 0..=l {
+                scale += z[row + k].abs();
+            }
+            if scale == 0.0 {
+                e[i] = z[row + l];
+            } else {
+                for k in 0..=l {
+                    let v = z[row + k] / scale;
+                    z[row + k] = v;
+                    h += v * v;
+                }
+                let f = z[row + l];
+                let g = if f >= 0.0 { -h.sqrt() } else { h.sqrt() };
+                e[i] = scale * g;
+                h -= f * g;
+                z[row + l] = f - g;
+                // Compute p = A * u / h in e[0..=l] (using lower triangle of z).
+                for j in 0..=l {
+                    let mut sum = 0.0_f64;
+                    let jrow = j * n;
+                    for k in 0..=j {
+                        sum += z[jrow + k] * z[row + k];
+                    }
+                    for k in (j + 1)..=l {
+                        sum += z[k * n + j] * z[row + k];
+                    }
+                    e[j] = sum / h;
+                }
+                let mut f2 = 0.0_f64;
+                for j in 0..=l {
+                    f2 += e[j] * z[row + j];
+                }
+                let hh = f2 / (h + h);
+                for j in 0..=l {
+                    e[j] -= hh * z[row + j];
+                }
+                // Rank-2 update of lower triangle.
+                for j in 0..=l {
+                    let fj = z[row + j];
+                    let ej = e[j];
+                    let jrow = j * n;
+                    for k in 0..=j {
+                        z[jrow + k] -= fj * e[k] + ej * z[row + k];
+                    }
+                }
+                for k in 0..=l {
+                    z[row + k] *= scale;
+                }
+            }
+        } else {
+            e[i] = z[i * n + l];
+        }
+        d[i] = h;
+    }
+    e[0] = 0.0;
+    for i in 0..n {
+        d[i] = z[i * n + i];
+    }
+    // Shift off-diagonal e so e[i] holds subdiagonal (i, i+1).
+    for i in 0..(n - 1) {
+        e[i] = e[i + 1];
+    }
+    e[n - 1] = 0.0;
+
+    // Implicit QL iteration (tql1).
+    for l in 0..n {
+        let mut iter = 0usize;
+        loop {
+            let mut m = l;
+            while m < n - 1 {
+                let dd = d[m].abs() + d[m + 1].abs();
+                if e[m].abs() <= 1e-15 * dd {
+                    break;
+                }
+                m += 1;
+            }
+            if m == l {
+                break;
+            }
+            iter += 1;
+            if iter > 60 {
+                break;
+            }
+            let mut g = (d[l + 1] - d[l]) / (2.0 * e[l]);
+            let mut r = g.hypot(1.0);
+            g = d[m] - d[l] + e[l] / (g + if g >= 0.0 { r } else { -r });
+            let mut s = 1.0_f64;
+            let mut c = 1.0_f64;
+            let mut p = 0.0_f64;
+            let mut i = m;
+            let mut broke = false;
+            while i > l {
+                i -= 1;
+                let f = s * e[i];
+                let b = c * e[i];
+                r = f.hypot(g);
+                e[i + 1] = r;
+                if r == 0.0 {
+                    d[i + 1] -= p;
+                    e[m] = 0.0;
+                    broke = true;
+                    break;
+                }
+                s = f / r;
+                c = g / r;
+                g = d[i + 1] - p;
+                r = (d[i] - g) * s + 2.0 * c * b;
+                p = s * r;
+                d[i + 1] = g + p;
+                g = c * r - b;
+            }
+            if !broke {
+                d[l] -= p;
+                e[l] = g;
+                e[m] = 0.0;
+            }
+        }
+    }
+    d
+}
+
+/// Eigenvalues `(re, im)` of a general real square matrix via Householder
+/// reduction to upper Hessenberg form and implicit double-shift QR iteration.
+fn sp_general_eigenvalues(a_in: &[Vec<f64>]) -> Vec<(f64, f64)> {
+    let n = a_in.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return vec![(a_in[0][0], 0.0)];
+    }
+    let mut h = vec![0.0_f64; n * n];
+    for (i, row) in a_in.iter().enumerate() {
+        h[i * n..(i + 1) * n].copy_from_slice(&row[..n]);
+    }
+    // 1. Reduce to upper Hessenberg form via Householder reflections.
+    for k in 0..n.saturating_sub(2) {
+        let mut norm_sq = 0.0_f64;
+        for i in (k + 1)..n {
+            norm_sq += h[i * n + k] * h[i * n + k];
+        }
+        if norm_sq < 1e-30 {
+            continue;
+        }
+        let norm = norm_sq.sqrt();
+        let alpha = if h[(k + 1) * n + k] >= 0.0 { -norm } else { norm };
+        let r = (0.5 * (alpha * alpha - alpha * h[(k + 1) * n + k])).max(0.0).sqrt();
+        if r < 1e-30 {
+            continue;
+        }
+        let mut v = vec![0.0_f64; n];
+        v[k + 1] = (h[(k + 1) * n + k] - alpha) / (2.0 * r);
+        for i in (k + 2)..n {
+            v[i] = h[i * n + k] / (2.0 * r);
+        }
+        // Left multiply: H = (I - 2vv') H
+        for j in k..n {
+            let mut dot = 0.0_f64;
+            for i in (k + 1)..n {
+                dot += v[i] * h[i * n + j];
+            }
+            for i in (k + 1)..n {
+                h[i * n + j] -= 2.0 * v[i] * dot;
+            }
+        }
+        // Right multiply: H = H (I - 2vv')
+        for i in 0..n {
+            let mut dot = 0.0_f64;
+            let row = i * n;
+            for j in (k + 1)..n {
+                dot += h[row + j] * v[j];
+            }
+            for j in (k + 1)..n {
+                h[row + j] -= 2.0 * dot * v[j];
+            }
+        }
+    }
+
+    // 2. Implicit QR iteration with Wilkinson / Francis shifts.
+    let mut eigs = Vec::with_capacity(n);
+    let mut m = n;
+    let mut iter = 0usize;
+    while m > 0 {
+        if m == 1 {
+            eigs.push((h[0], 0.0));
             break;
         }
-        lam = new_lam;
-        for i in 0..n { v[i] = y[i] / norm; }
+        if iter > 200 * n {
+            for i in 0..m {
+                eigs.push((h[i * n + i], 0.0));
+            }
+            break;
+        }
+        let l = m - 1;
+        if h[l * n + (l - 1)].abs() <= 1e-13 * (h[(l - 1) * n + (l - 1)].abs() + h[l * n + l].abs() + 1e-15) {
+            eigs.push((h[l * n + l], 0.0));
+            m -= 1;
+            iter = 0;
+            continue;
+        }
+        if m == 2 || h[(l - 1) * n + (l - 2)].abs() <= 1e-13 * (h[(l - 2) * n + (l - 2)].abs() + h[(l - 1) * n + (l - 1)].abs() + 1e-15) {
+            let a = h[(l - 1) * n + (l - 1)];
+            let b = h[(l - 1) * n + l];
+            let c = h[l * n + (l - 1)];
+            let d = h[l * n + l];
+            let tr = a + d;
+            let det = a * d - b * c;
+            let disc = tr * tr - 4.0 * det;
+            if disc >= 0.0 {
+                let sd = disc.sqrt();
+                eigs.push((0.5 * (tr + sd), 0.0));
+                eigs.push((0.5 * (tr - sd), 0.0));
+            } else {
+                let im = 0.5 * (-disc).sqrt();
+                eigs.push((0.5 * tr, im));
+                eigs.push((0.5 * tr, -im));
+            }
+            m -= 2;
+            iter = 0;
+            continue;
+        }
+        // Deflate any tiny subdiagonal inside [0..m-1].
+        let mut p = l - 1;
+        while p > 0 {
+            if h[p * n + (p - 1)].abs() <= 1e-13 * (h[(p - 1) * n + (p - 1)].abs() + h[p * n + p].abs() + 1e-15) {
+                break;
+            }
+            p -= 1;
+        }
+        let a = h[(l - 1) * n + (l - 1)];
+        let b = h[(l - 1) * n + l];
+        let c = h[l * n + (l - 1)];
+        let d = h[l * n + l];
+        let (s, t) = if iter % 15 == 10 {
+            let w = h[l * n + (l - 1)].abs() + h[(l - 1) * n + (l - 2)].abs();
+            (1.5 * w, w * w)
+        } else {
+            (a + d, a * d - b * c)
+        };
+        // Francis double-shift bulge chase on [p..m].
+        let mut x = h[p * n + p] * h[p * n + p] + h[p * n + (p + 1)] * h[(p + 1) * n + p] - s * h[p * n + p] + t;
+        let mut y = h[(p + 1) * n + p] * (h[p * n + p] + h[(p + 1) * n + (p + 1)] - s);
+        let mut z = if p + 2 < m { h[(p + 1) * n + p] * h[(p + 2) * n + (p + 1)] } else { 0.0 };
+        for k in p..=(m - 2) {
+            let last = k == m - 2;
+            let mut v = if last { vec![x, y] } else { vec![x, y, z] };
+            let vnorm = v.iter().map(|q| q * q).sum::<f64>().sqrt();
+            if vnorm > 1e-30 {
+                let sign = if v[0] >= 0.0 { 1.0 } else { -1.0 };
+                v[0] += sign * vnorm;
+                let u_sq: f64 = v.iter().map(|q| q * q).sum();
+                if u_sq > 1e-30 {
+                    let beta = 2.0 / u_sq;
+                    let r_len = v.len();
+                    let j_start = k.saturating_sub(1);
+                    // Left multiply
+                    for j in j_start..m {
+                        let mut dot = 0.0_f64;
+                        for ii in 0..r_len {
+                            dot += v[ii] * h[(k + ii) * n + j];
+                        }
+                        for ii in 0..r_len {
+                            h[(k + ii) * n + j] -= beta * v[ii] * dot;
+                        }
+                    }
+                    // Right multiply
+                    let i_end = (k + r_len + 1).min(m);
+                    for i in 0..i_end {
+                        let mut dot = 0.0_f64;
+                        let row = i * n;
+                        for jj in 0..r_len {
+                            dot += h[row + (k + jj)] * v[jj];
+                        }
+                        for jj in 0..r_len {
+                            h[row + (k + jj)] -= beta * dot * v[jj];
+                        }
+                    }
+                }
+            }
+            if !last {
+                x = h[(k + 1) * n + k];
+                y = h[(k + 2) * n + k];
+                z = if k + 3 < m { h[(k + 3) * n + k] } else { 0.0 };
+            }
+        }
+        iter += 1;
     }
-    lam.abs()
+    eigs
+}
+
+/// If a sparse matrix is symmetric or diagonally symmetrizable (e.g., row-normalized
+/// symmetric contiguity), return the similar symmetric dense matrix.
+#[allow(clippy::needless_range_loop)]
+fn sp_try_diagonally_symmetrize(rows: &[Vec<(usize, f64)>]) -> Option<Vec<Vec<f64>>> {
+    let n = rows.len();
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    let mut dense = vec![vec![0.0_f64; n]; n];
+    for (i, row) in rows.iter().enumerate() {
+        for &(j, v) in row {
+            if j < n {
+                dense[i][j] += v;
+            }
+        }
+    }
+    // Check direct symmetry first.
+    let mut sym = true;
+    'chk_sym: for i in 0..n {
+        for j in (i + 1)..n {
+            if (dense[i][j] - dense[j][i]).abs() > 1e-11 * (1.0 + dense[i][j].abs().max(dense[j][i].abs())) {
+                sym = false;
+                break 'chk_sym;
+            }
+        }
+    }
+    if sym {
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let avg = 0.5 * (dense[i][j] + dense[j][i]);
+                dense[i][j] = avg;
+                dense[j][i] = avg;
+            }
+        }
+        return Some(dense);
+    }
+    // Check diagonal similarity via row sums (row-normalized symmetric matrices).
+    let rsum: Vec<f64> = rows.iter().map(|r| r.iter().map(|(_, v)| v.abs()).sum::<f64>()).collect();
+    let mut ok = true;
+    'chk_diag: for i in 0..n {
+        for &(j, w_ij) in &rows[i] {
+            if j >= n || i == j {
+                continue;
+            }
+            let w_ji = dense[j][i];
+            let lhs = rsum[i] * w_ij;
+            let rhs = rsum[j] * w_ji;
+            if (lhs - rhs).abs() > 1e-10 * (1.0 + lhs.abs().max(rhs.abs())) {
+                ok = false;
+                break 'chk_diag;
+            }
+        }
+    }
+    if ok {
+        let mut s = vec![vec![0.0_f64; n]; n];
+        for i in 0..n {
+            if rsum[i] <= 0.0 {
+                continue;
+            }
+            for &(j, w_ij) in &rows[i] {
+                if j < n && rsum[j] > 0.0 {
+                    s[i][j] = (rsum[i] / rsum[j]).sqrt() * w_ij;
+                }
+            }
+        }
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let avg = 0.5 * (s[i][j] + s[j][i]);
+                s[i][j] = avg;
+                s[j][i] = avg;
+            }
+        }
+        return Some(s);
+    }
+    None
+}
+
+/// Exact `ln|det(I_n - alpha * W)|` via dense flat-array LU with partial pivoting.
+fn sp_lu_logdet_i_minus_a_w(rows: &[Vec<(usize, f64)>], alpha: f64) -> Option<f64> {
+    let n = rows.len();
+    if n == 0 {
+        return Some(0.0);
+    }
+    if alpha == 0.0 {
+        return Some(0.0);
+    }
+    let mut a = vec![0.0_f64; n * n];
+    for (i, row) in rows.iter().enumerate() {
+        a[i * n + i] = 1.0;
+        for &(j, w) in row {
+            if j < n {
+                a[i * n + j] -= alpha * w;
+            }
+        }
+    }
+    let mut logdet = 0.0_f64;
+    for k in 0..n {
+        let mut piv = k;
+        let mut maxv = a[k * n + k].abs();
+        for i in (k + 1)..n {
+            let v = a[i * n + k].abs();
+            if v > maxv {
+                maxv = v;
+                piv = i;
+            }
+        }
+        if !maxv.is_finite() || maxv <= 1e-14 {
+            return None;
+        }
+        if piv != k {
+            for j in k..n {
+                a.swap(k * n + j, piv * n + j);
+            }
+        }
+        let diag = a[k * n + k];
+        logdet += diag.abs().ln();
+        let inv_diag = 1.0 / diag;
+        for i in (k + 1)..n {
+            let f = a[i * n + k] * inv_diag;
+            if f == 0.0 {
+                continue;
+            }
+            for j in (k + 1)..n {
+                a[i * n + j] -= f * a[k * n + j];
+            }
+        }
+    }
+    if logdet.is_finite() { Some(logdet) } else { None }
+}
+
+/// Exact dense LU solve of `(I_n - sum_k lam_k * W_k) y = rhs`.
+fn sp_lu_solve_i_minus_comb(ops: &[SpWOp], lambdas: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
+    let n = rhs.len();
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    if n > 2000 {
+        return None;
+    }
+    let mut a = vec![0.0_f64; n * n];
+    for i in 0..n {
+        a[i * n + i] = 1.0;
+    }
+    for (k, op) in ops.iter().enumerate() {
+        let lam = lambdas.get(k).copied().unwrap_or(0.0);
+        if lam == 0.0 {
+            continue;
+        }
+        for (i, row) in op.sub_rows.iter().enumerate().take(n) {
+            for &(j, w) in row {
+                if j < n {
+                    a[i * n + j] -= lam * w;
+                }
+            }
+        }
+    }
+    let mut b = rhs.to_vec();
+    for k in 0..n {
+        let mut piv = k;
+        let mut maxv = a[k * n + k].abs();
+        for i in (k + 1)..n {
+            let v = a[i * n + k].abs();
+            if v > maxv {
+                maxv = v;
+                piv = i;
+            }
+        }
+        if !maxv.is_finite() || maxv <= 1e-14 {
+            return None;
+        }
+        if piv != k {
+            for j in k..n {
+                a.swap(k * n + j, piv * n + j);
+            }
+            b.swap(k, piv);
+        }
+        let inv_diag = 1.0 / a[k * n + k];
+        for i in (k + 1)..n {
+            let f = a[i * n + k] * inv_diag;
+            if f == 0.0 {
+                continue;
+            }
+            for j in (k + 1)..n {
+                a[i * n + j] -= f * a[k * n + j];
+            }
+            b[i] -= f * b[k];
+        }
+    }
+    let mut x = vec![0.0_f64; n];
+    for i in (0..n).rev() {
+        let mut s = b[i];
+        for j in (i + 1)..n {
+            s -= a[i * n + j] * x[j];
+        }
+        x[i] = s / a[i * n + i];
+        if !x[i].is_finite() {
+            return None;
+        }
+    }
+    Some(x)
+}
+
+#[allow(clippy::needless_range_loop)]
+pub(super) fn sp_spectral_radius(a: &[Vec<f64>]) -> f64 {
+    let n = a.len();
+    if n == 0 {
+        return 0.0;
+    }
+    if n == 1 {
+        return a[0][0].abs();
+    }
+    if n <= 200 {
+        let mut sym = true;
+        'sym: for i in 0..n {
+            for j in (i + 1)..n {
+                if (a[i][j] - a[j][i]).abs() > 1e-12 * (1.0 + a[i][j].abs().max(a[j][i].abs())) {
+                    sym = false;
+                    break 'sym;
+                }
+            }
+        }
+        if sym {
+            return sp_sym_eigenvalues(a)
+                .into_iter()
+                .map(|v| v.abs())
+                .fold(0.0_f64, f64::max);
+        }
+        return sp_general_eigenvalues(a)
+            .into_iter()
+            .map(|(re, im)| re.hypot(im))
+            .fold(0.0_f64, f64::max);
+    }
+    // For large nonnegative matrices, shifted power iteration on B = A + alpha*I
+    // avoids bipartite +/-lambda oscillation and 1-orthogonality.
+    let nonneg = a.iter().all(|row| row.iter().all(|&v| v >= -1e-15));
+    if nonneg {
+        let alpha = a
+            .iter()
+            .map(|row| row.iter().map(|v| v.abs()).sum::<f64>())
+            .fold(0.0_f64, f64::max);
+        if alpha <= 0.0 {
+            return 0.0;
+        }
+        let mut v: Vec<f64> = (0..n)
+            .map(|i| 1.0 + 0.01 * (((i.wrapping_mul(2654435761)) % 97) as f64) / 97.0)
+            .collect();
+        let vn = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        for x in &mut v {
+            *x /= vn;
+        }
+        let mut lam = 0.0_f64;
+        for iter_i in 0..2000 {
+            let mut y = sp_mat_vec(a, &v);
+            for i in 0..n {
+                y[i] += alpha * v[i];
+            }
+            let norm = y.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if norm == 0.0 || !norm.is_finite() {
+                return 0.0;
+            }
+            let new_lam = sp_dot(&v, &y) / sp_dot(&v, &v);
+            if (new_lam - lam).abs() <= 1e-13 * (1.0 + new_lam.abs()) && iter_i > 10 {
+                lam = new_lam;
+                break;
+            }
+            lam = new_lam;
+            for i in 0..n {
+                v[i] = y[i] / norm;
+            }
+        }
+        return (lam - alpha).max(0.0);
+    }
+    // Large signed/asymmetric matrix: m-step Arnoldi iteration.
+    let m = n.min(60);
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next_u = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state as f64) / (u64::MAX as f64)) - 0.5
+    };
+    let mut v0: Vec<f64> = (0..n).map(|_| next_u()).collect();
+    let v0n = v0.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if v0n == 0.0 {
+        return 0.0;
+    }
+    for x in &mut v0 {
+        *x /= v0n;
+    }
+    let mut basis: Vec<Vec<f64>> = vec![v0];
+    let mut hm = vec![vec![0.0_f64; m]; m];
+    let mut actual = m;
+    for j in 0..m {
+        let mut w = sp_mat_vec(a, &basis[j]);
+        for i in 0..=j {
+            let h = sp_dot(&basis[i], &w);
+            hm[i][j] = h;
+            for k in 0..n {
+                w[k] -= h * basis[i][k];
+            }
+        }
+        let h_next = w.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if j + 1 < m {
+            if h_next <= 1e-13 {
+                actual = j + 1;
+                break;
+            }
+            hm[j + 1][j] = h_next;
+            for x in &mut w {
+                *x /= h_next;
+            }
+            basis.push(w);
+        }
+    }
+    let h_sub: Vec<Vec<f64>> = hm.into_iter().take(actual).map(|r| r.into_iter().take(actual).collect()).collect();
+    sp_general_eigenvalues(&h_sub)
+        .into_iter()
+        .map(|(re, im)| re.hypot(im))
+        .fold(0.0_f64, f64::max)
 }
 
 pub(super) fn sp_normalize_matrix(mat: &mut [Vec<f64>], mode: &str) {
@@ -199,7 +824,7 @@ fn sp_cy_var(ds: &Dataset) -> Option<String> {
 fn sp_coordsys(ds: &Dataset) -> (String, String) {
     let cs = sp_char(ds, "sp__coord_sys").unwrap_or_else(|| "planar".to_string());
     let du = sp_char(ds, "sp__coord_sys_dunit").unwrap_or_else(|| {
-        if cs == "latlong" { "kilometers".to_string() } else { String::new() }
+        if cs == "latlong" { "miles".to_string() } else { String::new() }
     });
     (cs, du)
 }
@@ -417,9 +1042,11 @@ fn read_dbf(path: &Path) -> Result<(Vec<DbfField>, Vec<Vec<Cell>>), String> {
     if record_len == 0 {
         return Err(format!("{}: invalid DBF record length", path.display()));
     }
-    let mut rows = Vec::with_capacity(nrec);
+    let max_rec = data.len().saturating_sub(header_len) / record_len;
+    let nrec_safe = nrec.min(max_rec);
+    let mut rows = Vec::with_capacity(nrec_safe);
     let mut rec_pos = header_len;
-    for _ in 0..nrec {
+    for _ in 0..nrec_safe {
         if rec_pos + record_len > data.len() {
             break;
         }
@@ -437,15 +1064,25 @@ fn read_dbf(path: &Path) -> Result<(Vec<DbfField>, Vec<Vec<Cell>>), String> {
             let trimmed = text.trim();
             let cell = match f.kind {
                 'N' | 'F' if f.dec > 0 => {
-                    if trimmed.is_empty() { Cell::Missing } else {
-                        Cell::Number(trimmed.parse::<f64>().unwrap_or(f64::NAN))
+                    if trimmed.is_empty() {
+                        Cell::Missing
+                    } else {
+                        match trimmed.parse::<f64>() {
+                            Ok(v) if v.is_finite() => Cell::Number(v),
+                            _ => Cell::Missing,
+                        }
                     }
                 }
                 'N' | 'F' => {
-                    if trimmed.is_empty() { Cell::Missing } else if let Ok(v) = trimmed.parse::<i64>() {
+                    if trimmed.is_empty() {
+                        Cell::Missing
+                    } else if let Ok(v) = trimmed.parse::<i64>() {
                         Cell::Number(v as f64)
                     } else {
-                        Cell::Number(trimmed.parse::<f64>().unwrap_or(f64::NAN))
+                        match trimmed.parse::<f64>() {
+                            Ok(v) if v.is_finite() => Cell::Number(v),
+                            _ => Cell::Missing,
+                        }
                     }
                 }
                 'L' => match trimmed.chars().next().unwrap_or(' ').to_ascii_uppercase() {
@@ -483,11 +1120,7 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        if clear {
-            self.dataset = None;
-            self.panel_var = None;
-            self.time_var = None;
-        } else if self.dataset.is_some() {
+        if !clear && self.dataset.is_some() {
             return Err(rc_err(198, "spshape2dta requires option clear when data are in memory"));
         }
         let shp_path = self.resolve_path(&format!("{base}.shp"))?;
@@ -509,6 +1142,11 @@ impl Interpreter {
             if out_shp_path.exists() {
                 return Err(rc_err(602, format!("file {out_shp_name} already exists")));
             }
+        }
+        if clear {
+            self.dataset = None;
+            self.panel_var = None;
+            self.time_var = None;
         }
 
         let polys = read_shp_polygons(&shp_path)?;
@@ -547,10 +1185,26 @@ impl Interpreter {
         let ids_vals: Vec<Cell> = (0..n).map(|i| Cell::Number((i + 1) as f64)).collect();
         add_var("_ID", VariableType::Int, "%12.0g", "Spatial-unit ID", ids_vals)?;
         let centroids: Vec<(f64, f64)> = polys.iter().map(polygon_centroid).collect();
-        add_var("_CX", VariableType::Double, "%10.0g", "x-coordinate of area centroid",
-                centroids.iter().map(|c| Cell::Number(c.0)).collect())?;
-        add_var("_CY", VariableType::Double, "%10.0g", "y-coordinate of area centroid",
-                centroids.iter().map(|c| Cell::Number(c.1)).collect())?;
+        add_var(
+            "_CX",
+            VariableType::Double,
+            "%10.0g",
+            "x-coordinate of area centroid",
+            centroids
+                .iter()
+                .map(|c| if c.0.is_finite() { Cell::Number(c.0) } else { Cell::Missing })
+                .collect(),
+        )?;
+        add_var(
+            "_CY",
+            VariableType::Double,
+            "%10.0g",
+            "y-coordinate of area centroid",
+            centroids
+                .iter()
+                .map(|c| if c.1.is_finite() { Cell::Number(c.1) } else { Cell::Missing })
+                .collect(),
+        )?;
         for (fi, f) in fields.iter().enumerate() {
             let vals: Vec<Cell> = (0..n).map(|r| dbf_rows[r].get(fi).cloned().unwrap_or(Cell::Missing)).collect();
             let (ty, fmt) = match f.kind {
@@ -590,7 +1244,11 @@ impl Interpreter {
         sp_set_char(&mut data_ds, "sp__CX", "_CX")?;
         sp_set_char(&mut data_ds, "sp__CY", "_CY")?;
         sp_set_char(&mut data_ds, "sp__coord_sys", "planar")?;
-        sp_set_char(&mut data_ds, "sp__shp_dta", &out_shp_name)?;
+        let shp_base_name = Path::new(&out_shp_name)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| out_shp_name.clone());
+        sp_set_char(&mut data_ds, "sp__shp_dta", &shp_base_name)?;
         data_ds.to_dta(&out_data_path)?;
 
         // Build translated shapefile dataset.
@@ -641,9 +1299,14 @@ impl Interpreter {
     }
 }
 
-type IntPoint = (i64, i64);
-type ShpRingsMap = HashMap<i64, Vec<Vec<IntPoint>>>;
-type SegMap = HashMap<(IntPoint, IntPoint), Vec<usize>>;
+type BitPoint = (u64, u64);
+type ShpRingsMap = HashMap<i64, Vec<Vec<(f64, f64)>>>;
+type SegMap = HashMap<(BitPoint, BitPoint), Vec<usize>>;
+
+#[inline]
+fn f64_key(v: f64) -> u64 {
+    if v == 0.0 { 0.0_f64.to_bits() } else { v.to_bits() }
+}
 
 fn shapefile_geoms(path: &Path) -> Result<ShpRingsMap, String> {
     let ds = Dataset::from_dta(path)?;
@@ -652,7 +1315,7 @@ fn shapefile_geoms(path: &Path) -> Result<ShpRingsMap, String> {
     let ycol = ds.column_index("_Y")?;
     let mut out: ShpRingsMap = HashMap::new();
     let mut cur_id: Option<i64> = None;
-    let mut cur_ring: Vec<(i64, i64)> = Vec::new();
+    let mut cur_ring: Vec<(f64, f64)> = Vec::new();
     for row in &ds.rows {
         let id = row[idcol].as_number().map(|v| v.round() as i64);
         let x = row[xcol].as_number();
@@ -667,7 +1330,7 @@ fn shapefile_geoms(path: &Path) -> Result<ShpRingsMap, String> {
                     }
                     cur_id = Some(idv);
                 }
-                cur_ring.push(((xv * 1e6).round() as i64, (yv * 1e6).round() as i64));
+                cur_ring.push((xv, yv));
             }
             _ => {
                 if let Some(prev) = cur_id {
@@ -689,7 +1352,7 @@ fn shapefile_geoms(path: &Path) -> Result<ShpRingsMap, String> {
 
 fn build_contiguity(
     ids: &[f64],
-    geoms: &HashMap<i64, Vec<Vec<(i64, i64)>>>,
+    geoms: &ShpRingsMap,
     rook: bool,
     first: bool,
     second_weight: Option<f64>,
@@ -699,49 +1362,30 @@ fn build_contiguity(
     let idx_of: HashMap<i64, usize> = ids.iter().enumerate()
         .filter_map(|(i, &id)| if id.is_finite() { Some((id.round() as i64, i)) } else { None })
         .collect();
-    let mut edge_map: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (&id, rings) in geoms {
-        let Some(&idx) = idx_of.get(&id) else { continue; };
-        if rook {
-            for ring in rings {
-                for pair in ring.windows(2) {
-                    let a = pair[0];
-                    let b = pair[1];
-                    if a == b { continue; }
-                    let key = if a < b { (a.0, a.1, b.0, b.1) } else { (b.0, b.1, a.0, a.1) };
-                    edge_map.entry((key.0, key.1)).or_default().push(idx);
-                    // We cannot store 4-tuple in a 2-tuple; use a second map keyed below.
-                    edge_map.entry((key.2, key.3)).or_default();
-                    // Fix below by using full key hash in a separate map.
-                }
-            }
-        } else {
-            let mut seen_pts: HashSet<(i64, i64)> = HashSet::new();
-            for ring in rings {
-                for &p in ring {
-                    if seen_pts.insert(p) {
-                        edge_map.entry(p).or_default().push(idx);
-                    }
-                }
-            }
-        }
-    }
+    let mut pair_set: HashSet<(usize, usize)> = HashSet::new();
     if rook {
-        // Rebuild rook adjacency with proper segment keys.
         let mut seg_map: SegMap = HashMap::new();
         for (&id, rings) in geoms {
             let Some(&idx) = idx_of.get(&id) else { continue; };
             for ring in rings {
-                for pair in ring.windows(2) {
-                    let mut a = pair[0];
-                    let mut b = pair[1];
-                    if a == b { continue; }
+                if ring.len() < 2 { continue; }
+                let mut add_seg = |p0: (f64, f64), p1: (f64, f64)| {
+                    let mut a = (f64_key(p0.0), f64_key(p0.1));
+                    let mut b = (f64_key(p1.0), f64_key(p1.1));
+                    if a == b { return; }
                     if b < a { std::mem::swap(&mut a, &mut b); }
                     seg_map.entry((a, b)).or_default().push(idx);
+                };
+                for pair in ring.windows(2) {
+                    add_seg(pair[0], pair[1]);
+                }
+                let first_p = ring[0];
+                let last_p = ring[ring.len() - 1];
+                if (f64_key(first_p.0), f64_key(first_p.1)) != (f64_key(last_p.0), f64_key(last_p.1)) {
+                    add_seg(last_p, first_p);
                 }
             }
         }
-        let mut pair_set: HashSet<(usize, usize)> = HashSet::new();
         for us in seg_map.values() {
             let mut us2 = us.clone();
             us2.sort_unstable();
@@ -753,12 +1397,21 @@ fn build_contiguity(
                 }
             }
         }
-        for (i, j) in pair_set {
-            adj[i][j] = 1.0;
-        }
     } else {
-        let mut pair_set: HashSet<(usize, usize)> = HashSet::new();
-        for us in edge_map.values() {
+        let mut pt_map: HashMap<BitPoint, Vec<usize>> = HashMap::new();
+        for (&id, rings) in geoms {
+            let Some(&idx) = idx_of.get(&id) else { continue; };
+            let mut seen_pts: HashSet<BitPoint> = HashSet::new();
+            for ring in rings {
+                for &p in ring {
+                    let key = (f64_key(p.0), f64_key(p.1));
+                    if seen_pts.insert(key) {
+                        pt_map.entry(key).or_default().push(idx);
+                    }
+                }
+            }
+        }
+        for us in pt_map.values() {
             let mut us2 = us.clone();
             us2.sort_unstable();
             us2.dedup();
@@ -769,9 +1422,9 @@ fn build_contiguity(
                 }
             }
         }
-        for (i, j) in pair_set {
-            adj[i][j] = 1.0;
-        }
+    }
+    for (i, j) in pair_set {
+        adj[i][j] = 1.0;
     }
     let mut out = sp_zero(n);
     if first {
@@ -827,6 +1480,7 @@ impl Interpreter {
         let shp = sp_shpfile(ds);
         let path = shp.as_ref().map(|s| self.cwd.join(s).display().to_string()).unwrap_or_default();
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("sp_ver".to_string(), Cell::String("1".to_string()));
         self.r_results.insert("sp_id".to_string(), Cell::String(id));
         self.r_results.insert("sp_id_var".to_string(), Cell::String(idsrc));
@@ -909,16 +1563,17 @@ impl Interpreter {
             let mut new_shp: Option<String> = None;
             for opt in &opts_list {
                 let low = opt.to_ascii_lowercase();
+                if low.is_empty() {
+                    continue;
+                }
                 if low == "modify" || low == "noshpfile" || low == "noshp" || low == "nocoord" || low == "replace" {
                     if low == "noshpfile" || low == "noshp" { noshp = true; }
                     if low == "nocoord" { nocoord = true; }
                     if low == "replace" { replace_id = true; }
                     continue;
                 }
-                if low.starts_with("coordsys(") {
-                    if let Some(inner) = parse_paren_option(opt, &["coordsys"]) {
-                        new_cs = Some(inner.trim().to_string());
-                    }
+                if let Some(inner) = parse_paren_option(opt, &["coordsys"]) {
+                    new_cs = Some(inner.trim().to_string());
                     continue;
                 }
                 if let Some(inner) = parse_paren_option(opt, &["coord", "coordinates"]) {
@@ -934,12 +1589,14 @@ impl Interpreter {
                     new_shp = Some(inner.trim().to_string());
                     continue;
                 }
+                return Err(rc_err(198, format!("option {opt} not allowed")));
             }
             if !main_trim.is_empty() {
                 let new_id_var = main_trim.to_string();
                 let idcol = ds.column_index(&new_id_var)?;
                 if !ds.variables[idcol].name.eq_ignore_ascii_case("_ID") {
                     if replace_id {
+                        self.sp_validate_id_col(&ds, idcol)?;
                         self.sp_set_id_from_col(&mut ds, &new_id_var)?;
                     } else {
                         return Err(rc_err(459, "data already spset; specify replace to change ID"));
@@ -969,9 +1626,7 @@ impl Interpreter {
             if let Some(cs) = new_cs {
                 let (system, unit) = self.parse_coordsys(&cs)?;
                 sp_set_char(&mut ds, "sp__coord_sys", &system)?;
-                if !unit.is_empty() {
-                    sp_set_char(&mut ds, "sp__coord_sys_dunit", &unit)?;
-                }
+                sp_set_char(&mut ds, "sp__coord_sys_dunit", &unit)?;
             }
             if let Some(shp) = new_shp {
                 let mut file = shp.clone();
@@ -981,7 +1636,7 @@ impl Interpreter {
                     return Err(rc_err(601, format!("file {file} not found")));
                 }
                 sp_set_char(&mut ds, "sp__shp_dta", &file)?;
-                // compute centroids from shapefile if not set
+                // Compute area centroids from shapefile if not set.
                 if sp_cx_var(&ds).is_none() || sp_cy_var(&ds).is_none() {
                     let geom = shapefile_geoms(&path)?;
                     let idvar = sp_id_var(&ds);
@@ -991,10 +1646,12 @@ impl Interpreter {
                     for row in &ds.rows {
                         let id = row[idcol].as_number().map(|v| v.round() as i64).unwrap_or(0);
                         if let Some(rings) = geom.get(&id) {
-                            let mut sx = 0.0; let mut sy = 0.0; let mut cnt = 0.0;
-                            for ring in rings { for &(px, py) in ring { sx += px as f64 / 1e6; sy += py as f64 / 1e6; cnt += 1.0; } }
-                            cxs.push(Cell::Number(if cnt > 0.0 { sx / cnt } else { f64::NAN }));
-                            cys.push(Cell::Number(if cnt > 0.0 { sy / cnt } else { f64::NAN }));
+                            let (cx, cy) = polygon_centroid(&ShpPolygon {
+                                parts: rings.clone(),
+                                bbox: (0.0, 0.0, 0.0, 0.0),
+                            });
+                            cxs.push(if cx.is_finite() { Cell::Number(cx) } else { Cell::Missing });
+                            cys.push(if cy.is_finite() { Cell::Number(cy) } else { Cell::Missing });
                         } else {
                             cxs.push(Cell::Missing); cys.push(Cell::Missing);
                         }
@@ -1040,17 +1697,8 @@ impl Interpreter {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
         }
-        // Unique ID (within panel if panel data)
-        let time_col = self.time_var.as_ref().and_then(|t| ds.column_index(t).ok());
-        let mut seen: HashSet<(u64, Option<u64>)> = HashSet::new();
-        for row in &ds.rows {
-            let v = row[idcol].as_number().ok_or_else(|| rc_err(459, "ID variable contains missing values"))?;
-            if !v.is_finite() { return Err(rc_err(459, "ID variable contains missing values")); }
-            let key = (v.to_bits(), time_col.and_then(|tc| row[tc].as_number().map(|x| x.to_bits())));
-            if !seen.insert(key) {
-                return Err(rc_err(459, "ID does not uniquely identify observations"));
-            }
-        }
+        // Unique positive integer ID (within panel if panel data)
+        self.sp_validate_id_col(&ds, idcol)?;
         self.sp_set_id_from_col(&mut ds, &idvar)?;
         if let Some((xvar, yvar)) = new_coord {
             let xcol = ds.column_index(&xvar)?;
@@ -1062,7 +1710,11 @@ impl Interpreter {
             sp_set_char(&mut ds, "sp__CX", "_CX")?;
             sp_set_char(&mut ds, "sp__CY", "_CY")?;
         }
-        let (system, unit) = if let Some(cs) = new_cs { self.parse_coordsys(&cs)? } else if sp_cx_var(&ds).is_some() { ("latlong".to_string(), "miles".to_string()) } else { ("planar".to_string(), String::new()) };
+        let (system, unit) = if let Some(cs) = new_cs {
+            self.parse_coordsys(&cs)?
+        } else {
+            ("planar".to_string(), String::new())
+        };
         sp_set_char(&mut ds, "sp__ver", "1")?;
         sp_set_char(&mut ds, "sp__ID", "_ID")?;
         sp_set_char(&mut ds, "sp__coord_sys", &system)?;
@@ -1086,6 +1738,27 @@ impl Interpreter {
         Ok(())
     }
 
+    fn sp_validate_id_col(&self, ds: &Dataset, idcol: usize) -> Result<(), String> {
+        let time_col = self.time_var.as_ref().and_then(|t| ds.column_index(t).ok());
+        let mut seen: HashSet<(i64, Option<u64>)> = HashSet::new();
+        for row in &ds.rows {
+            let v = row[idcol]
+                .as_number()
+                .ok_or_else(|| rc_err(459, "ID variable contains missing values"))?;
+            if !v.is_finite() {
+                return Err(rc_err(459, "ID variable contains missing values"));
+            }
+            if v <= 0.0 || v.fract() != 0.0 {
+                return Err(rc_err(459, "ID variable must contain positive integers"));
+            }
+            let key = (v as i64, time_col.and_then(|tc| row[tc].as_number().map(|x| x.to_bits())));
+            if !seen.insert(key) {
+                return Err(rc_err(459, "ID does not uniquely identify observations"));
+            }
+        }
+        Ok(())
+    }
+
     fn parse_coordsys(&self, raw: &str) -> Result<(String, String), String> {
         let inner = raw.trim().trim_end_matches(')');
         let parts: Vec<String> = inner.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -1098,8 +1771,16 @@ impl Interpreter {
         if sys == "latlong" {
             unit = if parts.len() > 1 {
                 let u = parts[1].to_ascii_lowercase();
-                if u.starts_with("mile") { "miles".to_string() } else if u.starts_with("kilo") { "kilometers".to_string() } else { return Err(rc_err(198, format!("unknown distance unit {}", parts[1]))); }
-            } else { "kilometers".to_string() };
+                if u == "mi" || u.starts_with("mile") {
+                    "miles".to_string()
+                } else if u == "km" || u.starts_with("kilo") {
+                    "kilometers".to_string()
+                } else {
+                    return Err(rc_err(198, format!("unknown distance unit {}", parts[1])));
+                }
+            } else {
+                "miles".to_string()
+            };
         }
         Ok((sys, unit))
     }
@@ -1179,7 +1860,79 @@ impl Interpreter {
             _ => Err(rc_err(199, format!("spmatrix subcommand {sub} not recognized"))),
         }
     }
+}
 
+fn sp_unique_ids_for_sample(ds: &Dataset, mask: &[bool]) -> Result<(Vec<f64>, Vec<usize>), String> {
+    let idcol = ds.column_index(&sp_id_var(ds))?;
+    let mut ids = Vec::new();
+    let mut rows = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
+    for (r, row) in ds.rows.iter().enumerate() {
+        if !mask[r] {
+            continue;
+        }
+        let v = row[idcol]
+            .as_number()
+            .ok_or_else(|| rc_err(459, "spatial-unit ID contains missing values"))?;
+        if !v.is_finite() {
+            return Err(rc_err(459, "spatial-unit ID contains missing values"));
+        }
+        if !seen.insert(v.to_bits()) {
+            return Err(rc_err(459, "spatial-unit ID does not uniquely identify observations"));
+        }
+        ids.push(v);
+        rows.push(r);
+    }
+    Ok((ids, rows))
+}
+
+fn sp_parse_using_file(main: &str) -> Result<(String, String), String> {
+    let trimmed = main.trim();
+    let mut in_quotes = false;
+    let bytes = trimmed.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            in_quotes = !in_quotes;
+            i += 1;
+            continue;
+        }
+        if !in_quotes && bytes[i].is_ascii_whitespace() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let kw_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if trimmed[kw_start..i].eq_ignore_ascii_case("using") {
+                let name = trimmed[..start].trim().to_string();
+                let file = strip_quotes(trimmed[i..].trim()).to_string();
+                if !name.is_empty() && !file.is_empty() {
+                    return Ok((name, file));
+                }
+                break;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    Err(rc_err(198, "expected: name using filename"))
+}
+
+fn sp_parse_norm_value(raw: &str) -> Result<String, String> {
+    let low = raw.trim().to_ascii_lowercase();
+    match low.as_str() {
+        "spectral" | "spectralradius" | "spectral_radius" => Ok("spectral".to_string()),
+        "minmax" | "min_max" => Ok("minmax".to_string()),
+        "row" | "rownormalize" => Ok("row".to_string()),
+        "none" => Ok("none".to_string()),
+        _ => Err(rc_err(198, format!("unknown normalization {low}"))),
+    }
+}
+
+impl Interpreter {
     fn spmatrix_create(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
         let (head, opts) = split_comma(arg);
         let (main_no_qual, opts_str, quals) = sp_parse_qualifiers_after(head.trim())?;
@@ -1201,29 +1954,16 @@ impl Interpreter {
             if low == "rook" { rook = true; continue; }
             if low == "first" { first_flag = true; continue; }
             if low == "second" { second_weight = Some(1.0); continue; }
-            if low.starts_with("second(") {
-                if let Some(inner) = parse_paren_option(&opt, &["second", "s"]) {
-                    second_weight = Some(inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid second() value"))?);
-                }
+            if let Some(inner) = parse_paren_option(&opt, &["second", "s"]) {
+                second_weight = Some(inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid second() value"))?);
                 continue;
             }
-            if low.starts_with("normalize(") {
-                if let Some(inner) = parse_paren_option(&opt, &["normalize", "norm"]) {
-                    norm = inner.trim().to_ascii_lowercase();
-                    norm = match norm.as_str() {
-                        "spectral" | "spectralradius" | "spectral_radius" => "spectral".to_string(),
-                        "minmax" | "min_max" => "minmax".to_string(),
-                        "row" | "rownormalize" => "row".to_string(),
-                        "none" => "none".to_string(),
-                        _ => return Err(rc_err(198, format!("unknown normalization {norm}"))),
-                    };
-                }
+            if let Some(inner) = parse_paren_option(&opt, &["normalize", "norm"]) {
+                norm = sp_parse_norm_value(inner.trim())?;
                 continue;
             }
-            if low.starts_with("vtruncate(") {
-                if let Some(inner) = parse_paren_option(&opt, &["vtruncate", "vtrunc"]) {
-                    vtruncate = Some(inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid vtruncate() value"))?);
-                }
+            if let Some(inner) = parse_paren_option(&opt, &["vtruncate", "vtrunc"]) {
+                vtruncate = Some(inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid vtruncate() value"))?);
                 continue;
             }
             return Err(rc_err(198, format!("option {opt} not allowed")));
@@ -1233,12 +1973,11 @@ impl Interpreter {
         }
         let ds = self.sp_require_set()?.clone();
         let mask = self.selected_mask(&ds, &quals)?;
-        let ids = sp_ids_for_dataset(&ds, Some(&mask))?;
+        let (ids, sample_rows) = sp_unique_ids_for_sample(&ds, &mask)?;
         let n = ids.len();
         if n == 0 { return Err(rc_err(200, "no observations")); }
         let mut mat = sp_zero(n);
         let kind = if kindarg.starts_with("cont") {
-            // geometry from shapefile
             let shp_name = sp_shpfile(&ds).ok_or_else(|| rc_err(459, "data not linked to a shapefile"))?;
             let shp_path = self.resolve_path(&shp_name)?;
             let geoms = shapefile_geoms(&shp_path)?;
@@ -1251,20 +1990,20 @@ impl Interpreter {
             let xcol = ds.column_index(&cx)?;
             let ycol = ds.column_index(&cy)?;
             let (cs, du) = sp_coordsys(&ds);
-            // map id -> (x,y)
-            let idcol = ds.column_index(&sp_id_var(&ds))?;
-            let mut coords: HashMap<u64, (f64, f64)> = HashMap::new();
-            for (r, row) in ds.rows.iter().enumerate() {
-                if !mask[r] { continue; }
-                if let (Some(id), Some(x), Some(y)) = (row[idcol].as_number(), row[xcol].as_number(), row[ycol].as_number()) {
-                    coords.entry(id.to_bits()).or_insert((x, y));
-                }
-            }
+            let coords: Vec<(f64, f64)> = sample_rows
+                .iter()
+                .map(|&r| {
+                    (
+                        ds.rows[r][xcol].as_number().unwrap_or(f64::NAN),
+                        ds.rows[r][ycol].as_number().unwrap_or(f64::NAN),
+                    )
+                })
+                .collect();
             for i in 0..n {
-                let (x1, y1) = *coords.get(&ids[i].to_bits()).unwrap_or(&(f64::NAN, f64::NAN));
+                let (x1, y1) = coords[i];
                 for j in 0..n {
                     if i == j { continue; }
-                    let (x2, y2) = *coords.get(&ids[j].to_bits()).unwrap_or(&(f64::NAN, f64::NAN));
+                    let (x2, y2) = coords[j];
                     let d = sp_pair_distance(&cs, &du, x1, y1, x2, y2);
                     if !d.is_finite() || d == 0.0 { mat[i][j] = 0.0; continue; }
                     let val = 1.0 / d;
@@ -1280,16 +2019,14 @@ impl Interpreter {
         };
         sp_normalize_matrix(&mut mat, &norm);
         let sm = SpatialMatrix { name: name.clone(), ids, mat, kind, norm, note: String::new() };
+        self.spatial.mats.insert(name.clone(), sm);
         if replace {
-            self.spatial.mats.insert(name.clone(), sm);
-            if !self.spatial.order.contains(&name) { self.spatial.order.push(name.clone()); }
-        } else {
-            self.spatial.mats.insert(name.clone(), sm);
-            self.spatial.order.push(name.clone());
+            self.spatial.order.retain(|n| n != &name);
         }
-        let _ = quiet;
-        // Print creation message similar to Stata
-        println!("  (weighting matrix {name} created)");
+        self.spatial.order.push(name.clone());
+        if !quiet {
+            println!("  (weighting matrix {name} created)");
+        }
         Ok(())
     }
 
@@ -1297,6 +2034,7 @@ impl Interpreter {
         let mut names: Vec<String> = self.spatial.mats.keys().cloned().collect();
         names.sort();
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("names".to_string(), Cell::String(names.join(" ")));
         if !quiet {
             if names.is_empty() {
@@ -1306,42 +2044,23 @@ impl Interpreter {
                 println!();
                 for name in &names {
                     let m = self.spatial.mats.get(name).unwrap();
-                    let (typ, is_ex) = self.sp_ex_post_meta(m);
                     let n = m.mat.len();
-                    println!("{:>28}      {:>6} x {:<6}   {:>10}      {:>12}", name, n, n, typ, m.norm);
-                    let _ = is_ex;
+                    println!("{:>28}      {:>6} x {:<6}   {:>10}      {:>12}", name, n, n, m.kind, m.norm);
                 }
             }
         }
         Ok(())
     }
 
-    fn sp_ex_post_meta(&self, m: &SpatialMatrix) -> (String, bool) {
-        let n = m.mat.len();
-        if n == 0 { return (m.kind.clone(), false); }
-        let mut c: Option<f64> = None;
-        let mut sym = true;
-        for i in 0..n {
-            for j in 0..n {
-                let v = m.mat[i][j];
-                if (m.mat[j][i] - v).abs() > 1e-12 { sym = false; }
-                if v.abs() <= 1e-14 { continue; }
-                match c {
-                    None => c = Some(v),
-                    Some(cv) if (cv - v).abs() > 1e-10 => return (m.kind.clone(), false),
-                    _ => {}
-                }
-            }
-        }
-        if sym && c.is_some() {
-            ("contiguity".to_string(), true)
-        } else {
-            (m.kind.clone(), false)
-        }
-    }
-
     fn spmatrix_summarize(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
-        let name = arg.split_whitespace().next().unwrap_or("").to_string();
+        let (main, opts) = split_comma(arg);
+        if !opts.trim().is_empty() {
+            return Err(rc_err(198, format!("option {} not allowed", opts.trim())));
+        }
+        let name = main.split_whitespace().next().unwrap_or("").to_string();
+        if name.is_empty() {
+            return Err(rc_err(198, "spmatrix summarize requires a matrix name"));
+        }
         let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         let n = m.mat.len();
         let mut min = f64::INFINITY;
@@ -1359,17 +2078,18 @@ impl Interpreter {
         }
         let mean = if n > 0 { sum / ((n * n) as f64) } else { f64::NAN };
         if min0 == f64::INFINITY { min0 = f64::NAN; }
-        let (typ, ex_post) = self.sp_ex_post_meta(&m);
+        let is_contiguity = m.kind == "contiguity";
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("n".to_string(), Cell::Number(n as f64));
         self.r_results.insert("min".to_string(), Cell::Number(min));
         self.r_results.insert("min0".to_string(), Cell::Number(min0));
         self.r_results.insert("mean".to_string(), Cell::Number(mean));
         self.r_results.insert("max".to_string(), Cell::Number(max));
-        self.r_results.insert("type".to_string(), Cell::String(typ.clone()));
+        self.r_results.insert("type".to_string(), Cell::String(m.kind.clone()));
         self.r_results.insert("normalization".to_string(), Cell::String(m.norm.clone()));
         let mut neigh = Vec::new();
-        if typ == "contiguity" && ex_post {
+        if is_contiguity && n > 0 {
             for row in &m.mat {
                 let k = row.iter().filter(|&&v| v.abs() > 1e-14).count() as f64;
                 neigh.push(k);
@@ -1384,7 +2104,7 @@ impl Interpreter {
         if !quiet {
             println!("Weighting matrix {name}");
             println!();
-            println!("          Type        {:>20}", typ);
+            println!("          Type        {:>20}", m.kind);
             println!("Normalization        {:>20}", m.norm);
             println!("Dimension            {:>20}", format!("{} x {}", n, n));
             println!("Elements");
@@ -1392,7 +2112,7 @@ impl Interpreter {
             println!("   minimum > 0       {:>20}", sp_fmt_num(min0));
             println!("   mean              {:>20}", sp_fmt_num(mean));
             println!("   max               {:>20}", sp_fmt_num(max));
-            if typ == "contiguity" && ex_post {
+            if is_contiguity && !neigh.is_empty() {
                 let nmin = neigh.iter().cloned().fold(f64::INFINITY, f64::min);
                 let nmax = neigh.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                 let nmean = neigh.iter().sum::<f64>() / (neigh.len() as f64);
@@ -1451,16 +2171,15 @@ impl Interpreter {
     }
 
     fn spmatrix_export(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
-        let mut tokens = arg.split_whitespace();
-        let name = tokens.next().unwrap_or("").to_string();
-        let using_kw = tokens.next().unwrap_or("");
-        let filename = tokens.next().unwrap_or("");
-        if name.is_empty() || !using_kw.eq_ignore_ascii_case("using") || filename.is_empty() {
-            return Err(rc_err(198, "spmatrix export requires: spmatrix export name using filename"));
+        let (main, opts) = split_comma(arg);
+        let (name, mut file) = sp_parse_using_file(main)?;
+        let mut replace = false;
+        for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("replace") { replace = true; }
+            else { return Err(rc_err(198, format!("option {opt} not allowed"))); }
         }
-        let replace = arg.to_ascii_lowercase().split(',').nth(1).map(|s| s.contains("replace")).unwrap_or(false);
         let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
-        let mut file = strip_quotes(filename).to_string();
         if Path::new(&file).extension().is_none() { file.push_str(".txt"); }
         let path = self.resolve_path(&file)?;
         if path.exists() && !replace { return Err(rc_err(602, format!("file {file} already exists"))); }
@@ -1482,14 +2201,14 @@ impl Interpreter {
 
     fn spmatrix_import(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(arg);
-        let tokens: Vec<String> = split_names(main.trim());
-        if tokens.len() < 3 || !tokens[1].eq_ignore_ascii_case("using") {
-            return Err(rc_err(198, "spmatrix import requires: spmatrix import name using filename"));
+        let (name, mut file) = sp_parse_using_file(main)?;
+        let mut replace = false;
+        for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("replace") { replace = true; }
+            else { return Err(rc_err(198, format!("option {opt} not allowed"))); }
         }
-        let name = tokens[0].clone();
-        let replace = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("replace"));
         if self.spatial.mats.contains_key(&name) && !replace { return Err(rc_err(110, format!("weighting matrix {name} already exists"))); }
-        let mut file = strip_quotes(&tokens[2]).to_string();
         if Path::new(&file).extension().is_none() { file.push_str(".txt"); }
         let path = self.resolve_path(&file)?;
         let content = fs::read_to_string(&path).map_err(|_| rc_err(601, format!("file {file} not found")))?;
@@ -1516,14 +2235,14 @@ impl Interpreter {
 
     fn spmatrix_save(&self, arg: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(arg);
-        let tokens: Vec<String> = split_names(main.trim());
-        if tokens.len() < 3 || !tokens[1].eq_ignore_ascii_case("using") {
-            return Err(rc_err(198, "spmatrix save requires: spmatrix save name using filename"));
+        let (name, mut file) = sp_parse_using_file(main)?;
+        let mut replace = false;
+        for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("replace") { replace = true; }
+            else { return Err(rc_err(198, format!("option {opt} not allowed"))); }
         }
-        let name = &tokens[0];
-        let replace = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("replace"));
-        let m = self.spatial.mats.get(name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
-        let mut file = strip_quotes(&tokens[2]).to_string();
+        let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         if Path::new(&file).extension().is_none() { file.push_str(".stswm"); }
         let path = self.resolve_path(&file)?;
         if path.exists() && !replace { return Err(rc_err(602, format!("file {file} already exists"))); }
@@ -1543,14 +2262,14 @@ impl Interpreter {
 
     fn spmatrix_use(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(arg);
-        let tokens: Vec<String> = split_names(main.trim());
-        if tokens.len() < 3 || !tokens[1].eq_ignore_ascii_case("using") {
-            return Err(rc_err(198, "spmatrix use requires: spmatrix use name using filename"));
+        let (name, mut file) = sp_parse_using_file(main)?;
+        let mut replace = false;
+        for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("replace") { replace = true; }
+            else { return Err(rc_err(198, format!("option {opt} not allowed"))); }
         }
-        let name = tokens[0].clone();
-        let replace = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("replace"));
         if self.spatial.mats.contains_key(&name) && !replace { return Err(rc_err(110, format!("weighting matrix {name} already exists"))); }
-        let mut file = strip_quotes(&tokens[2]).to_string();
         if Path::new(&file).extension().is_none() { file.push_str(".stswm"); }
         let path = self.resolve_path(&file)?;
         let content = fs::read_to_string(&path).map_err(|_| rc_err(601, format!("file {file} not found")))?;
@@ -1587,22 +2306,26 @@ impl Interpreter {
             None => return Err(rc_err(198, "spmatrix fromdata requires name = varlist")),
         };
         let name = lhs;
-        let replace = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("replace"));
-        let idist = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("idistance"));
+        let mut replace = false;
+        let mut idist = false;
         let mut norm = "spectral".to_string();
         for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("replace") { replace = true; continue; }
+            if opt.eq_ignore_ascii_case("idistance") { idist = true; continue; }
             if let Some(inner) = parse_paren_option(&opt, &["normalize", "norm"]) {
-                norm = inner.trim().to_ascii_lowercase();
-                norm = match norm.as_str() { "spectral" => "spectral", "minmax" => "minmax", "row" => "row", "none" => "none", _ => norm.as_str() }.to_string();
+                norm = sp_parse_norm_value(inner.trim())?;
+                continue;
             }
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
         if self.spatial.mats.contains_key(&name) && !replace { return Err(rc_err(110, format!("weighting matrix {name} already exists"))); }
         let ds = self.sp_require_set()?.clone();
         let cols = parser::expand_varlist_columns(&ds, &rhs)?;
         let n = ds.row_count();
         if cols.len() != n { return Err(rc_err(198, "varlist must contain one variable per observation")); }
-        let ids = sp_ids_for_dataset(&ds, None)?;
-        if ids.len() != n { return Err(rc_err(198, "data do not have one observation per spatial unit")); }
+        let mask = vec![true; n];
+        let (ids, _) = sp_unique_ids_for_sample(&ds, &mask)?;
         let mut mat = vec![vec![0.0; n]; n];
         for (i, row) in mat.iter_mut().enumerate().take(n) {
             for (j, cell) in row.iter_mut().enumerate().take(n) {
@@ -1620,7 +2343,6 @@ impl Interpreter {
     }
 
     fn spmatrix_userdefined(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
-        // spmatrix userdefined name = fcn(varlist) [, normalize() replace]
         let (main, opts) = split_comma(arg);
         let (lhs, mut rhs) = match main.split_once('=') {
             Some((a, b)) => (a.trim().to_string(), b.trim().to_string()),
@@ -1630,12 +2352,16 @@ impl Interpreter {
         let (body, opts2, quals) = sp_parse_qualifiers_after(&rhs)?;
         rhs = body.trim().to_string();
         let optsv: Vec<String> = split_option_tokens(opts).into_iter().chain(split_option_tokens(&opts2.unwrap_or_default())).collect();
-        let replace = optsv.iter().any(|o| o.eq_ignore_ascii_case("replace"));
+        let mut replace = false;
         let mut norm = "spectral".to_string();
-        for opt in optsv.iter() {
+        for opt in &optsv {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("replace") { replace = true; continue; }
             if let Some(inner) = parse_paren_option(opt, &["normalize", "norm"]) {
-                norm = inner.trim().to_ascii_lowercase();
+                norm = sp_parse_norm_value(inner.trim())?;
+                continue;
             }
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
         let open = rhs.find('(').ok_or_else(|| rc_err(198, "spmatrix userdefined requires fcn(varlist)"))?;
         let close = rhs.rfind(')').ok_or_else(|| rc_err(198, "spmatrix userdefined requires fcn(varlist)"))?;
@@ -1647,19 +2373,9 @@ impl Interpreter {
         if self.spatial.mats.contains_key(&name) && !replace { return Err(rc_err(110, format!("weighting matrix {name} already exists"))); }
         let ds = self.sp_require_set()?.clone();
         let mask = self.selected_mask(&ds, &quals)?;
-        let ids = sp_ids_for_dataset(&ds, Some(&mask))?;
+        let (ids, selected_rows) = sp_unique_ids_for_sample(&ds, &mask)?;
         let n = ids.len();
         let cols = parser::expand_varlist_columns(&ds, &varlist)?;
-        let idcol = ds.column_index(&sp_id_var(&ds))?;
-        let selected_rows: Vec<usize> = ds.rows.iter().enumerate().filter_map(|(r, row)| {
-            if !mask[r] { return None; }
-            let id = row[idcol].as_number()?;
-            // first occurrence per id
-            let first = ds.rows.iter().position(|rr| rr[idcol].as_number().map(|x| x.to_bits()) == Some(id.to_bits()));
-            if first == Some(r) { Some(r) } else { None }
-        }).collect();
-        if selected_rows.len() != n { return Err(rc_err(198, "could not align spatial units")); }
-        // Try to call Mata function through public helper; if unavailable, error.
         let mut mat = sp_zero(n);
         let symmetric = fcn.starts_with('S');
         for i in 0..n {
@@ -1692,13 +2408,14 @@ impl Interpreter {
     }
 
     fn spmatrix_matafromsp(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
-        let (main, _opts) = split_comma(arg);
-        let parts = split_names(main.trim());
-        // Expect: matamatrix matavec = spmatname
+        let (main, opts) = split_comma(arg);
+        if !opts.trim().is_empty() {
+            return Err(rc_err(198, format!("option {} not allowed", opts.trim())));
+        }
         let eqpos = main.find('=').ok_or_else(|| rc_err(198, "spmatrix matafromsp requires = spmatname"))?;
         let lhs: Vec<String> = main[..eqpos].split_whitespace().map(|s| s.to_string()).collect();
         let name = main[eqpos + 1..].split_whitespace().next().unwrap_or("").to_string();
-        if lhs.len() < 2 || name.is_empty() { return Err(rc_err(198, "spmatrix matafromsp requires: matamatrix matavec = spmatname")); }
+        if lhs.len() != 2 || name.is_empty() { return Err(rc_err(198, "spmatrix matafromsp requires: matamatrix matavec = spmatname")); }
         let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         let n = m.mat.len();
         let md = crate::mata::Mat { r: n, c: n, d: m.mat.iter().flatten().cloned().collect() };
@@ -1706,7 +2423,7 @@ impl Interpreter {
         let Some(mata) = self.mata.as_mut() else { return Err(rc_err(3499, "Mata is not available")); };
         mata.set_global(&lhs[0], crate::mata::Value::Real(md));
         mata.set_global(&lhs[1], crate::mata::Value::Real(idm));
-        let _ = (parts, quiet);
+        let _ = quiet;
         Ok(())
     }
 
@@ -1718,13 +2435,17 @@ impl Interpreter {
         };
         let name = lhs;
         let parts = split_names(rhs.trim());
-        if parts.len() < 2 { return Err(rc_err(198, "spmatrix spfrommata requires matrix and vector")); }
-        let replace = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("replace"));
+        if parts.len() != 2 { return Err(rc_err(198, "spmatrix spfrommata requires matrix and vector")); }
+        let mut replace = false;
         let mut norm = "spectral".to_string();
         for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("replace") { replace = true; continue; }
             if let Some(inner) = parse_paren_option(&opt, &["normalize", "norm"]) {
-                norm = inner.trim().to_ascii_lowercase();
+                norm = sp_parse_norm_value(inner.trim())?;
+                continue;
             }
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
         if self.spatial.mats.contains_key(&name) && !replace { return Err(rc_err(110, format!("weighting matrix {name} already exists"))); }
         let Some(mata) = self.mata.as_ref() else { return Err(rc_err(3499, "Mata is not available")); };
@@ -1754,7 +2475,10 @@ impl Interpreter {
 
     #[inline(never)]
     pub(super) fn exec_spgenerate(&mut self, rest: &str) -> Result<(), String> {
-        let (main_part, _opts_part) = split_comma(rest);
+        let (main_part, opts_part) = split_comma(rest);
+        if !opts_part.trim().is_empty() {
+            return Err(rc_err(198, format!("option {} not allowed", opts_part.trim())));
+        }
         let (type_name, name, expression, qualifiers) = parse_assignment(main_part)?;
         if name.is_empty() || !name.chars().next().map(|c| c.is_alphabetic() || c == '_').unwrap_or(false) || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return Err(rc_err(198, format!("{name} invalid name")));
@@ -1771,41 +2495,55 @@ impl Interpreter {
         let sm = self.spatial.mats.get(w_name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {w_name} not found")))?;
         let vcol = ds.column_index(v_name)?;
         let idcol = ds.column_index(&sp_id_var(&ds))?;
-        // Map each matrix ID to a variable value in the current data.
-        let mut vals_by_id: HashMap<u64, f64> = HashMap::new();
-        for row in &ds.rows {
-            if let (Some(id), Some(v)) = (row[idcol].as_number(), row[vcol].as_number()) {
-                vals_by_id.entry(id.to_bits()).or_insert(v);
-            }
-        }
+        let mask = self.selected_mask(&ds, &qualifiers)?;
         let nmat = sm.mat.len();
-        let mut xvec = vec![f64::NAN; nmat];
-        for (j, id) in sm.ids.iter().enumerate() {
-            if let Some(v) = vals_by_id.get(&id.to_bits()) { xvec[j] = *v; }
+        let mut id_to_idx: HashMap<u64, usize> = HashMap::with_capacity(nmat);
+        for (idx, &id) in sm.ids.iter().enumerate() {
+            id_to_idx.insert(id.to_bits(), idx);
         }
-        let mut out_vals = Vec::with_capacity(ds.row_count());
-        for row in &ds.rows {
-            let id = row[idcol].as_number();
-            if let Some(idv) = id {
-                if let Some(i) = sm.ids.iter().position(|x| x.to_bits() == idv.to_bits()) {
-                    let mut acc = 0.0;
-                    for (j, &xv) in xvec.iter().enumerate().take(nmat) {
-                        if sm.mat[i][j] != 0.0 && xv.is_finite() {
-                            acc += sm.mat[i][j] * xv;
+        // Group selected rows by time variable when xtset panel data are active.
+        let time_col = self.time_var.as_ref().and_then(|t| ds.column_index(t).ok());
+        let mut groups: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
+        for (r, &keep) in mask.iter().enumerate() {
+            if !keep { continue; }
+            let tkey = time_col.and_then(|tc| ds.rows[r][tc].as_number().map(|v| v.to_bits()));
+            groups.entry(tkey).or_default().push(r);
+        }
+        let mut out_vals = vec![Cell::Missing; ds.row_count()];
+        for rows in groups.values() {
+            let mut xvec = vec![f64::NAN; nmat];
+            let mut seen_ids: HashSet<u64> = HashSet::with_capacity(rows.len());
+            for &r in rows {
+                let id_opt = ds.rows[r][idcol].as_number().filter(|v| v.is_finite());
+                let Some(idv) = id_opt else { continue; };
+                if !seen_ids.insert(idv.to_bits()) {
+                    return Err(rc_err(459, "spatial-unit ID does not uniquely identify observations"));
+                }
+                if let Some(&j) = id_to_idx.get(&idv.to_bits()) {
+                    if let Some(v) = ds.rows[r][vcol].as_number() {
+                        if v.is_finite() {
+                            xvec[j] = v;
                         }
                     }
-                    out_vals.push(Cell::Number(acc));
-                } else {
-                    out_vals.push(Cell::Missing);
                 }
-            } else {
-                out_vals.push(Cell::Missing);
             }
-        }
-        let mask = self.selected_mask(&ds, &qualifiers)?;
-        if mask.iter().any(|&m| !m) {
-            for (i, &m) in mask.iter().enumerate() {
-                if !m { out_vals[i] = Cell::Missing; }
+            for &r in rows {
+                let id_opt = ds.rows[r][idcol].as_number().filter(|v| v.is_finite());
+                let Some(idv) = id_opt else { continue; };
+                let Some(&i) = id_to_idx.get(&idv.to_bits()) else { continue; };
+                let mut acc = 0.0_f64;
+                let mut missing = false;
+                for (j, &xv) in xvec.iter().enumerate().take(nmat) {
+                    let w = sm.mat[i][j];
+                    if w != 0.0 {
+                        if !xv.is_finite() {
+                            missing = true;
+                            break;
+                        }
+                        acc += w * xv;
+                    }
+                }
+                out_vals[r] = if missing { Cell::Missing } else { Cell::Number(acc) };
             }
         }
         let mut ds2 = ds;
@@ -1820,8 +2558,12 @@ impl Interpreter {
 
     #[inline(never)]
     pub(super) fn exec_spdistance(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let parts: Vec<String> = rest.split_whitespace().map(|s| s.to_string()).collect();
-        if parts.len() < 2 {
+        let (main, opts) = split_comma(rest);
+        if !opts.trim().is_empty() {
+            return Err(rc_err(198, format!("option {} not allowed", opts.trim())));
+        }
+        let parts: Vec<String> = main.split_whitespace().map(|s| s.to_string()).collect();
+        if parts.len() != 2 {
             return Err(rc_err(198, "spdistance requires two ID values"));
         }
         let id1: f64 = parts[0].parse().map_err(|_| rc_err(198, "invalid ID"))?;
@@ -1849,6 +2591,7 @@ impl Interpreter {
         let (cs, du) = sp_coordsys(&ds);
         let dist = sp_pair_distance(&cs, &du, x1, y1, x2, y2);
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("distance".to_string(), Cell::Number(dist));
         self.r_results.insert("coordsys".to_string(), Cell::String(cs.clone()));
         self.r_results.insert("dunits".to_string(), Cell::String(du.clone()));
@@ -1875,8 +2618,16 @@ impl Interpreter {
 
     #[inline(never)]
     pub(super) fn exec_spbalance(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (_, opts) = split_comma(rest);
-        let do_balance = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("balance"));
+        let (main, opts) = split_comma(rest);
+        if !main.trim().is_empty() {
+            return Err(rc_err(198, format!("{} invalid", main.trim())));
+        }
+        let mut do_balance = false;
+        for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("balance") { do_balance = true; }
+            else { return Err(rc_err(198, format!("option {opt} not allowed"))); }
+        }
         let pv = self.panel_var.clone().ok_or_else(|| rc_err(459, "data not xtset"))?;
         let tv = self.time_var.clone().ok_or_else(|| rc_err(459, "data not xtset"))?;
         let mut ds = self.dataset.as_ref().ok_or_else(|| rc_err(459, "data not xtset"))?.clone();
@@ -1893,8 +2644,9 @@ impl Interpreter {
         }
         let balanced = panels.values().all(|s| s.len() == all_times.len() && s.len() == panels.values().next().map(|x| x.len()).unwrap_or(0))
             && panels.values().all(|s| all_times.iter().all(|t| s.contains(&t.to_bits())));
-        self.r_results.clear();
         if !balanced && !do_balance {
+            self.r_results.clear();
+            self.r_matrices.clear();
             self.r_results.insert("balanced".to_string(), Cell::Number(0.0));
             if !quiet {
                 println!("  (data not strongly balanced)");
@@ -1904,6 +2656,8 @@ impl Interpreter {
             return Ok(());
         }
         if !do_balance {
+            self.r_results.clear();
+            self.r_matrices.clear();
             self.r_results.insert("balanced".to_string(), Cell::Number(1.0));
             if !quiet { println!("  (data strongly balanced)"); }
             return Ok(());
@@ -1917,6 +2671,9 @@ impl Interpreter {
             });
         }
         let common = common.unwrap_or_default();
+        if common.is_empty() {
+            return Err(rc_err(2000, "no observations"));
+        }
         let mut dropped_times: Vec<f64> = Vec::new();
         for t in &all_times {
             if !common.contains(&t.to_bits()) { dropped_times.push(*t); }
@@ -1926,6 +2683,8 @@ impl Interpreter {
         ds.rows.retain(|row| row[tcol].as_number().map(|t| common.contains(&t.to_bits())).unwrap_or(false));
         let ndrop = before - ds.row_count();
         self.dataset = Some(ds);
+        self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("balanced".to_string(), Cell::Number(1.0));
         self.r_results.insert("Ndropped".to_string(), Cell::Number(ndrop as f64));
         if !dropped_times.is_empty() {
@@ -1947,17 +2706,28 @@ impl Interpreter {
 
     #[inline(never)]
     pub(super) fn exec_spcompress(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (_, opts) = split_comma(rest);
-        let force = split_option_tokens(opts).iter().any(|o| o.eq_ignore_ascii_case("force"));
+        let (main, opts) = split_comma(rest);
+        if !main.trim().is_empty() {
+            return Err(rc_err(198, format!("{} invalid", main.trim())));
+        }
+        let mut force = false;
+        for opt in split_option_tokens(opts) {
+            if opt.trim().is_empty() { continue; }
+            if opt.eq_ignore_ascii_case("force") { force = true; }
+            else { return Err(rc_err(198, format!("option {opt} not allowed"))); }
+        }
         let ds = self.sp_require_set()?.clone();
         let shp_name = sp_shpfile(&ds).ok_or_else(|| rc_err(459, "data not linked to a shapefile"))?;
         let shp_path = self.resolve_path(&shp_name)?;
         let shp = Dataset::from_dta(&shp_path)?;
         let fn_path = self.globals.get("S_FN").cloned().ok_or_else(|| rc_err(459, "data not saved"))?;
-        let data_path = PathBuf::from(&fn_path);
+        let data_path = self.resolve_path(&fn_path)?;
         let stem = data_path.file_stem().and_then(|s| s.to_str()).unwrap_or("data").to_string();
         let new_shp_name = format!("{stem}_shp.dta");
-        let new_shp_path = self.resolve_path(&new_shp_name)?;
+        let new_shp_path = match data_path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.join(&new_shp_name),
+            _ => self.resolve_path(&new_shp_name)?,
+        };
         if new_shp_path.exists() && !force {
             return Err(rc_err(602, format!("file {new_shp_name} already exists")));
         }
@@ -1975,6 +2745,7 @@ impl Interpreter {
         }
         let ndrop = orig_ids.len().saturating_sub(ids.len());
         self.r_results.clear();
+        self.r_matrices.clear();
         self.r_results.insert("num_drop_ids".to_string(), Cell::Number(ndrop as f64));
         self.r_results.insert("num_ids".to_string(), Cell::Number(ids.len() as f64));
         if !quiet {
@@ -2019,39 +2790,34 @@ impl SWMatrix {
         }
         SWMatrix { ids: sm.ids.clone(), rows, trwpw, col_norm2 }
     }
-    fn matvec(&self, x: &[f64]) -> Vec<f64> {
-        let mut out = vec![0.0; self.rows.len()];
-        for (i, row) in self.rows.iter().enumerate() {
-            let mut s = 0.0;
-            for &(j, w) in row {
-                if j < x.len() && x[j].is_finite() {
-                    s += w * x[j];
-                }
-            }
-            out[i] = s;
-        }
-        out
-    }
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 struct SpWOp {
     sw: SWMatrix,
     row_pos: Vec<usize>,
     row_group: Vec<usize>,
     group_rows: Vec<Vec<Option<usize>>>,
     ngroups: usize,
+    /// Sparse rows of the sample-restricted submatrix W_S indexed by sample row 0..n.
+    sub_rows: Vec<Vec<(usize, f64)>>,
+    /// Diagonal of W_S' W_S (column squared norms within the active sample).
+    sub_col_norm2: Vec<f64>,
+    /// Trace of W_S' W_S within the active sample.
+    sub_trwpw: f64,
 }
 
 impl SpWOp {
     fn build(sm: &SpatialMatrix, row_ids: &[f64], row_groups: &[usize], force: bool) -> Result<Self, String> {
         let sw = SWMatrix::from_sm(sm);
         let m = sw.ids.len();
+        let n = row_ids.len();
         let mut id_pos: HashMap<u64, usize> = HashMap::new();
         for (j, id) in sw.ids.iter().enumerate() {
             id_pos.entry(id.to_bits()).or_insert(j);
         }
-        let mut row_pos = Vec::with_capacity(row_ids.len());
+        let mut row_pos = Vec::with_capacity(n);
         for id in row_ids {
             if !id.is_finite() {
                 return Err(rc_err(459, "missing spatial-unit ID"));
@@ -2077,42 +2843,65 @@ impl SpWOp {
                 return Err(rc_err(459, "estimation sample is a proper subset of the sample used to create the weighting matrix; specify force to override"));
             }
         }
-        Ok(SpWOp { sw, row_pos, row_group: row_groups.to_vec(), group_rows, ngroups })
-    }
-
-    fn apply(&self, x: &[f64]) -> Vec<f64> {
-        let n = self.row_pos.len();
-        let mut out = vec![0.0; n];
-        for (r, slot) in out.iter_mut().enumerate().take(n) {
-            let g = self.row_group[r];
-            let p = self.row_pos[r];
-            let mut s = 0.0;
-            if let Some(rows) = self.sw.rows.get(p) {
-                for &(j, w) in rows {
-                    if let Some(Some(idx)) = self.group_rows.get(g).and_then(|gr| gr.get(j)) {
-                        let v = x[*idx];
-                        if v.is_finite() { s += w * v; }
+        // Build sample-restricted sparse operator W_S.
+        let mut sub_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(n);
+        let mut sub_col_norm2 = vec![0.0_f64; n];
+        let mut sub_trwpw = 0.0_f64;
+        for r in 0..n {
+            let g = row_groups[r];
+            let p = row_pos[r];
+            let mut row = Vec::new();
+            if let Some(sw_row) = sw.rows.get(p) {
+                if let Some(gr) = group_rows.get(g) {
+                    for &(j, w) in sw_row {
+                        if let Some(Some(c)) = gr.get(j) {
+                            row.push((*c, w));
+                            sub_col_norm2[*c] += w * w;
+                            sub_trwpw += w * w;
+                        }
                     }
                 }
             }
-            *slot = s;
+            sub_rows.push(row);
+        }
+        Ok(SpWOp {
+            sw,
+            row_pos,
+            row_group: row_groups.to_vec(),
+            group_rows,
+            ngroups,
+            sub_rows,
+            sub_col_norm2,
+            sub_trwpw,
+        })
+    }
+
+    fn apply(&self, x: &[f64]) -> Vec<f64> {
+        let n = self.sub_rows.len();
+        let mut out = vec![0.0; n];
+        for (r, row) in self.sub_rows.iter().enumerate() {
+            let mut s = 0.0;
+            for &(c, w) in row {
+                let v = x[c];
+                if v.is_finite() {
+                    s += w * v;
+                }
+            }
+            out[r] = s;
         }
         out
     }
 
     fn apply_transpose(&self, x: &[f64]) -> Vec<f64> {
-        let n = self.row_pos.len();
+        let n = self.sub_rows.len();
         let mut out = vec![0.0; n];
-        for (r, &val) in x.iter().enumerate().take(n) {
-            let g = self.row_group[r];
-            let p = self.row_pos[r];
-            if !val.is_finite() || val == 0.0 { continue; }
-            if let Some(rows) = self.sw.rows.get(p) {
-                for &(j, w) in rows {
-                    if let Some(Some(idx)) = self.group_rows.get(g).and_then(|gr| gr.get(j)) {
-                        out[*idx] += w * val;
-                    }
-                }
+        for (r, row) in self.sub_rows.iter().enumerate() {
+            let val = x[r];
+            if !val.is_finite() || val == 0.0 {
+                continue;
+            }
+            for &(c, w) in row {
+                out[c] += w * val;
             }
         }
         out
@@ -2124,13 +2913,12 @@ impl SpWOp {
         (0..a.len()).map(|i| a[i] + t[i]).collect()
     }
 
+    /// Heteroskedastic moment operator: A2 = W_S' W_S - diag(W_S' W_S).
     fn apply_a2(&self, x: &[f64]) -> Vec<f64> {
         let w = self.apply(x);
         let mut t = self.apply_transpose(&w);
-        for r in 0..self.row_pos.len() {
-            let p = self.row_pos[r];
-            let d = self.sw.col_norm2.get(p).copied().unwrap_or(0.0);
-            t[r] -= d * x[r];
+        for (r, val) in t.iter_mut().enumerate() {
+            *val -= self.sub_col_norm2[r] * x[r];
         }
         t
     }
@@ -2139,44 +2927,200 @@ impl SpWOp {
         self.apply_a2(x).into_iter().map(|v| 2.0 * v).collect()
     }
 
-    fn trace_powers(&self, kmax: usize) -> Vec<f64> {
-        let n = self.sw.rows.len();
-        let nnz: usize = self.sw.rows.iter().map(|r| r.len()).sum();
-        let nvec = if nnz > 120_000 { 4 } else { 12 };
-        let mut traces = vec![0.0; kmax + 1];
+    /// Exact spectral radius of the sample-restricted submatrix W_S.
+    fn sub_spectral_radius(&self) -> f64 {
+        let n = self.sub_rows.len();
+        if n == 0 {
+            return 0.0;
+        }
+        if n <= 200 {
+            let mut dense = vec![vec![0.0_f64; n]; n];
+            for (i, row) in self.sub_rows.iter().enumerate() {
+                for &(j, w) in row {
+                    dense[i][j] += w;
+                }
+            }
+            return sp_spectral_radius(&dense);
+        }
+        if let Some(sym) = sp_try_diagonally_symmetrize(&self.sub_rows) {
+            return sp_sym_eigenvalues(&sym)
+                .into_iter()
+                .map(|v| v.abs())
+                .fold(0.0_f64, f64::max);
+        }
+        // Fallback: shifted power iteration if nonnegative, else Arnoldi.
+        let nonneg = self.sub_rows.iter().all(|row| row.iter().all(|&(_, v)| v >= -1e-15));
+        if nonneg {
+            let alpha = self
+                .sub_rows
+                .iter()
+                .map(|row| row.iter().map(|(_, v)| v.abs()).sum::<f64>())
+                .fold(0.0_f64, f64::max);
+            if alpha <= 0.0 {
+                return 0.0;
+            }
+            let mut v: Vec<f64> = (0..n)
+                .map(|i| 1.0 + 0.01 * (((i.wrapping_mul(2654435761)) % 97) as f64) / 97.0)
+                .collect();
+            let vn = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            for x in &mut v {
+                *x /= vn;
+            }
+            let mut lam = 0.0_f64;
+            for iter_i in 0..2000 {
+                let mut y = self.apply(&v);
+                for i in 0..n {
+                    y[i] += alpha * v[i];
+                }
+                let norm = y.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if norm == 0.0 || !norm.is_finite() {
+                    return 0.0;
+                }
+                let new_lam = sp_dot(&v, &y) / sp_dot(&v, &v);
+                if (new_lam - lam).abs() <= 1e-13 * (1.0 + new_lam.abs()) && iter_i > 10 {
+                    lam = new_lam;
+                    break;
+                }
+                lam = new_lam;
+                for i in 0..n {
+                    v[i] = y[i] / norm;
+                }
+            }
+            return (lam - alpha).max(0.0);
+        }
+        let m = n.min(60);
         let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
-        let mut rng = || {
+        let mut next_u = || {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            state
+            ((state as f64) / (u64::MAX as f64)) - 0.5
         };
-        for _ in 0..nvec {
-            let v: Vec<f64> = (0..n).map(|_| if rng() & 1 == 0 { 1.0 } else { -1.0 }).collect();
-            let mut cur = v.clone();
-            for tr in traces.iter_mut().take(kmax + 1).skip(1) {
-                cur = self.sw.matvec(&cur);
-                let t: f64 = v.iter().zip(cur.iter()).map(|(a, b)| a * b).sum::<f64>() / (n.max(1) as f64);
-                *tr += t;
+        let mut v0: Vec<f64> = (0..n).map(|_| next_u()).collect();
+        let v0n = v0.iter().map(|x| x * x).sum::<f64>().sqrt();
+        for x in &mut v0 {
+            *x /= v0n;
+        }
+        let mut basis: Vec<Vec<f64>> = vec![v0];
+        let mut hm = vec![vec![0.0_f64; m]; m];
+        let mut actual = m;
+        for j in 0..m {
+            let mut w = self.apply(&basis[j]);
+            for i in 0..=j {
+                let h = sp_dot(&basis[i], &w);
+                hm[i][j] = h;
+                for k in 0..n {
+                    w[k] -= h * basis[i][k];
+                }
+            }
+            let h_next = w.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if j + 1 < m {
+                if h_next <= 1e-13 {
+                    actual = j + 1;
+                    break;
+                }
+                hm[j + 1][j] = h_next;
+                for x in &mut w {
+                    *x /= h_next;
+                }
+                basis.push(w);
             }
         }
-        for tr in traces.iter_mut().take(kmax + 1).skip(1) {
-            *tr = *tr / (nvec as f64) * (self.ngroups.max(1) as f64);
-        }
-        traces[1] = 0.0;
-        traces
+        let h_sub: Vec<Vec<f64>> = hm.into_iter().take(actual).map(|r| r.into_iter().take(actual).collect()).collect();
+        sp_general_eigenvalues(&h_sub)
+            .into_iter()
+            .map(|(re, im)| re.hypot(im))
+            .fold(0.0_f64, f64::max)
     }
 }
 
-fn sp_logdet_from_traces(beta: f64, traces: &[f64]) -> f64 {
-    if beta == 0.0 { return 0.0; }
-    let mut s = 0.0;
-    let mut p = beta;
-    for (k, &tr) in traces.iter().enumerate().skip(1) {
-        if k > 1 { p *= beta; }
-        s -= p * tr / (k as f64);
+/// Exact log-determinant evaluator for `ln|det(I_n - alpha * W_S)|`.
+enum SpLogDet<'a> {
+    Eigs { eigs: Vec<(f64, f64)>, bounds: (f64, f64) },
+    DenseLu { wop: &'a SpWOp, bounds: (f64, f64) },
+}
+
+impl<'a> SpLogDet<'a> {
+    fn from_wop(wop: &'a SpWOp) -> Self {
+        let n = wop.sub_rows.len();
+        if n <= 2500 {
+            if let Some(sym) = sp_try_diagonally_symmetrize(&wop.sub_rows) {
+                let evs = sp_sym_eigenvalues(&sym);
+                let eigs: Vec<(f64, f64)> = evs.into_iter().map(|e| (e, 0.0)).collect();
+                let bounds = sp_bounds_from_eigs(&eigs);
+                return SpLogDet::Eigs { eigs, bounds };
+            }
+        }
+        if n <= 600 {
+            let mut dense = vec![vec![0.0_f64; n]; n];
+            for (i, row) in wop.sub_rows.iter().enumerate() {
+                for &(j, w) in row {
+                    dense[i][j] += w;
+                }
+            }
+            let eigs = sp_general_eigenvalues(&dense);
+            let bounds = sp_bounds_from_eigs(&eigs);
+            return SpLogDet::Eigs { eigs, bounds };
+        }
+        let rho = wop.sub_spectral_radius().max(1e-12);
+        SpLogDet::DenseLu { wop, bounds: (-0.999 / rho, 0.999 / rho) }
     }
-    s
+
+    fn bounds(&self) -> (f64, f64) {
+        match self {
+            SpLogDet::Eigs { bounds, .. } => *bounds,
+            SpLogDet::DenseLu { bounds, .. } => *bounds,
+        }
+    }
+
+    fn logdet(&self, alpha: f64) -> Option<f64> {
+        if alpha == 0.0 {
+            return Some(0.0);
+        }
+        match self {
+            SpLogDet::Eigs { eigs, .. } => {
+                let mut s = 0.0_f64;
+                for &(re, im) in eigs {
+                    let dr = 1.0 - alpha * re;
+                    let di = alpha * im;
+                    let mag2 = dr * dr + di * di;
+                    if !mag2.is_finite() || mag2 <= 1e-30 {
+                        return None;
+                    }
+                    s += 0.5 * mag2.ln();
+                }
+                Some(s)
+            }
+            SpLogDet::DenseLu { wop, .. } => sp_lu_logdet_i_minus_a_w(&wop.sub_rows, alpha),
+        }
+    }
+}
+
+fn sp_bounds_from_eigs(eigs: &[(f64, f64)]) -> (f64, f64) {
+    let rho_max = eigs
+        .iter()
+        .map(|&(re, im)| re.hypot(im))
+        .fold(0.0_f64, f64::max)
+        .max(1e-12);
+    let mut min_real = f64::INFINITY;
+    let mut max_real = f64::NEG_INFINITY;
+    for &(re, im) in eigs {
+        if im.abs() <= 1e-10 * (1.0 + re.abs()) {
+            min_real = min_real.min(re);
+            max_real = max_real.max(re);
+        }
+    }
+    let lo = if min_real.is_finite() && min_real < -1e-12 {
+        0.999 / min_real
+    } else {
+        -0.999 / rho_max
+    };
+    let hi = if max_real.is_finite() && max_real > 1e-12 {
+        0.999 / max_real
+    } else {
+        0.999 / rho_max
+    };
+    (lo, hi)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2234,7 +3178,11 @@ fn sp_parse_est_opts(opts: &str) -> Result<SpEstOpts, String> {
             continue;
         }
         if let Some(inner) = parse_paren_option(&tok, &["level", "l"]) {
-            o.level = Some(inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid level()"))?);
+            let lv = inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid level()"))?;
+            if !(10.0..=99.99).contains(&lv) {
+                return Err(rc_err(198, "level() must be between 10 and 99.99"));
+            }
+            o.level = Some(lv);
             continue;
         }
         if let Some(inner) = parse_paren_option(&tok, &["vce"]) {
@@ -2244,7 +3192,6 @@ fn sp_parse_est_opts(opts: &str) -> Result<SpEstOpts, String> {
             else { return Err(rc_err(198, format!("vce({}) not allowed", inner.trim()))); }
             continue;
         }
-        if low.contains('(') { continue; }
         if matches!(low.as_str(), "noci" | "nopvalues" | "noomitted" | "vsquish" | "noemptycells" | "baselevels"
             | "allbaselevels" | "nofvlabel" | "nolstretch" | "nocnsreport" | "coeflegend" | "log" | "nolog"
             | "trace" | "gradient" | "showstep" | "hessian" | "showtolerance" | "nonrtolerance" | "difficult")
@@ -2423,17 +3370,52 @@ struct SpTslsOut {
     resid: Vec<f64>,
 }
 
+fn sp_active_col_indices(cols: &[Vec<f64>]) -> Vec<usize> {
+    let n = cols.first().map(|c| c.len()).unwrap_or(0);
+    let mut basis: Vec<Vec<f64>> = Vec::new();
+    let mut active: Vec<usize> = Vec::new();
+    for (idx, col) in cols.iter().enumerate() {
+        if col.len() != n {
+            continue;
+        }
+        let mut v = col.clone();
+        let orig_norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if !orig_norm.is_finite() || orig_norm <= 1e-12 {
+            continue;
+        }
+        for q in &basis {
+            let d: f64 = q.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
+            for i in 0..n {
+                v[i] -= d * q[i];
+            }
+        }
+        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if norm.is_finite() && norm > 1e-10 * orig_norm.max(1.0) {
+            for x in &mut v {
+                *x /= norm;
+            }
+            basis.push(v);
+            active.push(idx);
+        }
+    }
+    active
+}
+
 fn sp_tsls(y: &[f64], x_cols: &[Vec<f64>], z_cols: &[Vec<f64>], robust: bool) -> Result<SpTslsOut, String> {
     let n = y.len();
     let k = x_cols.len();
     if k == 0 { return Err(rc_err(200, "no regressors")); }
     if z_cols.is_empty() { return Err(rc_err(200, "no instruments")); }
+    let active = sp_active_col_indices(x_cols);
+    let ka = active.len();
+    if ka == 0 { return Err(rc_err(200, "no non-collinear regressors")); }
     let q = sp_orthonormal(z_cols);
-    if q.len() < k {
-        return Err(rc_err(200, format!("insufficient instruments: {} independent instruments for {k} regressors", q.len())));
+    if q.len() < ka {
+        return Err(rc_err(200, format!("insufficient instruments: {} independent instruments for {ka} regressors", q.len())));
     }
-    let mut xhat_cols: Vec<Vec<f64>> = Vec::with_capacity(k);
-    for xc in x_cols {
+    let x_act: Vec<&Vec<f64>> = active.iter().map(|&i| &x_cols[i]).collect();
+    let mut xhat_cols: Vec<Vec<f64>> = Vec::with_capacity(ka);
+    for xc in &x_act {
         let mut v = vec![0.0; n];
         for qv in &q {
             let d: f64 = qv.iter().zip(xc.iter()).map(|(a, b)| a * b).sum();
@@ -2441,42 +3423,51 @@ fn sp_tsls(y: &[f64], x_cols: &[Vec<f64>], z_cols: &[Vec<f64>], robust: bool) ->
         }
         xhat_cols.push(v);
     }
-    let mut xtx = vec![vec![0.0; k]; k];
-    let mut xty = vec![0.0; k];
+    let mut xtx = vec![vec![0.0; ka]; ka];
+    let mut xty = vec![0.0; ka];
     for i in 0..n {
-        for a in 0..k {
+        for a in 0..ka {
             let xa = xhat_cols[a][i];
             if xa == 0.0 { continue; }
             xty[a] += xa * y[i];
-            for b in 0..k { xtx[a][b] += xa * xhat_cols[b][i]; }
+            for b in 0..ka { xtx[a][b] += xa * xhat_cols[b][i]; }
         }
     }
     let inv = sp_inv(&xtx)?;
-    let mut beta = vec![0.0; k];
-    for a in 0..k {
-        for b in 0..k { beta[a] += inv[a][b] * xty[b]; }
+    let mut beta_a = vec![0.0; ka];
+    for a in 0..ka {
+        for b in 0..ka { beta_a[a] += inv[a][b] * xty[b]; }
     }
     let mut resid = vec![0.0; n];
     for i in 0..n {
         let mut pred = 0.0;
-        for a in 0..k { pred += x_cols[a][i] * beta[a]; }
+        for a in 0..ka { pred += x_act[a][i] * beta_a[a]; }
         resid[i] = y[i] - pred;
     }
-    let mut vcov = vec![vec![0.0; k]; k];
-    if robust {
-        let mut meat = vec![vec![0.0; k]; k];
+    let vcov_a = if robust {
+        let mut meat = vec![vec![0.0; ka]; ka];
         for i in 0..n {
             let e2 = resid[i] * resid[i];
             if e2 == 0.0 { continue; }
-            for a in 0..k {
-                for b in 0..k { meat[a][b] += e2 * xhat_cols[a][i] * xhat_cols[b][i]; }
+            for a in 0..ka {
+                for b in 0..ka { meat[a][b] += e2 * xhat_cols[a][i] * xhat_cols[b][i]; }
             }
         }
-        vcov = sp_mul(&sp_mul(&inv, &meat), &inv);
+        sp_mul(&sp_mul(&inv, &meat), &inv)
     } else {
         let s2: f64 = resid.iter().map(|e| e * e).sum::<f64>() / (n as f64);
-        for a in 0..k {
-            for b in 0..k { vcov[a][b] = s2 * inv[a][b]; }
+        let mut v = vec![vec![0.0; ka]; ka];
+        for a in 0..ka {
+            for b in 0..ka { v[a][b] = s2 * inv[a][b]; }
+        }
+        v
+    };
+    let mut beta = vec![0.0; k];
+    let mut vcov = vec![vec![0.0; k]; k];
+    for (ai, &oi) in active.iter().enumerate() {
+        beta[oi] = beta_a[ai];
+        for (aj, &oj) in active.iter().enumerate() {
+            vcov[oi][oj] = vcov_a[ai][aj];
         }
     }
     Ok(SpTslsOut { beta, vcov, resid })
@@ -2493,31 +3484,43 @@ fn sp_moments_two(u: &[f64], wop: &SpWOp, rho: f64) -> (f64, f64) {
     (m1, m2)
 }
 
-fn sp_opt_rho_two(u: &[f64], wop: &SpWOp, weight: Option<[f64; 3]>) -> f64 {
+fn sp_opt_rho_two(u: &[f64], wop: &SpWOp, weight: Option<[f64; 3]>) -> (f64, usize) {
     let [p00, p01, p11] = weight.unwrap_or([1.0, 0.0, 1.0]);
+    let rho_max = wop.sub_spectral_radius().max(1e-12);
+    let r_lo = -0.999 / rho_max;
+    let r_hi = 0.999 / rho_max;
     let obj = |rho: f64| -> f64 {
         let (m1, m2) = sp_moments_two(u, wop, rho);
         p00 * m1 * m1 + 2.0 * p01 * m1 * m2 + p11 * m2 * m2
     };
-    let mut best = 0.0;
+    let ngrid = 98usize;
+    let step = (r_hi - r_lo) / (ngrid as f64);
+    let mut best = 0.0_f64;
     let mut best_obj = f64::INFINITY;
-    let mut r = -0.98;
-    while r <= 0.980001 {
+    for gi in 0..=ngrid {
+        let r = r_lo + (gi as f64) * step;
         let o = obj(r);
-        if o < best_obj { best_obj = o; best = r; }
-        r += 0.02;
+        if o < best_obj {
+            best_obj = o;
+            best = r;
+        }
     }
-    let mut lo = (best - 0.02).max(-0.999);
-    let mut hi = (best + 0.02).min(0.999);
+    let mut lo = (best - step).max(r_lo);
+    let mut hi = (best + step).min(r_hi);
     let phi = (5.0_f64.sqrt() - 1.0) / 2.0;
-    for _ in 0..50 {
+    let mut iters = 0usize;
+    for _ in 0..60 {
+        iters += 1;
         let c = hi - phi * (hi - lo);
         let d = lo + phi * (hi - lo);
         let fc = obj(c);
         let fd = obj(d);
         if fc < fd { hi = d; } else { lo = c; }
+        if (hi - lo) <= 1e-11 * (1.0 + best.abs()) {
+            break;
+        }
     }
-    0.5 * (lo + hi)
+    (0.5 * (lo + hi), iters)
 }
 
 fn sp_rho_se_two(u: &[f64], wop: &SpWOp, rho: f64, weight: [f64; 3]) -> f64 {
@@ -2532,32 +3535,36 @@ fn sp_rho_se_two(u: &[f64], wop: &SpWOp, rho: f64, weight: [f64; 3]) -> f64 {
     if q > 1e-18 { (1.0 / (q * n)).sqrt() } else { f64::NAN }
 }
 
-fn sp_weighted_traces(wop: &SpWOp) -> (f64, f64, f64) {
-    let sw = &wop.sw;
-    let m = sw.rows.len();
-    let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
-    for (i, row) in sw.rows.iter().enumerate() {
+/// Compute the trace terms for the GMM weighting matrix `Psi` on the
+/// sample-restricted operator `wop.sub_rows`.
+///
+/// When `hetero == false`, returns unweighted `(tr(A1s^2), tr(A1s*A2s), tr(A2s^2))`
+/// to be scaled by `sigma4 / (2 * n)`.
+/// When `hetero == true`, returns the residual-weighted quadratic traces
+/// `(sum A1s_ij^2 e_i^2 e_j^2, sum A1s_ij A2s_ij e_i^2 e_j^2, sum A2s_ij^2 e_i^2 e_j^2)`
+/// to be scaled by `1 / (2 * n)`.
+fn sp_weighted_traces(wop: &SpWOp, hetero: bool, eps: &[f64]) -> (f64, f64, f64) {
+    let n = wop.sub_rows.len();
+    let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    for (i, row) in wop.sub_rows.iter().enumerate() {
         for &(j, w) in row {
-            if j < m { cols[j].push((i, w)); }
+            if j < n {
+                cols[j].push((i, w));
+            }
         }
     }
     let cost: usize = cols.iter().map(|c| c.len() * c.len()).sum();
-    let ng = wop.ngroups.max(1) as f64;
-    if cost <= 8_000_000 && m <= 5000 {
-        let mut bmat = vec![vec![0.0_f64; m]; m];
-        for (i, row) in sw.rows.iter().enumerate() {
+    if cost <= 8_000_000 && n <= 5000 {
+        let mut bmat = vec![vec![0.0_f64; n]; n];
+        for (i, row) in wop.sub_rows.iter().enumerate() {
             for &(j, w) in row {
-                if j < m {
+                if j < n {
                     bmat[i][j] += w;
                     bmat[j][i] += w;
                 }
             }
         }
-        let mut tr11 = 0.0;
-        for row in &bmat {
-            for &v in row { tr11 += v * v; }
-        }
-        let mut a2 = vec![vec![0.0_f64; m]; m];
+        let mut a2 = vec![vec![0.0_f64; n]; n];
         for col in &cols {
             for &(i, wi) in col {
                 for &(j, wj) in col {
@@ -2565,39 +3572,77 @@ fn sp_weighted_traces(wop: &SpWOp) -> (f64, f64, f64) {
                 }
             }
         }
-        for (i, row) in a2.iter_mut().enumerate().take(m) {
-            row[i] -= sw.col_norm2.get(i).copied().unwrap_or(0.0);
+        for (i, row) in a2.iter_mut().enumerate().take(n) {
+            row[i] -= wop.sub_col_norm2[i];
         }
-        let mut tr12 = 0.0;
-        for (i, row) in sw.rows.iter().enumerate() {
-            for &(j, w) in row {
-                if j < m { tr12 += 4.0 * w * a2[i][j]; }
+        if hetero {
+            let e2: Vec<f64> = eps.iter().map(|&e| e * e).collect();
+            let mut s11 = 0.0;
+            let mut s12 = 0.0;
+            let mut s22 = 0.0;
+            for i in 0..n {
+                let ei = e2[i];
+                for j in 0..n {
+                    let eij = ei * e2[j];
+                    let bij = bmat[i][j];
+                    if bij != 0.0 {
+                        s11 += bij * bij * eij;
+                    }
+                    let aij = a2[i][j];
+                    if aij != 0.0 {
+                        s22 += 4.0 * aij * aij * eij;
+                    }
+                }
             }
+            for (i, row) in wop.sub_rows.iter().enumerate() {
+                let ei = e2[i];
+                for &(j, w) in row {
+                    if j < n {
+                        s12 += 4.0 * w * a2[i][j] * ei * e2[j];
+                    }
+                }
+            }
+            (s11, s12, s22)
+        } else {
+            let mut tr11 = 0.0;
+            for row in &bmat {
+                for &v in row { tr11 += v * v; }
+            }
+            let mut tr12 = 0.0;
+            for (i, row) in wop.sub_rows.iter().enumerate() {
+                for &(j, w) in row {
+                    if j < n { tr12 += 4.0 * w * a2[i][j]; }
+                }
+            }
+            let mut tr22 = 0.0;
+            for row in &a2 {
+                for &v in row { tr22 += 4.0 * v * v; }
+            }
+            (tr11, tr12, tr22)
         }
-        let mut tr22 = 0.0;
-        for row in &a2 {
-            for &v in row { tr22 += 4.0 * v * v; }
-        }
-        (tr11 * ng, tr12 * ng, tr22 * ng)
     } else {
         // Hutchinson fallback for very dense/large matrices.
-        let n = wop.row_pos.len();
         let mut state: u64 = 0x1234_5678_9abc_def1;
         let mut rng = || { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state };
-        let nvec = 8usize;
+        let nvec = 12usize;
         let mut s11 = 0.0;
         let mut s12 = 0.0;
         let mut s22 = 0.0;
+        let scale: Vec<f64> = if hetero {
+            eps.iter().map(|&e| e.abs()).collect()
+        } else {
+            vec![1.0; n]
+        };
         for _ in 0..nvec {
             let v: Vec<f64> = (0..n).map(|_| if rng() & 1 == 0 { 1.0 } else { -1.0 }).collect();
-            let a1v = wop.apply_a1s(&v);
-            let a1a1v = wop.apply_a1s(&a1v);
-            s11 += sp_dot(&v, &a1a1v);
-            let a2v = wop.apply_a2(&v);
-            let a2a2v = wop.apply_a2(&a2v);
-            s22 += 4.0 * sp_dot(&v, &a2a2v);
-            let wa2v = wop.apply(&a2v);
-            s12 += 4.0 * sp_dot(&v, &wa2v);
+            let sv: Vec<f64> = (0..n).map(|i| scale[i] * v[i]).collect();
+            let a1sv = wop.apply_a1s(&sv);
+            let a2sv = wop.apply_a2s(&sv);
+            let w1: Vec<f64> = (0..n).map(|i| scale[i] * a1sv[i]).collect();
+            let w2: Vec<f64> = (0..n).map(|i| scale[i] * a2sv[i]).collect();
+            s11 += sp_dot(&w1, &w1);
+            s12 += sp_dot(&w1, &w2);
+            s22 += sp_dot(&w2, &w2);
         }
         (s11 / nvec as f64, s12 / nvec as f64, s22 / nvec as f64)
     }
@@ -2618,7 +3663,7 @@ fn sp_fit_gs2sls(
     z_base: &[Vec<f64>],
     z_lag: &[Vec<f64>],
     err_w: Option<&SpWOp>,
-    robust: bool,
+    hetero: bool,
 ) -> Result<SpGmmResult, String> {
     let n = y.len();
     let mut xall: Vec<Vec<f64>> = Vec::new();
@@ -2627,14 +3672,14 @@ fn sp_fit_gs2sls(
     let mut z_all: Vec<Vec<f64>> = Vec::new();
     z_all.extend(z_base.iter().cloned());
     z_all.extend(z_lag.iter().cloned());
-    let first = sp_tsls(y, &xall, &z_all, robust)?;
+    let first = sp_tsls(y, &xall, &z_all, hetero)?;
     let mut rho = 0.0;
     let mut rho_se = 0.0;
     let mut iterations = 1usize;
     let mut beta = first.beta.clone();
     let mut vcov = first.vcov.clone();
     if let Some(wop) = err_w {
-        let rho0 = sp_opt_rho_two(&first.resid, wop, None);
+        let (rho0, it0) = sp_opt_rho_two(&first.resid, wop, None);
         let wy = wop.apply(y);
         let mut y_t = vec![0.0; n];
         for i in 0..n { y_t[i] = y[i] - rho0 * wy[i]; }
@@ -2647,7 +3692,7 @@ fn sp_fit_gs2sls(
         for zc in &z_all {
             z2.push(wop.apply(zc));
         }
-        let second = sp_tsls(&y_t, &x2, &z2, robust)?;
+        let second = sp_tsls(&y_t, &x2, &z2, hetero)?;
         beta = second.beta.clone();
         vcov = second.vcov.clone();
         let mut raw_u = vec![0.0; n];
@@ -2658,9 +3703,13 @@ fn sp_fit_gs2sls(
         }
         let kk = x2.len();
         let nf = n as f64;
-        let sigma2: f64 = second.resid.iter().map(|e| e * e).sum::<f64>() / nf;
-        let sigma4 = sigma2 * sigma2;
-        let (tr11, tr12, tr22) = sp_weighted_traces(wop);
+        let (tr11, tr12, tr22) = sp_weighted_traces(wop, hetero, &second.resid);
+        let psi_scale = if hetero {
+            1.0 / (2.0 * nf)
+        } else {
+            let sigma2: f64 = second.resid.iter().map(|e| e * e).sum::<f64>() / nf;
+            sigma2 * sigma2 / (2.0 * nf)
+        };
         let a1v = wop.apply_a1s(&second.resid);
         let a2v = wop.apply_a2s(&second.resid);
         let mut alpha1 = vec![0.0; kk];
@@ -2682,22 +3731,25 @@ fn sp_fit_gs2sls(
         let a1va1 = vdd(&alpha1, &alpha1);
         let a1va2 = vdd(&alpha1, &alpha2);
         let a2va2 = vdd(&alpha2, &alpha2);
-        let p00 = sigma4 / (2.0 * nf) * tr11 + a1va1;
-        let p01 = sigma4 / (2.0 * nf) * tr12 + a1va2;
-        let p11 = sigma4 / (2.0 * nf) * tr22 + a2va2;
+        let p00 = psi_scale * tr11 + a1va1;
+        let p01 = psi_scale * tr12 + a1va2;
+        let p11 = psi_scale * tr22 + a2va2;
         let det = p00 * p11 - p01 * p01;
         if det.abs() > 1e-18 {
             let w00 = p11 / det;
             let w01 = -p01 / det;
             let w11 = p00 / det;
             let weight = [w00, w01, w11];
-            rho = sp_opt_rho_two(&raw_u, wop, Some(weight));
+            let (r, it1) = sp_opt_rho_two(&raw_u, wop, Some(weight));
+            rho = r;
+            iterations = it0 + it1;
             rho_se = sp_rho_se_two(&raw_u, wop, rho, weight);
         } else {
-            rho = sp_opt_rho_two(&raw_u, wop, None);
+            let (r, it1) = sp_opt_rho_two(&raw_u, wop, None);
+            rho = r;
+            iterations = it0 + it1;
             rho_se = f64::NAN;
         }
-        iterations = 8;
     }
     Ok(SpGmmResult { beta, vcov, rho, rho_se, iterations })
 }
@@ -2722,28 +3774,35 @@ fn sp_fit_ml(
     wy_col: Option<&Vec<f64>>,
     dv_op: Option<&SpWOp>,
     err_op: Option<&SpWOp>,
-    robust: bool,
 ) -> Result<SpMlResult, String> {
     let n = y.len();
     let nf = n as f64;
     let kx = x_cols.len();
     if kx == 0 { return Err(rc_err(200, "no regressors")); }
-    let x_mat: Vec<Vec<f64>> = x_cols.to_vec();
+    let active_x = sp_active_col_indices(x_cols);
+    let ka = active_x.len();
+    if ka == 0 { return Err(rc_err(200, "no non-collinear regressors")); }
+    let x_mat: Vec<Vec<f64>> = active_x.iter().map(|&i| x_cols[i].clone()).collect();
     let wy = wy_col.cloned().unwrap_or_else(|| vec![0.0; n]);
     let has_dv = wy_col.is_some() && dv_op.is_some();
     let has_err = err_op.is_some();
-    let kmax = 70usize;
-    let dv_traces = if has_dv { dv_op.unwrap().trace_powers(kmax) } else { vec![0.0; kmax + 1] };
-    let err_traces = if has_err { err_op.unwrap().trace_powers(kmax) } else { vec![0.0; kmax + 1] };
+    let dv_ld = if has_dv { Some(SpLogDet::from_wop(dv_op.unwrap())) } else { None };
+    let err_ld = if has_err { Some(SpLogDet::from_wop(err_op.unwrap())) } else { None };
+    let (dv_lo, dv_hi) = dv_ld.as_ref().map(|ld| ld.bounds()).unwrap_or((-0.999, 0.999));
+    let (err_lo, err_hi) = err_ld.as_ref().map(|ld| ld.bounds()).unwrap_or((-0.999, 0.999));
     let we_y = if has_err { err_op.unwrap().apply(y) } else { vec![0.0; n] };
     let we_wy = if has_err && has_dv { err_op.unwrap().apply(&wy) } else { vec![0.0; n] };
     let we_x: Vec<Vec<f64>> = if has_err {
-        x_cols.iter().map(|c| err_op.unwrap().apply(c)).collect()
-    } else { vec![Vec::new(); kx] };
+        x_mat.iter().map(|c| err_op.unwrap().apply(c)).collect()
+    } else {
+        vec![Vec::new(); ka]
+    };
 
     let eval_profile = |lambda: f64, rho: f64| -> Option<(f64, Vec<f64>, f64)> {
-        let mut xt: Vec<Vec<f64>> = Vec::with_capacity(kx);
-        for j in 0..kx {
+        let ld = (if let Some(ref d) = dv_ld { d.logdet(lambda)? } else { 0.0 })
+            + (if let Some(ref e) = err_ld { e.logdet(rho)? } else { 0.0 });
+        let mut xt: Vec<Vec<f64>> = Vec::with_capacity(ka);
+        for j in 0..ka {
             let mut c = Vec::with_capacity(n);
             for i in 0..n {
                 c.push(if has_err { x_mat[j][i] - rho * we_x[j][i] } else { x_mat[j][i] });
@@ -2760,116 +3819,130 @@ fn sp_fit_ml(
             }
             yt[i] = v;
         }
-        let mut xtx = vec![vec![0.0; kx]; kx];
-        let mut xty = vec![0.0; kx];
+        let mut xtx = vec![vec![0.0; ka]; ka];
+        let mut xty = vec![0.0; ka];
         for i in 0..n {
-            for a in 0..kx {
+            for a in 0..ka {
                 let xa = xt[a][i];
                 if xa == 0.0 { continue; }
                 xty[a] += xa * yt[i];
-                for b in 0..kx { xtx[a][b] += xa * xt[b][i]; }
+                for b in 0..ka { xtx[a][b] += xa * xt[b][i]; }
             }
         }
         let inv = sp_inv(&xtx).ok()?;
-        let mut beta = vec![0.0; kx];
-        for a in 0..kx {
-            for b in 0..kx { beta[a] += inv[a][b] * xty[b]; }
+        let mut beta = vec![0.0; ka];
+        for a in 0..ka {
+            for b in 0..ka { beta[a] += inv[a][b] * xty[b]; }
         }
         let mut rss = 0.0;
         for i in 0..n {
             let mut pred = 0.0;
-            for j in 0..kx { pred += xt[j][i] * beta[j]; }
+            for j in 0..ka { pred += xt[j][i] * beta[j]; }
             let e = yt[i] - pred;
             rss += e * e;
         }
         if !rss.is_finite() || rss <= 0.0 { return None; }
         let sigma2 = rss / nf;
-        let ld = if has_dv { sp_logdet_from_traces(lambda, &dv_traces) } else { 0.0 }
-            + if has_err { sp_logdet_from_traces(rho, &err_traces) } else { 0.0 };
         let ll = -0.5 * nf * ((2.0 * std::f64::consts::PI).ln() + 1.0 + sigma2.ln()) + ld;
         Some((ll, beta, sigma2))
     };
 
-    let mut lambda = 0.0;
-    let mut rho = 0.0;
+    let mut lambda = 0.0_f64;
+    let mut rho = 0.0_f64;
     let mut best_ll = f64::NEG_INFINITY;
-    let mut steps = Vec::new();
-    let mut v = -0.95;
-    while v <= 0.950001 { steps.push(v); v += 0.1; }
-    if has_dv && has_err {
-        for &ld in &steps {
-            for &rd in &steps {
-                if let Some((ll, _, _)) = eval_profile(ld, rd) {
-                    if ll > best_ll { best_ll = ll; lambda = ld; rho = rd; }
+    let ngrid = 18usize;
+    let dv_grid: Vec<f64> = if has_dv {
+        let s = (dv_hi - dv_lo) / (ngrid as f64);
+        (0..=ngrid).map(|k| dv_lo + (k as f64) * s).collect()
+    } else {
+        vec![0.0]
+    };
+    let err_grid: Vec<f64> = if has_err {
+        let s = (err_hi - err_lo) / (ngrid as f64);
+        (0..=ngrid).map(|k| err_lo + (k as f64) * s).collect()
+    } else {
+        vec![0.0]
+    };
+    for &ld in &dv_grid {
+        for &rd in &err_grid {
+            if let Some((ll, _, _)) = eval_profile(ld, rd) {
+                if ll > best_ll {
+                    best_ll = ll;
+                    lambda = ld;
+                    rho = rd;
                 }
             }
         }
-    } else if has_dv {
-        for &ld in &steps {
-            if let Some((ll, _, _)) = eval_profile(ld, 0.0) {
-                if ll > best_ll { best_ll = ll; lambda = ld; }
-            }
-        }
-    } else if has_err {
-        for &rd in &steps {
-            if let Some((ll, _, _)) = eval_profile(0.0, rd) {
-                if ll > best_ll { best_ll = ll; rho = rd; }
-            }
-        }
-    } else {
-        let r = eval_profile(0.0, 0.0).ok_or_else(|| rc_err(200, "could not evaluate likelihood"))?;
-        best_ll = r.0;
     }
+    if !best_ll.is_finite() {
+        return Err(rc_err(200, "could not evaluate likelihood"));
+    }
+
     let mut iters = 0usize;
-    let mut step = 0.05;
-    while step > 1e-6 && iters < 400 {
+    let mut step_dv = if has_dv { (dv_hi - dv_lo) / (2.0 * ngrid as f64) } else { 0.0 };
+    let mut step_err = if has_err { (err_hi - err_lo) / (2.0 * ngrid as f64) } else { 0.0 };
+    let dirs: &[(f64, f64)] = &[
+        (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0),
+        (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (1.0, 1.0),
+    ];
+    while ((has_dv && step_dv > 1e-9) || (has_err && step_err > 1e-9)) && iters < 600 {
         iters += 1;
         let mut improved = false;
-        if has_dv {
-            for dir in [-1.0, 1.0] {
-                let cand = lambda + dir * step;
-                if cand.abs() < 0.999 {
-                    if let Some((ll, _, _)) = eval_profile(cand, rho) {
-                        if ll > best_ll + 1e-10 { best_ll = ll; lambda = cand; improved = true; }
-                    }
+        for &(dl, dr) in dirs {
+            if (!has_dv && dl != 0.0) || (!has_err && dr != 0.0) {
+                continue;
+            }
+            let cl = lambda + dl * step_dv;
+            let cr = rho + dr * step_err;
+            if has_dv && (cl <= dv_lo || cl >= dv_hi) { continue; }
+            if has_err && (cr <= err_lo || cr >= err_hi) { continue; }
+            if let Some((ll, _, _)) = eval_profile(cl, cr) {
+                if ll > best_ll + 1e-13 * (1.0 + best_ll.abs()) {
+                    best_ll = ll;
+                    lambda = cl;
+                    rho = cr;
+                    improved = true;
                 }
             }
         }
-        if has_err {
-            for dir in [-1.0, 1.0] {
-                let cand = rho + dir * step;
-                if cand.abs() < 0.999 {
-                    if let Some((ll, _, _)) = eval_profile(lambda, cand) {
-                        if ll > best_ll + 1e-10 { best_ll = ll; rho = cand; improved = true; }
-                    }
-                }
-            }
+        if !improved {
+            step_dv *= 0.5;
+            step_err *= 0.5;
         }
-        if !improved { step *= 0.5; }
     }
-    let (ll, beta_x, sigma2) = eval_profile(lambda, rho)
+    let (ll, beta_xa, sigma2) = eval_profile(lambda, rho)
         .ok_or_else(|| rc_err(200, "could not evaluate likelihood at optimum"))?;
-    let beta_wy = if has_dv { lambda } else { 0.0 };
-    let mut beta_all = beta_x.clone();
-    if has_dv { beta_all.push(beta_wy); }
 
-    let np = kx + if has_dv { 1 } else { 0 } + if has_err { 1 } else { 0 } + 1;
+    let mut beta_x = vec![0.0_f64; kx];
+    for (ai, &oi) in active_x.iter().enumerate() {
+        beta_x[oi] = beta_xa[ai];
+    }
+    let beta_wy = if has_dv { lambda } else { 0.0 };
+
+    // Full parameter vector on active columns: [beta_x_active, (lambda), (rho), sigma2].
+    let npa = ka + usize::from(has_dv) + usize::from(has_err) + 1;
+    let np_full = kx + usize::from(has_dv) + usize::from(has_err) + 1;
     let log_sigma2 = sigma2.ln();
     let full_ll = |theta: &[f64]| -> f64 {
         let mut idx = 0usize;
-        let bx = &theta[..kx];
-        idx += kx;
+        let bx = &theta[..ka];
+        idx += ka;
         let lm = if has_dv { let x = theta[idx]; idx += 1; x } else { 0.0 };
         let rh = if has_err { let x = theta[idx]; idx += 1; x } else { 0.0 };
         let ls2 = theta[idx];
         let s2 = ls2.exp();
         if !s2.is_finite() || s2 <= 0.0 { return f64::NEG_INFINITY; }
+        let ld = (if let Some(ref d) = dv_ld {
+            match d.logdet(lm) { Some(v) => v, None => return f64::NEG_INFINITY }
+        } else { 0.0 }) + (if let Some(ref e) = err_ld {
+            match e.logdet(rh) { Some(v) => v, None => return f64::NEG_INFINITY }
+        } else { 0.0 });
         let we_base = if has_err {
             let mut v = vec![0.0; n];
             for i in 0..n {
                 let mut val = we_y[i];
                 if has_dv { val -= lm * we_wy[i]; }
-                for j in 0..kx { val -= bx[j] * we_x[j][i]; }
+                for j in 0..ka { val -= bx[j] * we_x[j][i]; }
                 v[i] = val;
             }
             Some(v)
@@ -2877,27 +3950,25 @@ fn sp_fit_ml(
         let mut rss = 0.0;
         for i in 0..n {
             let mut v = y[i] - lm * wy[i];
-            for j in 0..kx { v -= bx[j] * x_mat[j][i]; }
+            for j in 0..ka { v -= bx[j] * x_mat[j][i]; }
             if let Some(ref wb) = we_base { v -= rh * wb[i]; }
             rss += v * v;
         }
-        let ld = if has_dv { sp_logdet_from_traces(lm, &dv_traces) } else { 0.0 }
-            + if has_err { sp_logdet_from_traces(rh, &err_traces) } else { 0.0 };
         -0.5 * nf * ((2.0 * std::f64::consts::PI).ln() + ls2) - 0.5 * rss / s2 + ld
     };
-    let mut theta0 = beta_x.clone();
+    let mut theta0 = beta_xa.clone();
     if has_dv { theta0.push(lambda); }
     if has_err { theta0.push(rho); }
     theta0.push(log_sigma2);
     let hstep = 1e-4_f64;
-    let mut hess = vec![vec![0.0; np]; np];
+    let mut hess = vec![vec![0.0; npa]; npa];
     let f0 = full_ll(&theta0);
-    for a in 0..np {
+    for a in 0..npa {
         let h = hstep * (1.0 + theta0[a].abs());
         let mut tp = theta0.clone(); tp[a] += h;
         let mut tm = theta0.clone(); tm[a] -= h;
         hess[a][a] = (full_ll(&tp) - 2.0 * f0 + full_ll(&tm)) / (h * h);
-        for b in (a + 1)..np {
+        for b in (a + 1)..npa {
             let hb = hstep * (1.0 + theta0[b].abs());
             let mut tpp = theta0.clone(); tpp[a] += h; tpp[b] += hb;
             let mut tpm = theta0.clone(); tpm[a] += h; tpm[b] -= hb;
@@ -2908,30 +3979,49 @@ fn sp_fit_ml(
             hess[b][a] = v;
         }
     }
-    let mut imat = vec![vec![0.0; np]; np];
-    for a in 0..np {
-        for b in 0..np { imat[a][b] = -hess[a][b]; }
+    let mut imat = vec![vec![0.0; npa]; npa];
+    for a in 0..npa {
+        for b in 0..npa { imat[a][b] = -hess[a][b]; }
     }
     let vtheta = sp_inv(&imat).unwrap_or_else(|_| {
-        let mut d = vec![vec![0.0; np]; np];
-        for a in 0..np { d[a][a] = 1.0 / (imat[a][a].abs().max(1e-12)); }
+        let mut d = vec![vec![0.0; npa]; npa];
+        for a in 0..npa { d[a][a] = 1.0 / (imat[a][a].abs().max(1e-12)); }
         d
     });
-    let last = np - 1;
-    let mut vparam = vtheta.clone();
-    for row in vparam.iter_mut().take(np) {
-        row[last] *= sigma2;
+    // Delta method: d(sigma2)/d(ln sigma2) = sigma2.
+    let last_a = npa - 1;
+    let mut vparam = vtheta;
+    for row in vparam.iter_mut().take(npa) {
+        row[last_a] *= sigma2;
     }
-    let row_last = &mut vparam[last];
-    for val in row_last.iter_mut().take(np) {
+    for val in vparam[last_a].iter_mut().take(npa) {
         *val *= sigma2;
     }
-    let sigma2_se = (sigma2 * sigma2 * vtheta[last][last]).abs().sqrt();
-    let mut vcov = vec![vec![0.0; np]; np];
-    for a in 0..np {
-        for b in 0..np { vcov[a][b] = vparam[a][b]; }
+    let sigma2_se = if vparam[last_a][last_a].is_finite() && vparam[last_a][last_a] > 0.0 {
+        vparam[last_a][last_a].sqrt()
+    } else {
+        f64::NAN
+    };
+
+    // Map active indices back to full indices [0..np_full].
+    let mut full_idx: Vec<usize> = active_x.clone();
+    let mut cur_f = kx;
+    if has_dv { full_idx.push(cur_f); cur_f += 1; }
+    if has_err { full_idx.push(cur_f); cur_f += 1; }
+    full_idx.push(cur_f); // sigma2
+
+    let mut beta_all = beta_x.clone();
+    if has_dv { beta_all.push(beta_wy); }
+    if has_err { beta_all.push(rho); }
+    beta_all.push(sigma2);
+
+    let mut vcov = vec![vec![0.0_f64; np_full]; np_full];
+    for (ai, &oi) in full_idx.iter().enumerate() {
+        for (aj, &oj) in full_idx.iter().enumerate() {
+            vcov[oi][oj] = vparam[ai][aj];
+        }
     }
-    let _ = robust;
+
     Ok(SpMlResult {
         beta: beta_all,
         vcov,
@@ -2981,7 +4071,7 @@ impl Interpreter {
         let _ = &mut iv_tokens_exp;
         let mut ivlag_full: Vec<SpDesignCol> = Vec::new();
         for (mat, vars) in &opts.ivarlag {
-            let cols = sp_design_columns(ds, vars, selected, Some(mat), false)?;
+            let cols = sp_design_columns(ds, vars, selected, Some(mat), true)?;
             ivlag_full.extend(cols);
         }
         let mut mask = selected.to_vec();
@@ -3047,10 +4137,10 @@ impl Interpreter {
             });
             dv_ops.push(op);
         }
-        // Base instruments: exogenous regressors (including constant) + excluded IV.
+        // Base instruments: all exogenous regressors (including constant and ivarlag() terms) + excluded IV.
         let mut z_base_design: Vec<SpDesignCol> = Vec::new();
-        for c in &main_cols {
-            if c.is_exog { z_base_design.push(slice_col(c)); }
+        for c in &main_sample {
+            if c.is_exog { z_base_design.push(c.clone()); }
         }
         for c in &iv_cols { z_base_design.push(slice_col(c)); }
         let mut z_base: Vec<Vec<f64>> = Vec::new();
@@ -3104,6 +4194,8 @@ fn sp_solve_reduced_form(xb: &[f64], ops: &[SpWOp], lambdas: &[f64]) -> Vec<f64>
     let n = xb.len();
     let mut yhat = xb.to_vec();
     if ops.is_empty() { return yhat; }
+    let xb_norm = xb.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    let mut converged = false;
     for _ in 0..400 {
         let mut next = xb.to_vec();
         for (k, op) in ops.iter().enumerate() {
@@ -3114,9 +4206,18 @@ fn sp_solve_reduced_form(xb: &[f64], ops: &[SpWOp], lambdas: &[f64]) -> Vec<f64>
         }
         let diff = next.iter().zip(yhat.iter()).map(|(a, b)| (a - b).abs()).fold(0.0_f64, f64::max);
         yhat = next;
-        if diff < 1e-12 { break; }
+        if diff < 1e-12 {
+            converged = true;
+            break;
+        }
+        if !diff.is_finite() || diff > 1e12 * xb_norm.max(1.0) {
+            break;
+        }
     }
-    yhat
+    if converged {
+        return yhat;
+    }
+    sp_lu_solve_i_minus_comb(ops, lambdas, xb).unwrap_or_else(|| vec![f64::NAN; n])
 }
 
 #[allow(dead_code)]
@@ -3289,6 +4390,23 @@ impl Interpreter {
             }
             self.e_sample = Some(mask);
         }
+        // Clear prior non-spatial estimation state so postestimation cannot read stale results.
+        self.last_regression = None;
+        self.last_bayes = None;
+        self.last_lasso = None;
+        self.last_arima = None;
+        self.last_capm = None;
+        self.last_arch = None;
+        self.last_irt = None;
+        self.last_fmm = None;
+        self.last_choice_model = None;
+        self.last_dsge = None;
+        self.last_erm = None;
+        self.last_me = None;
+        self.mi_est_cache = None;
+        self.last_meta_reg = None;
+        self.last_meta_me = None;
+        self.last_meta_mv = None;
         self.spatial.last_model = Some(model.clone());
 
         if !quiet_global(&info.opts) {
@@ -3305,9 +4423,15 @@ impl Interpreter {
     pub(super) fn exec_spregress_cmd(&mut self, rest: &str, quiet: bool, iv_mode: bool) -> Result<(), String> {
         let (head, opts_part) = split_comma(rest);
         let head_trim = head.trim();
-        if head_trim.is_empty() && opts_part.trim().is_empty() {
-            if let Some(m) = self.spatial.last_model.clone() {
+        if head_trim.is_empty() {
+            if let Some(mut m) = self.spatial.last_model.clone() {
                 if m.kind == "spregress" || m.kind == "spivregress" {
+                    if !opts_part.trim().is_empty() {
+                        let replay_opts = sp_parse_est_opts(opts_part)?;
+                        if let Some(lv) = replay_opts.level {
+                            m.level = lv;
+                        }
+                    }
                     self.sp_print_model(&m, quiet);
                     return Ok(());
                 }
@@ -3319,7 +4443,7 @@ impl Interpreter {
         let ds = self.sp_require_set()?.clone();
         let selected = self.selected_mask(&ds, &quals)?;
 
-        let exog_tokens: Vec<String>;
+        let mut exog_tokens: Vec<String>;
         let mut endog_tokens: Vec<String> = Vec::new();
         let mut iv_tokens: Vec<String> = Vec::new();
         let depvar: String;
@@ -3330,13 +4454,13 @@ impl Interpreter {
             let before = main_str[..open].trim();
             let inside = main_str[open + 1..close].trim();
             let after = main_str[close + 1..].trim();
-            if !after.is_empty() {
-                return Err(rc_err(198, "unexpected tokens after endogenous variable specification"));
-            }
             let before_toks = split_names(before);
             if before_toks.is_empty() { return Err(rc_err(198, "spivregress requires a dependent variable")); }
             depvar = before_toks[0].clone();
             exog_tokens = before_toks[1..].to_vec();
+            if !after.is_empty() {
+                exog_tokens.extend(split_names(after));
+            }
             let (endog_s, iv_s) = inside.split_once('=').ok_or_else(|| rc_err(198, "spivregress requires (endog = instruments)"))?;
             endog_tokens = split_names(endog_s.trim());
             iv_tokens = split_names(iv_s.trim());
@@ -3356,11 +4480,16 @@ impl Interpreter {
         if opts.method != "gs2sls" && opts.method != "ml" {
             return Err(rc_err(198, "estimator must be gs2sls or ml"));
         }
-        if opts.method == "ml" && (opts.dvarlag.len() > 1 || opts.errorlag.len() > 1) {
-            return Err(rc_err(198, "spregress, ml allows at most one dvarlag() and one errorlag()"));
-        }
-        if iv_mode && opts.dvarlag.len() > 1 && opts.method == "ml" {
-            return Err(rc_err(198, "only one dvarlag() allowed with ml"));
+        if opts.method == "ml" {
+            if opts.robust {
+                return Err(rc_err(198, "vce(robust) is not supported with spregress, ml"));
+            }
+            if opts.hetero {
+                return Err(rc_err(198, "heteroskedastic is not allowed with ml"));
+            }
+            if opts.dvarlag.len() > 1 || opts.errorlag.len() > 1 {
+                return Err(rc_err(198, "spregress, ml allows at most one dvarlag() and one errorlag()"));
+            }
         }
 
         let design = self.sp_build_cross_design(&ds, &selected, &depvar, &exog_tokens, &endog_tokens, &iv_tokens, &opts)?;
@@ -3398,12 +4527,15 @@ impl Interpreter {
             }
             if has_err {
                 coefs.push(fit.rho);
-                let var = if fit.rho_se.is_finite() && fit.rho_se > 0.0 { fit.rho_se * fit.rho_se } else { 1e-6 };
-                vcov[base_k][base_k] = var;
+                vcov[base_k][base_k] = if fit.rho_se.is_finite() && fit.rho_se > 0.0 {
+                    fit.rho_se * fit.rho_se
+                } else {
+                    0.0
+                };
             }
             (coefs, vcov, "gs2sls".to_string(), None, fit.iterations, None, fit.rho, fit.rho_se)
         } else {
-            let fit = sp_fit_ml(&design.y, &x_vals, wy_vals.first(), design.dv_ops.first(), design.err_op.as_ref(), opts.robust)?;
+            let fit = sp_fit_ml(&design.y, &x_vals, wy_vals.first(), design.dv_ops.first(), design.err_op.as_ref())?;
             (fit.beta.clone(), fit.vcov.clone(), "ml".to_string(), Some(fit.loglik), fit.iterations, Some((fit.sigma2, fit.sigma2_se)), fit.rho, 0.0)
         };
 
@@ -3423,7 +4555,12 @@ impl Interpreter {
         let mut vcov = full_vcov;
         vcov.resize(kfull, vec![0.0; kfull]);
         for row in &mut vcov { row.resize(kfull, 0.0); }
-        let ses: Vec<f64> = (0..kfull).map(|i| vcov[i][i].abs().sqrt()).collect();
+        let ses: Vec<f64> = (0..kfull)
+            .map(|i| {
+                let d = vcov[i][i];
+                if d.is_finite() && d > 0.0 { d.sqrt() } else { f64::NAN }
+            })
+            .collect();
 
         // Display order grouped as in Stata.
         let mut display_rows: Vec<(Option<String>, String, usize)> = Vec::new();
@@ -3488,6 +4625,28 @@ impl Interpreter {
         let ivlag_cols: Vec<(String, String, usize)> = design.x_cols.iter().enumerate().filter_map(|(i, c)| {
             c.group.as_ref().map(|g| (g.clone(), c.row_name.clone(), i))
         }).collect();
+        let wald_local = |idxs: &[usize]| -> (f64, f64) {
+            let m = idxs.len();
+            if m == 0 { return (0.0, 1.0); }
+            let mut v = vec![vec![0.0; m]; m];
+            let mut b = vec![0.0; m];
+            for (a, &ia) in idxs.iter().enumerate() {
+                b[a] = coefs[ia];
+                for (bb, &ib) in idxs.iter().enumerate() { v[a][bb] = vcov[ia][ib]; }
+            }
+            if let Ok(inv) = sp_inv(&v) {
+                let mut q = 0.0;
+                for a in 0..m { for bb in 0..m { q += b[a] * inv[a][bb] * b[bb]; } }
+                (q, crate::regression::chi2_sf(q, m as f64))
+            } else { (f64::NAN, f64::NAN) }
+        };
+        let (chi2_l, p_l) = wald_local(&main_indices);
+        let (chi2_c_l, p_c_l) = wald_local(&spatial_indices);
+        let df_m_l = main_indices.len();
+        let df_c_l = spatial_indices.len();
+        let title = "Spatial autoregressive model";
+        let estimator_line = if opts.method == "ml" { "Maximum likelihood estimates".to_string() } else { "GS2SLS estimates".to_string() };
+        let level_val = opts.level.unwrap_or(95.0);
         let model = SpatialModel {
             kind: if iv_mode { "spivregress".to_string() } else { "spregress".to_string() },
             estimator: sel_estimator.clone(),
@@ -3510,8 +4669,8 @@ impl Interpreter {
             ivarlags: opts.ivarlag.iter().flat_map(|(m, vs)| vs.iter().map(move |v| (m.clone(), v.clone()))).collect(),
             impact_vars: design.x_cols.iter().filter(|c| c.group.is_none() && c.row_name != "_cons").map(|c| c.row_name.clone()).collect(),
             r2_p: Some(r2_p),
-            chi2: None,
-            df_m: main_indices.len(),
+            chi2: Some(chi2_l),
+            df_m: df_m_l,
             dvarlags: opts.dvarlag.clone(),
             errorlags: opts.errorlag.clone(),
             main_names: design.x_cols.iter().filter(|c| c.group.is_none()).map(|c| c.row_name.clone()).collect(),
@@ -3524,49 +4683,21 @@ impl Interpreter {
             panel: false,
             ml: opts.method == "ml",
             panel_model: String::new(),
+            title: title.to_string(),
+            estimator_line: estimator_line.clone(),
+            display_rows: display_rows.clone(),
+            chi2_val: chi2_l,
+            p_val: p_l,
+            chi2_c: chi2_c_l,
+            p_c: p_c_l,
+            df_c: df_c_l,
+            loglik,
+            level: level_val,
         };
-        let title = "Spatial autoregressive model";
-        let estimator_line = if opts.method == "ml" { "Maximum likelihood estimates".to_string() } else { "GS2SLS estimates".to_string() };
-        // Print output before storing so quiet works.
         if !quiet {
-            let wald_local = |idxs: &[usize]| -> (f64, f64) {
-                let m = idxs.len();
-                if m == 0 { return (0.0, 1.0); }
-                let mut v = vec![vec![0.0; m]; m];
-                let mut b = vec![0.0; m];
-                for (a, &ia) in idxs.iter().enumerate() {
-                    b[a] = model.coefs[ia];
-                    for (bb, &ib) in idxs.iter().enumerate() { v[a][bb] = model.vcov[ia][ib]; }
-                }
-                if let Ok(inv) = sp_inv(&v) {
-                    let mut q = 0.0;
-                    for a in 0..m { for bb in 0..m { q += b[a] * inv[a][bb] * b[bb]; } }
-                    (q, crate::regression::chi2_sf(q, m as f64))
-                } else { (f64::NAN, f64::NAN) }
-            };
-            let (chi2_l, p_l) = wald_local(&main_indices);
-            let (chi2_c_l, p_c_l) = wald_local(&spatial_indices);
-            let df_m_l = main_indices.len();
-            let df_c_l = spatial_indices.len();
-            let model_for_print = model.clone();
             let main_base = main_base_count;
             let _ = main_base;
-            self.sp_print_fit_table(
-                &model_for_print,
-                &display_rows,
-                title,
-                &estimator_line,
-                opts.method == "ml",
-                loglik,
-                &opts,
-                chi2_l,
-                p_l,
-                chi2_c_l,
-                p_c_l,
-                df_m_l,
-                df_c_l,
-                r2_p,
-            );
+            self.sp_print_model(&model, false);
         }
         let emit = SpEmit {
             title: title.to_string(),
@@ -3594,8 +4725,29 @@ impl Interpreter {
 
     fn sp_print_model(&self, model: &SpatialModel, quiet: bool) {
         if quiet { return; }
-        let _ = self;
-        let _ = model;
+        let title = if model.title.is_empty() { "Spatial autoregressive model" } else { &model.title };
+        let est_line = if model.estimator_line.is_empty() {
+            if model.ml { "Maximum likelihood estimates" } else { "GS2SLS estimates" }
+        } else {
+            &model.estimator_line
+        };
+        let level = if model.level > 0.0 { model.level } else { 95.0 };
+        self.sp_print_fit_table(
+            model,
+            &model.display_rows,
+            title,
+            est_line,
+            model.ml,
+            model.loglik,
+            level,
+            model.chi2_val,
+            model.p_val,
+            model.chi2_c,
+            model.p_c,
+            model.df_m,
+            model.df_c,
+            model.r2_p.unwrap_or(f64::NAN),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3607,7 +4759,7 @@ impl Interpreter {
         estimator_line: &str,
         is_ml: bool,
         loglik: Option<f64>,
-        opts: &SpEstOpts,
+        level: f64,
         chi2: f64,
         p: f64,
         chi2_c: f64,
@@ -3617,6 +4769,13 @@ impl Interpreter {
         r2_p: f64,
     ) {
         let n = model.n;
+        let alpha = 1.0 - level / 100.0;
+        let crit = if (level - 95.0).abs() < 1e-9 {
+            1.959963984540054
+        } else {
+            crate::regression::normal_inv_cdf(1.0 - alpha / 2.0)
+        };
+        let ci_hdr = format!("[{}% conf. interval]", super::coef_table::fmt_level(level));
         println!("{:<62} Number of obs = {}", title, super::coef_table::fmt_int_commas(n));
         println!("{:<62} Wald chi2({}) = {:.2}", estimator_line, df_m, chi2);
         println!("{:<62} Prob > chi2   = {:.4}", "", p);
@@ -3627,7 +4786,7 @@ impl Interpreter {
         }
         println!("{:<62} Pseudo R2     = {:.4}", "", r2_p);
         println!("{}", "-".repeat(78));
-        println!("{:>12} | {:>11} {:>10} {:>7} {:>8} {:>12} {:>12}", model.depvar, "Coefficient", "Std. err.", "z", "P>|z|", "[95% conf. interval]", "");
+        println!("{:>12} | {:>11} {:>10} {:>7} {:>8} {:>12} {:>12}", model.depvar, "Coefficient", "Std. err.", "z", "P>|z|", ci_hdr, "");
         println!("-------------+{}", "-".repeat(64));
         let mut last_group: Option<String> = None;
         for (grp, rowname, idx) in display_rows {
@@ -3641,9 +4800,8 @@ impl Interpreter {
             }
             let b = model.coefs[*idx];
             let se = model.ses[*idx];
-            let z = if se > 0.0 { b / se } else { f64::NAN };
+            let z = if se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
             let pv = if z.is_finite() { 2.0 * (1.0 - crate::regression::normal_cdf(z.abs())) } else { f64::NAN };
-            let crit = 1.959963984540054;
             let indent = if grp.is_some() { "    " } else { "" };
             let rn = format!("{indent}{rowname}");
             println!(
@@ -3661,7 +4819,6 @@ impl Interpreter {
         if df_c > 0 {
             println!("Wald test of spatial terms:        chi2({}) = {:.2}      Prob > chi2 = {:.4}", df_c, chi2_c, p_c);
         }
-        let _ = opts;
     }
 }
 

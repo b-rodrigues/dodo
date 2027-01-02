@@ -20,7 +20,7 @@
 
 | Dimension | Specification |
 | --- | --- |
-| Syntax | `spshape2dta shapefile [, clear replace saving()]`; `spset [idvar] [, modify ... clear]`; `spmatrix create contiguity\|idistance\|fromdata\|userdefined name [, ...]`, `dir\|list`, `drop`, `copy`, `normalize`, `summarize`, `note`, `export`, `import`, `save`, `use`, `matafromsp`, `spfrommata`, `clear`; `spgenerate newvar = W*varname [if]`; `spdistance id1 id2`; `spbalance [, balance]`; `spcompress [, compress]`; `spregress depvar [indepvars] [, gs2sls\|ml dvarlag() errorlag() ivarlag() ...]`; `spivregress depvar [exog] (endog = instruments) [, gs2sls dvarlag() errorlag() ivarlag() ...]` |
+| Syntax | `spshape2dta shapefile [, clear replace saving()]`; `spset [idvar] [, modify ... clear]`; `spmatrix create contiguity\|idistance name [, ...]`, `fromdata`, `userdefined`, `dir\|list`, `drop`, `copy`, `normalize`, `summarize`, `note`, `export`, `import`, `save`, `use`, `matafromsp`, `spfrommata`, `clear`; `spgenerate newvar = W*varname [if]`; `spdistance id1 id2`; `spbalance [, balance]`; `spcompress [, force]`; `spregress depvar [indepvars] [, gs2sls\|ml dvarlag() errorlag() ivarlag() ...]`; `spivregress depvar [exog] (endog = instruments) [exog] [, gs2sls dvarlag() errorlag() ivarlag() ...]` |
 | Abbreviations | Standard Stata minimum unambiguous abbreviations for `sp` subcommands/options where parsed by the implementation |
 | Prefixes | `quietly`, `capture`, `noisily` through the standard command dispatcher |
 | Inputs | Dataset in memory must be declared with `spset` (or created by `spshape2dta`); `spmatrix create contiguity` reads the linked shapefile `_shp.dta`; `if`/`in` qualifiers supported where applicable |
@@ -83,3 +83,11 @@ Maintained in [tests/r/manual-sp/](../tests/r/manual-sp/):
 4. `test-004-spregress.R` — Stata 19 manual GS2SLS SAR and SARAR examples.
 5. `test-005-spivregress.R` — Stata 19 manual GS2SLS endogenous-covariate
    example.
+6. `test-006-spregress-ml-ivarlag.R` — `spregress, ml` (Stata 19
+   `homicide1990` SARAR oracle + synthetic `normalize(none)`), `ivarlag()`
+   (SLX & Spatial Durbin), `heteroskedastic`, `force`, replay, `level()`,
+   `estimates store`/`restore`, unknown options, `spivregress` trailing exog,
+   and collinear/single-level factor variables.
+7. `test-007-sp-utilities.R` — `spshape2dta`, `spset` coordinate defaults &
+   validation, `spgenerate` missing/panel/`if` semantics, `spbalance`,
+   `spcompress`, and `spmatrix` I/O + Mata bridge subcommands.

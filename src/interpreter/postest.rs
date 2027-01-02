@@ -19919,6 +19919,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19964,6 +19965,7 @@ impl Interpreter {
                         self.last_meta_reg = None;
                         self.last_meta_me = None;
                         self.last_meta_mv = None;
+                        self.spatial.last_model = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
@@ -19995,6 +19997,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                 } else {
                     self.last_regression = None;
                     self.last_me = None;
@@ -20004,6 +20007,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -20607,6 +20611,14 @@ impl Interpreter {
                 None
             },
             mv_state: self.mv_state.clone(),
+            spatial_model: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "spregress" || s == "spivregress"
+            ) {
+                self.spatial.last_model.clone()
+            } else {
+                None
+            },
         })
     }
 
@@ -20636,6 +20648,7 @@ impl Interpreter {
         self.last_meta_me = snap.meta_me;
         self.last_meta_mv = snap.meta_mv;
         self.mv_state = snap.mv_state;
+        self.spatial.last_model = snap.spatial_model;
     }
 }
 
@@ -20918,6 +20931,7 @@ impl SterEntry {
                 .as_ref()
                 .and_then(|v| v.clone().try_into().ok())
                 .unwrap_or_default(),
+            spatial_model: None,
         })
     }
 }
@@ -25711,6 +25725,7 @@ mod xt_ster_tests {
             meta_me: None,
             meta_mv: None,
             mv_state: crate::interpreter::mv_cmds::MvState::default(),
+            spatial_model: None,
         });
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");
@@ -25781,6 +25796,7 @@ mod xt_ster_tests {
             meta_me: None,
             meta_mv: None,
             mv_state,
+            spatial_model: None,
         });
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");

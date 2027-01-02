@@ -385,6 +385,7 @@ pub(super) struct StoredEclassData {
     pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
     pub(super) meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
     pub(in crate::interpreter) mv_state: crate::interpreter::mv_cmds::MvState,
+    pub(in crate::interpreter) spatial_model: Option<spatial_cmds::SpatialModel>,
 }
 
 #[derive(Debug, Clone)]
@@ -422,6 +423,7 @@ impl StoredEclass {
             meta_me: None,
             meta_mv: None,
             mv_state: crate::interpreter::mv_cmds::MvState::default(),
+            spatial_model: None,
         }))
     }
 }
@@ -3212,7 +3214,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "spset" | "spmatrix" | "spgenerate" | "spdistance" | "spbalance" | "spcompress"
-            | "spregress" | "spivregress" | "spxtregress" | "spshape2dta" | "grmap" | "spestatmoran" => {
+            | "spregress" | "spivregress" | "spxtregress" | "spshape2dta" | "grmap" => {
                 self.exec_spatial_cmd(command, rest, quiet)?;
                 Ok(Flow::Normal)
             }

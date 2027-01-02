@@ -4431,6 +4431,7 @@ impl Interpreter {
                     meta_me: None,
                     meta_mv: None,
                     mv_state: crate::interpreter::mv_cmds::MvState::default(),
+                    spatial_model: None,
                 });
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);
