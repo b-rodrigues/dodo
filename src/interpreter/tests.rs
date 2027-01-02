@@ -1,6 +1,79 @@
 use super::*;
 
 #[test]
+fn xtreg_nouitest_suppresses_panel_effect_statistics() {
+    let dir = std::env::temp_dir().join(format!("dodo_xtreg_nouitest_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = classroom_interpreter(dir.clone());
+    interp.exec_snippet(r#"
+clear
+set obs 24
+generate id = ceil(_n/4)
+generate county = mod(id, 3)
+generate x = sin(_n)
+generate y = id + 2*x + cos(_n)
+xtset id
+xtreg y x, fe nouitest
+assert missing(e(sigma_u))
+assert missing(e(rho))
+assert missing(e(F_f))
+xtreg y x, fe absorb(county) nouitest
+assert missing(e(sigma_u))
+assert missing(e(rho))
+assert missing(e(F_f))
+assert !missing(e(sigma_e))
+xtreg y x, fe absorb(county) nosigmau
+assert missing(e(sigma_u))
+xtreg y x, fe absorb(county)
+assert !missing(e(sigma_u))
+assert !missing(e(F_f))
+"#).unwrap();
+    fs::remove_dir_all(&dir).ok();
+}
+
+
+#[test]
+fn gui_noop_graph_combine_preserves_exported_graphs_and_names() {
+    let dir = std::env::temp_dir().join(format!("dodo_gui_noop_gc_export_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut interp = Interpreter::new(RunOptions {
+        workdir: dir.clone(),
+        ignore_cd: true,
+        username: "tester".to_string(),
+        quiet: true,
+        stata_version: StataVersion::V19,
+        allow_gui_noop: true,
+        sandbox: false,
+        max_obs: 100_000,
+        max_loop_iters: 100_000,
+        timeout_secs: None,
+        adopath: Vec::new(),
+        no_profile: true,
+    });
+    interp.exec_snippet(r#"
+clear
+set obs 10
+generate x = _n
+generate y = _n^2
+scatter y x, name(g1, replace)
+scatter x x, name(g2, replace)
+graph export "single.svg", replace
+graph combine g1 g2, xsize(8) ysize(5) name(c1, replace)
+graph export "combined.svg", replace
+"#).unwrap();
+    let single = fs::read_to_string(dir.join("single.svg")).unwrap();
+    let combined = fs::read_to_string(dir.join("combined.svg")).unwrap();
+    assert_ne!(single, combined);
+    assert!(combined.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 800 500\""));
+    assert!(interp.named_graphs.contains_key("c1"));
+    let err = interp.exec_snippet("graph combine g1 g2, name(g1)").unwrap_err();
+    assert_eq!(crate::errors::error_to_rc(&err), 110, "unexpected error: {err}");
+
+    fs::remove_dir_all(&dir).ok();
+}
+
+
+#[test]
 fn parses_nested_if_else() {
     let lines = prepare_lines(
         r#"

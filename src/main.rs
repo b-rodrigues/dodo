@@ -27,6 +27,7 @@ mod mv;
 mod mv_plots;
 mod output;
 mod pkg;
+mod pss;
 mod regression;
 mod repl;
 mod rng;

@@ -266,7 +266,10 @@ test_that("jpal-sample-size-power J-PAL_Power_built_in_commands.do runs 100% unm
   expect_true(grepl("minimum sample size of 548", res$output, fixed = TRUE))
   expect_true(grepl("Intraclass", res$output, fixed = TRUE))
   expect_true(grepl("0\\.13560\\s+0\\.01470", res$output))
-  expect_true(grepl("minimum of 28 control clusters and 28 treatment clusters", res$output, fixed = TRUE))
+  # Stata's `power twomeans, cluster` uses a z-test:
+  # ceil(2 * (z_{0.975} + z_{0.8})^2 * (1 + 49 * 0.13560) / (0.3^2 * 50)) = 27
+  # (the legacy summary.rs t-approximation previously returned 28).
+  expect_true(grepl("minimum of 27 control clusters and 27 treatment clusters", res$output, fixed = TRUE))
 })
 
 test_that("qreg and margins (dydx & predictive margins) match exact analytical definitions on auto.dta", {

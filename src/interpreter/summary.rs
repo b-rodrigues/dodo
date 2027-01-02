@@ -7592,8 +7592,57 @@ impl Interpreter {
         Ok(())
     }
 
+    pub(super) fn exec_ciwidth(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let trimmed = rest.trim();
+        let (subcmd, after) = if let Some(i) = trimmed.find(|c: char| c.is_whitespace() || c == ',') {
+            (&trimmed[..i], &trimmed[i..])
+        } else {
+            (trimmed, "")
+        };
+        let sub = subcmd.to_ascii_lowercase();
+        if matches!(sub.as_str(), "onemean" | "twomeans" | "pairedmeans" | "onevariance") {
+            let res = crate::pss::dispatch::dispatch_ciwidth(&sub, after.trim())
+                .map_err(|e| crate::errors::rc_err(198, e))?;
+            if !quiet { crate::pss::result::print_pss_result(&res); }
+            self.r_results.clear();
+            self.r_matrices.clear();
+            let (scalars, mats) = crate::pss::result::build_r_returns(&res);
+            for (k, v) in scalars { self.r_results.insert(k, v); }
+            for (k, m) in mats { self.r_matrices.insert(k, m); }
+            return Ok(());
+        }
+        Err(crate::errors::rc_err(199, format!("command ciwidth {subcmd} is unrecognized")))
+    }
+
     pub(super) fn exec_power(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        let (subcmd, after) = split_word(rest.trim());
+        let trimmed = rest.trim();
+        let (subcmd, after) = if let Some(i) = trimmed.find(|c: char| c.is_whitespace() || c == ',') {
+            (&trimmed[..i], &trimmed[i..])
+        } else {
+            (trimmed, "")
+        };
+        let sub_lower_early = subcmd.to_ascii_lowercase();
+        if matches!(sub_lower_early.as_str(), "onemean" | "twomeans" | "twomean" | "pairedmeans" | "oneproportion" | "oneprop" | "twoproportions" | "twoprop" | "pairedproportions" | "onevariance" | "onevar" | "twovariances" | "twovariance" | "onecorrelation" | "twocorrelations" | "twocorrelation" | "oneslope" | "pcorr" | "rsquared" | "oneway" | "twoway" | "repeated" | "trend" | "mcc" | "cmh" | "cox" | "exponential" | "logrank" | "logistic") {
+            let alias = match sub_lower_early.as_str() {
+                "twomean" => "twomeans",
+                "oneprop" => "oneproportion",
+                "twoprop" => "twoproportions",
+                "onevar" => "onevariance",
+                other => other,
+            };
+            match crate::pss::dispatch::dispatch_power(alias, after.trim(), &self.matrices) {
+                Ok(res) => {
+                    if !quiet { crate::pss::result::print_pss_result(&res); }
+                    self.r_results.clear();
+                    self.r_matrices.clear();
+                    let (scalars, mats) = crate::pss::result::build_r_returns(&res);
+                    for (k, v) in scalars { self.r_results.insert(k, v); }
+                    for (k, m) in mats { self.r_matrices.insert(k, m); }
+                    return Ok(());
+                }
+                Err(e) => { if !e.contains("not implemented") { return Err(crate::errors::rc_err(198, e)); } }
+            }
+        }
         let sub_lower = subcmd.to_ascii_lowercase();
         if !matches!(sub_lower.as_str(), "twomeans" | "twomean" | "onemean" | "twoproportions") {
             if self.exec_power_logrank_or_user(subcmd, after, quiet)? {
