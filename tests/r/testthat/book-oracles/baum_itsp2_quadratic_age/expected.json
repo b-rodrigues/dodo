@@ -1,0 +1,32 @@
+{
+  "source": "Christopher F. Baum, An Introduction to Stata Programming, 2nd edition, companion chapter3.do",
+  "command": "regress weight c.age##c.age",
+  "oracle": "independent OLS computed in Python from fem2.dta, dropping missing weight; not Stata output",
+  "results": {
+    "N": 107,
+    "r2": 0.1727906958561397,
+    "r2_a": 0.15688282462260394,
+    "rmse": 2.4944285028707753,
+    "F": 10.861962189628198,
+    "df_r": 104,
+    "rss": 647.1060498171503,
+    "mss": 135.17002780372206,
+    "coefficients": {
+      "_cons": {
+        "coef": -5.918914459852417,
+        "se": 18.655099239518087,
+        "t": -0.317281317234382
+      },
+      "age": {
+        "coef": 0.16527767110230643,
+        "se": 1.0152002338678665,
+        "t": 0.16280302701724766
+      },
+      "c.age#c.age": {
+        "coef": 0.0009098174832189111,
+        "se": 0.013616345383224092,
+        "t": 0.06681803799864275
+      }
+    }
+  }
+}

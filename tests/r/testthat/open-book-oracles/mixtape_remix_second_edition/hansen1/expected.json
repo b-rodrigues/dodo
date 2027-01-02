@@ -1,0 +1,13 @@
+{
+  "source": "Causal Inference: The Remix, second edition, hansen1",
+  "oracle": "independent R rddensity computation on local hansen_dwi.dta following original.R; not Stata output",
+  "oracle_method": "computed independently",
+  "results": {
+    "rddensity": {
+      "t_jk": -0.2721200163469415,
+      "p_jk": 0.78552973926677683,
+      "n_left": 22101,
+      "n_right": 192457
+    }
+  }
+}

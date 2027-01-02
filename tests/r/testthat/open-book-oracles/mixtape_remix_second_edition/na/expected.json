@@ -1,0 +1,67 @@
+{
+  "source": "Causal Inference: The Remix, second edition, na",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "model_c": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 3.413201079756085,
+          "factor(group)1": 0.1542812057614924,
+          "factor(post)1": 2.1023289360158444,
+          "factor(group)1:factor(post)1": 9.860274772199801
+        },
+        "nobs": 4000
+      },
+      "model_c_na": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 4.551554364596029,
+          "factor(group)1": 9.928775700735443,
+          "factor(post_na)1": 1.445963476763879,
+          "factor(group)1:factor(post_na)1": 0.12867041583874084
+        },
+        "nobs": 3000
+      },
+      "model_d": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 3.4132010797560213,
+          "factor(group)1": 0.15428120576157767,
+          "factor(post)1": 2.10232893601588,
+          "factor(group)1:factor(post)1": 19.860274772199773
+        },
+        "nobs": 4000
+      },
+      "model_d_na": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 4.5515543645958445,
+          "factor(group)1": 9.928775700735642,
+          "factor(post_na)1": 1.4459634767641063,
+          "factor(group)1:factor(post_na)1": 15.128670415838428
+        },
+        "nobs": 3000
+      }
+    },
+    "numeric_objects": {
+      "att_c": [
+        10
+      ],
+      "att_d": [
+        20
+      ],
+      "n_firms_per_state": [
+        25
+      ],
+      "n_states": [
+        40
+      ],
+      "n_years": [
+        4
+      ]
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "source": "OpenIntro Statistics Stata lab 08 inference for categorical data",
+  "oracle": "independent R proportions from atheism.dta for United States in 2012; not Stata output",
+  "oracle_method": "computed independently",
+  "note": "Later commands in the extracted lab include interactive R widgets and an incomplete prtest example.",
+  "results": {
+    "N": 1002,
+    "counts": {
+      "1": 50,
+      "2": 952
+    },
+    "proportions": {
+      "1": 0.049900199600798403,
+      "2": 0.95009980039920161
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, training_bias_reduction",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "train_reg": {
+        "class": "lm",
+        "coefficients": {
+          "(Intercept)": 4.422680412371134,
+          "X": -0.04860088365243024
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 4.422680412371134,
+            "Std. Error": 2.584349763852936,
+            "t value": 1.7113319854110929,
+            "Pr(>|t|)": 0.13786538884829458
+          },
+          "X": {
+            "Estimate": -0.04860088365243024,
+            "Std. Error": 0.3725340030341651,
+            "t value": -0.13046026203404862,
+            "Pr(>|t|)": 0.9004663917353186
+          }
+        },
+        "r.squared": 0.002828622858077959,
+        "adj.r.squared": -0.1633666066655759,
+        "sigma": 3.43206743705437,
+        "nobs": 8,
+        "qr_crosscheck_coefficients": {
+          "(Intercept)": 4.422680412371134,
+          "X": -0.04860088365243024
+        }
+      }
+    }
+  }
+}

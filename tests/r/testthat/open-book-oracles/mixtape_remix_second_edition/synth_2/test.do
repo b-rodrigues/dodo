@@ -1,0 +1,18 @@
+* Reduced runnable copy for Dodo. Original script is original.do.
+* Remote data URLs were rewritten to local files.
+* Graph commands and community commands Dodo may not have are commented out.
+* Plot the gap in predicted error
+use ../data/synth/synth_bmprate.dta, clear
+keep _Y_treated _Y_synthetic _time
+drop if _time==.
+rename _time year
+rename _Y_treated  treat
+rename _Y_synthetic counterfact
+gen gap48=treat-counterfact
+sort year
+#delimit ; 
+* [reduced: twoway] twoway (line gap48 year,lp(solid)lw(vthin)lcolor(black)), yline(0, lpattern(shortdash) lcolor(black)) 
+	xline(1993, lpattern(shortdash) lcolor(black)) xtitle("",si(medsmall)) xlabel(#10) 
+	ytitle("Gap in Black male prisoner counts", size(medsmall)) legend(off);
+	#delimit cr
+	save ../data/synth/synth_bmprate_48.dta, replace

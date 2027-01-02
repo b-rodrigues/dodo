@@ -1,0 +1,67 @@
+{
+  "source": "Causal Inference: The Remix, second edition, ra_simulation",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "canonical_model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 14948.05943913063,
+          "age": 56.22976335851763,
+          "gpa": 1450.822255313793,
+          "age_sq": -13.84438959046614,
+          "gpa_sq": -131.93502981305483,
+          "interaction": 423.7977972222948,
+          "treat": 2360.1088003277255
+        },
+        "nobs": 5000
+      },
+      "ra_model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 14998.84399746068,
+          "treat": 2489.04837290248,
+          "age": 11.029441930346934,
+          "age_sq": -10.594233003202532,
+          "gpa": 991.0494586731602,
+          "gpa_sq": -3.3687062809336794,
+          "interaction": 501.64419583117296,
+          "treat:age": 100.75427165861652,
+          "treat:age_sq": 0.09687786003663135,
+          "treat:gpa": 1126.006876318128,
+          "treat:gpa_sq": 3.884101670028599,
+          "treat:interaction": 5.918873530452402
+        },
+        "nobs": 5000
+      }
+    },
+    "numeric_objects": {
+      "canonical_ols": {
+        "treat": 2360.1088003277255
+      },
+      "n": [
+        5000
+      ],
+      "n_trials": [
+        1000
+      ],
+      "ra_ate": {
+        "treat": 2489.04837290248
+      },
+      "ra_att": {
+        "treat": 1929.169156985032
+      },
+      "trial": [
+        1000
+      ],
+      "true_ate": [
+        2500
+      ],
+      "true_att": [
+        1942.508498315479
+      ]
+    }
+  }
+}

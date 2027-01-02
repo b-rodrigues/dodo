@@ -471,12 +471,177 @@ impl Interpreter {
         self.exec_import(&import_rest, quiet)
     }
 
+    /// True for `http://`, `https://` and `ftp://` locations.
+    pub(super) fn is_url(s: &str) -> bool {
+        let l = s.trim().to_ascii_lowercase();
+        l.starts_with("http://") || l.starts_with("https://") || l.starts_with("ftp://")
+    }
+
+    /// Reserve a unique temporary file path atomically so concurrent `Interpreter` threads cannot
+    /// collide on the same filename.
+    fn reserve_temp_file(prefix: &str, ext: Option<&str>) -> Result<PathBuf, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir();
+        for _ in 0..64 {
+            let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let name = match ext {
+                Some(e) => format!("{prefix}-{}-{seq}.{e}", std::process::id()),
+                None => format!("{prefix}-{}-{seq}", std::process::id()),
+            };
+            let path = dir.join(name);
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(path),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(rc_err(
+                        677,
+                        format!("could not create temporary file {}: {err}", path.display()),
+                    ));
+                }
+            }
+        }
+        Err(rc_err(677, "could not allocate unique temporary file"))
+    }
+
+    /// Download `url` to `dst` with `curl` via a temporary file so an existing `dst` is never
+    /// clobbered if the download fails.
+    pub(super) fn download_url(&self, url: &str, dst: &Path) -> Result<(), String> {
+        if self.options.sandbox {
+            return Err(rc_err(
+                677,
+                format!("network access is not allowed in sandbox mode: {url}"),
+            ));
+        }
+        let tmp = Self::reserve_temp_file("dodo-dl", Some("tmp"))?;
+        let output = std::process::Command::new("curl")
+            .args([
+                "-fsSLg",
+                "--proto",
+                "=http,https,ftp",
+                "--proto-redir",
+                "=http,https,ftp",
+                "--max-time",
+                "300",
+                "-o",
+            ])
+            .arg(&tmp)
+            .arg("--")
+            .arg(url)
+            .output()
+            .map_err(|err| {
+                let _ = fs::remove_file(&tmp);
+                rc_err(677, format!("could not run curl to fetch {url}: {err}"))
+            })?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&tmp);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(rc_err(
+                677,
+                format!("could not download {url}: {}", stderr.trim()),
+            ));
+        }
+        if fs::rename(&tmp, dst).is_err() {
+            // Cross-device fallback: remove any pre-existing target (including dangling symlinks)
+            // after download succeeds, then copy and clean up.
+            if fs::symlink_metadata(dst).is_ok() {
+                let _ = fs::remove_file(dst);
+            }
+            if let Err(err) = fs::copy(&tmp, dst) {
+                let _ = fs::remove_file(&tmp);
+                return Err(rc_err(603, format!("could not write {}: {err}", dst.display())));
+            }
+            let _ = fs::remove_file(&tmp);
+        }
+        Ok(())
+    }
+
+    /// If `text` contains a URL (quoted or bare), download it to a temporary file and return the
+    /// text with the URL replaced by the local path, plus the temporary path to delete afterwards.
+    pub(super) fn stage_url_in_args(
+        &mut self,
+        text: &str,
+        default_ext: Option<&str>,
+    ) -> Result<Option<(String, PathBuf)>, String> {
+        let lower = text.to_ascii_lowercase();
+        let Some(start) = ["http://", "https://", "ftp://"]
+            .iter()
+            .filter_map(|p| lower.find(p))
+            .min()
+        else {
+            return Ok(None);
+        };
+        let quoted = text[..start].ends_with('"');
+        let end = if quoted {
+            text[start..].find('"').map_or(text.len(), |i| start + i)
+        } else {
+            text[start..]
+                .find(|c: char| c.is_whitespace() || c == ',')
+                .map_or(text.len(), |i| start + i)
+        };
+        let url = &text[start..end];
+        let path_part = url.split(['?', '#']).next().unwrap_or(url);
+        let ext = Path::new(path_part)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .or(default_ext);
+        let tmp = Self::reserve_temp_file("dodo-url", ext)?;
+        if let Err(err) = self.download_url(url, &tmp) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
+        let local = tmp.to_string_lossy().to_string();
+        let replaced = if quoted {
+            format!("{}{}{}", &text[..start], local, &text[end..])
+        } else {
+            format!("{}\"{}\"{}", &text[..start], local, &text[end..])
+        };
+        Ok(Some((replaced, tmp)))
+    }
+
     pub(super) fn exec_import(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (sub, after) = split_word(rest.trim());
+        let sub_l = sub.to_ascii_lowercase();
+        let is_delim = "delimited".starts_with(&sub_l) && sub_l.len() >= 3;
+        let is_excel = "excel".starts_with(&sub_l) && sub_l.len() >= 3;
+        let is_sas = sub_l == "sas";
+        if is_delim || is_excel || is_sas {
+            let (main, opts) = split_comma(after.trim());
+            let target = strip_quotes(main.trim().trim_start_matches("using").trim());
+            if Self::is_url(target) || main.to_ascii_lowercase().contains("://") {
+                let default_ext = if is_delim {
+                    Some("csv")
+                } else if is_sas {
+                    Some("sas7bdat")
+                } else {
+                    None
+                };
+                if let Some((new_main, tmp)) = self.stage_url_in_args(main, default_ext)? {
+                    let new_rest = if opts.is_empty() {
+                        format!("{sub} {new_main}")
+                    } else {
+                        format!("{sub} {new_main}, {opts}")
+                    };
+                    let result = self.exec_import_local(&new_rest, quiet);
+                    let _ = fs::remove_file(&tmp);
+                    return result;
+                }
+            }
+        }
+        self.exec_import_local(rest, quiet)
+    }
+
+    pub(super) fn exec_import_local(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         let (subcmd, after_sub) = split_word(rest.trim());
-        if subcmd.eq_ignore_ascii_case("excel") || subcmd.eq_ignore_ascii_case("exc") {
+        let sub_l = subcmd.to_ascii_lowercase();
+        if "excel".starts_with(&sub_l) && sub_l.len() >= 3 {
             return self.exec_import_excel(after_sub.trim(), quiet);
         }
-        if !subcmd.eq_ignore_ascii_case("delimited") {
+        if sub_l == "sas" {
+            return self.exec_import_sas(after_sub.trim(), quiet);
+        }
+        if !("delimited".starts_with(&sub_l) && sub_l.len() >= 3) {
             return Err(format!("import {subcmd} is not implemented"));
         }
         let (main, options) = split_comma(after_sub.trim());
@@ -1749,6 +1914,7 @@ impl Interpreter {
             );
         }
         self.hydrate_svy_from_characteristics(&dataset);
+        self.hydrate_mi_from_characteristics(&dataset);
         self.dataset = Some(dataset);
         Ok(())
     }
@@ -1829,6 +1995,7 @@ impl Interpreter {
             );
         }
         self.hydrate_svy_from_characteristics(&dataset);
+        self.hydrate_mi_from_characteristics(&dataset);
         self.dataset = Some(dataset);
         Ok(())
     }
@@ -1855,6 +2022,12 @@ impl Interpreter {
         let vce = get("_svy_vce").unwrap_or_else(|| "linearized".to_string());
         let singleunit = get("_svy_singleunit");
         if psu.is_some() || strata.is_some() || pweight.is_some() {
+            let s0 = SvyStage {
+                su: psu.clone().unwrap_or_else(|| "_n".to_string()),
+                strata: strata.clone(),
+                fpc: fpc.clone(),
+                weight: pweight.clone(),
+            };
             self.svy_design = Some(SvyDesign {
                 psu,
                 strata,
@@ -1864,10 +2037,200 @@ impl Interpreter {
                 vce: Some(vce),
                 singleunit,
                 dof: None,
+                stages: vec![s0],
+                pweight_is_overall: false,
             });
         } else {
             self.svy_design = None;
         }
+    }
+
+    pub(super) fn exec_import_sas(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        let (main, options) = split_comma(rest);
+        let mut clear = false;
+        let mut case_mode = "preserve".to_string();
+        let mut encoding_opt: Option<String> = None;
+        let mut bcat_opt: Option<String> = None;
+        for opt in split_option_tokens(options) {
+            if opt.eq_ignore_ascii_case("clear") {
+                clear = true;
+            } else if let Some(inner) = parse_paren_option(&opt, &["case"]) {
+                let mode = inner.trim().to_ascii_lowercase();
+                if !matches!(mode.as_str(), "lower" | "upper" | "preserve") {
+                    return Err(rc_err(198, format!("invalid case({inner})")));
+                }
+                case_mode = mode;
+            } else if let Some(inner) = parse_paren_option(&opt, &["encoding", "enc"]) {
+                let e = strip_quotes(&inner).trim().to_string();
+                if !e.is_empty() {
+                    encoding_opt = Some(e);
+                }
+            } else if let Some(inner) = parse_paren_option(&opt, &["bcat"]) {
+                let b = strip_quotes(&inner).trim().to_string();
+                if !b.is_empty() {
+                    bcat_opt = Some(b);
+                }
+            } else {
+                return Err(rc_err(198, format!("import sas option is not implemented: {opt}")));
+            }
+        }
+
+        if self.dataset.is_some() && !clear {
+            return Err(rc_err(4, "no; data in memory would be lost"));
+        }
+
+        // Parse either `[namelist] [if] [in] using filename` or `[using] filename`.
+        let (before_using, raw_file) = match split_optional_using(main.trim()) {
+            (lhs, Some(rhs)) => (lhs.trim(), strip_quotes(rhs.trim())),
+            (single, None) => ("", strip_quotes(single.trim())),
+        };
+        if raw_file.is_empty() {
+            return Err(rc_err(198, "import sas requires a filename"));
+        }
+        let mut path = self.resolve_path(raw_file)?;
+        if !path.exists() && path.extension().is_none() {
+            let cand = path.with_extension("sas7bdat");
+            if cand.exists() {
+                path = cand;
+            }
+        }
+        if !path.exists() {
+            return Err(rc_err(601, format!("file {} not found", path.display())));
+        }
+        let bcat_path = match bcat_opt {
+            Some(ref raw_bcat) => {
+                let mut bp = self.resolve_path(raw_bcat)?;
+                if !bp.exists() && bp.extension().is_none() {
+                    let cand = bp.with_extension("sas7bcat");
+                    if cand.exists() {
+                        bp = cand;
+                    }
+                }
+                if !bp.exists() {
+                    return Err(rc_err(601, format!("file {} not found", bp.display())));
+                }
+                Some(bp)
+            }
+            None => None,
+        };
+        let mut ds = crate::sas7bdat::read_sas7bdat_file(
+            &path,
+            bcat_path.as_deref(),
+            encoding_opt.as_deref(),
+        )?;
+
+        // Apply `case(lower|upper)` before `if`/`in`/`namelist`, disambiguating collisions
+        // and keeping variable-scoped characteristics in sync.
+        if case_mode == "lower" || case_mode == "upper" {
+            let mut used: Vec<String> = Vec::with_capacity(ds.variables.len());
+            let mut rename_map: HashMap<String, String> = HashMap::new();
+            let mut extra_chars = Vec::new();
+            for var in &mut ds.variables {
+                let old_name = var.name.clone();
+                let desired = if case_mode == "lower" {
+                    old_name.to_ascii_lowercase()
+                } else {
+                    old_name.to_ascii_uppercase()
+                };
+                let new_name = if !used.iter().any(|u| u.eq_ignore_ascii_case(&desired)) {
+                    desired
+                } else {
+                    let mut idx = 1usize;
+                    let fallback = loop {
+                        let cand = format!("v{idx}");
+                        if !used.iter().any(|u| u.eq_ignore_ascii_case(&cand)) {
+                            break cand;
+                        }
+                        idx += 1;
+                    };
+                    extra_chars.push(crate::dataset::make_characteristic(
+                        dta::stata::dta::characteristic::CharacteristicTarget::Variable(
+                            fallback.clone(),
+                        ),
+                        "sas_orig_name",
+                        &old_name,
+                    )?);
+                    fallback
+                };
+                used.push(new_name.clone());
+                if old_name != new_name {
+                    rename_map.insert(old_name, new_name.clone());
+                    var.name = new_name;
+                }
+            }
+            if !rename_map.is_empty() {
+                for ch in &mut ds.characteristics {
+                    if let dta::stata::dta::characteristic::CharacteristicTarget::Variable(ref v) =
+                        ch.target()
+                    {
+                        if let Some(new_name) = rename_map.get(v) {
+                            let cname = ch.name().to_string();
+                            let cval = ch.value().to_string();
+                            *ch = crate::dataset::make_characteristic(
+                                dta::stata::dta::characteristic::CharacteristicTarget::Variable(
+                                    new_name.clone(),
+                                ),
+                                &cname,
+                                &cval,
+                            )?;
+                        }
+                    }
+                }
+            }
+            ds.characteristics.extend(extra_chars);
+        }
+
+        // Apply optional `namelist`, `if`, and `in` qualifiers using post-`case()` names.
+        if !before_using.is_empty() {
+            let (namelist_str, qualifiers) = split_qualifiers(before_using)?;
+            if qualifiers.condition.is_some() || qualifiers.in_range.is_some() {
+                let mask = self.selected_mask(&ds, &qualifiers)?;
+                ds.rows = ds
+                    .rows
+                    .into_iter()
+                    .zip(mask)
+                    .filter_map(|(r, keep)| if keep { Some(r) } else { None })
+                    .collect();
+            }
+            let req_names = split_names(&namelist_str);
+            if !req_names.is_empty() {
+                let mut keep_cols = Vec::with_capacity(req_names.len());
+                for name in &req_names {
+                    let idx = ds
+                        .variables
+                        .iter()
+                        .position(|v| v.name.eq_ignore_ascii_case(name))
+                        .ok_or_else(|| rc_err(111, format!("variable {name} not found")))?;
+                    if !keep_cols.contains(&idx) {
+                        keep_cols.push(idx);
+                    }
+                }
+                ds.variables = keep_cols.iter().map(|&c| ds.variables[c].clone()).collect();
+                for row in &mut ds.rows {
+                    *row = keep_cols.iter().map(|&c| row[c].clone()).collect();
+                }
+                let kept_names: Vec<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
+                ds.characteristics.retain(|ch| match ch.target() {
+                    dta::stata::dta::characteristic::CharacteristicTarget::Variable(v) => {
+                        kept_names.iter().any(|k| k == v)
+                    }
+                    _ => true,
+                });
+            }
+        }
+
+        let n_vars = ds.variables.len();
+        let n_obs = ds.rows.len();
+        self.dataset = Some(ds);
+        self.data_changed = false;
+        self.globals.insert("S_FN".to_string(), path.display().to_string());
+        self.r_results.clear();
+        self.r_results.insert("N".to_string(), Cell::Number(n_obs as f64));
+        self.r_results.insert("k".to_string(), Cell::Number(n_vars as f64));
+        if !quiet {
+            println!("({n_vars} vars, {n_obs} obs)");
+        }
+        Ok(())
     }
 
     pub(super) fn exec_import_excel(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
@@ -3032,6 +3395,10 @@ fn open_excel_workbook(
         Err(orig_err) => {
             if let Ok(xlsx) = calamine::open_workbook::<calamine::Xlsx<_>, _>(path) {
                 Ok(calamine::Sheets::Xlsx(xlsx))
+            } else if let Ok(xls) = calamine::open_workbook::<calamine::Xls<_>, _>(path) {
+                Ok(calamine::Sheets::Xls(xls))
+            } else if let Ok(ods) = calamine::open_workbook::<calamine::Ods<_>, _>(path) {
+                Ok(calamine::Sheets::Ods(ods))
             } else {
                 Err(format!(
                     "import excel failed to open {}: {orig_err}",

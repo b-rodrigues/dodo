@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Interpreter command handlers for Stata 19 Bayesian Model Averaging (`[BMA]`):
 //! `bmaregress`, `bmacoefsample`, `bmagraph`, `bmapredict`, `bmastats`, and
 //! `bayesstats summary` after `bmacoefsample`.

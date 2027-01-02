@@ -2983,13 +2983,12 @@ impl Mata {
                 let c = dim(name, num(name, v, 1)?)?;
                 let a = num(name, v, 2)?.ceil();
                 let b = num(name, v, 3)?.floor();
-                let span = b - a + 1.0;
                 let d: Vec<f64> = (0..r * c)
                     .map(|_| {
-                        if is_miss(a) || is_miss(b) || span < 1.0 {
+                        if is_miss(a) || is_miss(b) || b < a {
                             MISSING
                         } else {
-                            a + (h.uniform() * span).floor().min(span - 1.0)
+                            h.uniform_int(a as i64, b as i64).unwrap_or(MISSING)
                         }
                     })
                     .collect();

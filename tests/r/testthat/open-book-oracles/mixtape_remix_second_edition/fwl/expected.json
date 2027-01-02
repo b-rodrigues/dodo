@@ -1,0 +1,42 @@
+{
+  "source": "Causal Inference: The Remix, second edition, fwl",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "aux_reg": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 0.46330738575077146,
+          "age": -0.0035295750995899934,
+          "gpa": -0.0026115881313457704
+        },
+        "nobs": 4000
+      },
+      "full_reg": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 15961.045905781786,
+          "d": 1496.4038952738767,
+          "age": 2.145858408800375,
+          "gpa": 1.828667643650898
+        },
+        "nobs": 4000
+      },
+      "fwl_reg": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 16575.88517337679,
+          "dtilde": 1496.403895273838
+        },
+        "nobs": 4000
+      }
+    },
+    "numeric_objects": {
+      "n": [
+        4000
+      ]
+    }
+  }
+}

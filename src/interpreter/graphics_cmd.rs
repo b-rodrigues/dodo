@@ -521,7 +521,23 @@ impl Interpreter {
         (None, false)
     }
 
-    fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
+    pub(super) fn placeholder_svg() -> String {
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 600 400\" width=\"600\" height=\"400\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/></svg>".to_string()
+    }
+
+    pub(super) fn register_noop_graph_name(&mut self, rest: &str) {
+        let (_main, opts_str) = super::irt_cmds::split_comma_outside_parens(rest);
+        let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
+        let svg = Self::placeholder_svg();
+        if let Some(gn) = name_opt {
+            if replace || !self.named_graphs.contains_key(&gn) {
+                self.named_graphs.insert(gn, svg.clone());
+            }
+        }
+        self.last_graph_svg = Some(svg);
+    }
+
+    pub(super) fn store_rendered_graph(&mut self, svg: String, opts_str: &str) -> Result<(), String> {
         let (name_opt, replace) = Self::parse_graph_name_opt(opts_str);
         if let Some(gn) = name_opt {
             if self.named_graphs.contains_key(&gn) && !replace {
@@ -563,7 +579,7 @@ impl Interpreter {
                 };
                 if let Some(kind) = ap_kind {
                     let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
-                    if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                    if let Ok(cols) = expand_varlist_columns_allow_dups(ds, &ap_vars) {
                         if cols.len() >= 2 {
                             let x_col = *cols.last().unwrap();
                             let mask = self.selected_mask(ds, &ap_quals)?;
@@ -750,16 +766,40 @@ impl Interpreter {
                 let mut lo = 0.0_f64;
                 let mut hi = 1.0_f64;
                 let mut n_pts = 300usize;
+                let mut horizontal = false;
                 let mut style = crate::graphics::SeriesStyle::default();
                 for opt in split_option_tokens(l_opts) {
-                    if let Some(inner) = parse_paren_option(&opt, &["range"]) {
-                        let nums: Vec<f64> = inner
-                            .split_whitespace()
+                    let olow = opt.to_ascii_lowercase();
+                    if olow == "horizontal" || olow == "horiz" {
+                        horizontal = true;
+                    } else if let Some(inner) = parse_paren_option(&opt, &["range"]) {
+                        let toks: Vec<&str> = inner.split_whitespace().collect();
+                        let nums: Vec<f64> = toks
+                            .iter()
                             .filter_map(|s| s.parse::<f64>().ok())
                             .collect();
                         if nums.len() >= 2 && nums[0].is_finite() && nums[1].is_finite() && nums[0] < nums[1] {
                             lo = nums[0];
                             hi = nums[1];
+                        } else if toks.len() == 1 {
+                            if let Some(ds) = self.dataset.as_ref() {
+                                if let Some(idx) = ds.variable_index(toks[0]) {
+                                    let mut vmin = f64::INFINITY;
+                                    let mut vmax = f64::NEG_INFINITY;
+                                    for row in &ds.rows {
+                                        if let Some(v) = row[idx].as_number() {
+                                            if v.is_finite() {
+                                                vmin = vmin.min(v);
+                                                vmax = vmax.max(v);
+                                            }
+                                        }
+                                    }
+                                    if vmin.is_finite() && vmax.is_finite() && vmin < vmax {
+                                        lo = vmin;
+                                        hi = vmax;
+                                    }
+                                }
+                            }
                         }
                     } else if let Some(inner) = parse_paren_option(&opt, &["n"]) {
                         n_pts = inner.trim().parse::<usize>().unwrap_or(300).max(2);
@@ -780,8 +820,13 @@ impl Interpreter {
                     let xv = lo + (i as f64) * step;
                     if let Ok(yv) = self.eval_scalar_expr_with_x(&fexpr, xv) {
                         if yv.is_finite() {
-                            xs.push(xv);
-                            ys.push(yv);
+                            if horizontal {
+                                xs.push(yv);
+                                ys.push(xv);
+                            } else {
+                                xs.push(xv);
+                                ys.push(yv);
+                            }
                         }
                     }
                 }
@@ -1093,15 +1138,16 @@ impl Interpreter {
                 "connected" | "con" | "conn" => crate::graphics::PlotKind::Connected,
                 "bar" => crate::graphics::PlotKind::Bar,
                 "rarea" => crate::graphics::PlotKind::RArea,
+                "rcap" => crate::graphics::PlotKind::RCap,
                 _ => {
                     if self.options.allow_gui_noop {
                         if !quiet {
                             println!("[dodo] skipping unsupported twoway plot type: {ptype}");
                         }
-                        return Ok(());
+                        continue;
                     }
                     return Err(format!(
-                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar, rarea; pass --allow-gui-noop to skip)"
+                        "twoway plot type '{ptype}' is not supported (supported: scatter, line, connected, bar, rarea, rcap; pass --allow-gui-noop to skip)"
                     ));
                 }
             };
@@ -1121,10 +1167,10 @@ impl Interpreter {
                 .dataset
                 .as_ref()
                 .ok_or_else(|| "no data in memory".to_string())?;
-            let cols = expand_varlist_columns(ds, &var_str)?;
-            if kind == crate::graphics::PlotKind::RArea {
+            let cols = expand_varlist_columns_allow_dups(ds, &var_str)?;
+            if kind == crate::graphics::PlotKind::RArea || kind == crate::graphics::PlotKind::RCap {
                 if cols.len() < 3 {
-                    return Err("twoway rarea requires y1var y2var xvar".to_string());
+                    return Err(format!("twoway {} requires y1var y2var xvar", ptype_low));
                 }
                 let y1_col = cols[0];
                 let y2_col = cols[1];
@@ -1144,6 +1190,8 @@ impl Interpreter {
                         if let Ok(v) = inner.trim().parse::<f64>() {
                             layer_style.fill_opacity = Some((v / 100.0).clamp(0.0, 1.0));
                         }
+                    } else if let Some(inner) = parse_paren_option(&opt, &["lwidth", "lw"]) {
+                        layer_style.stroke_width = crate::graphics::parse_stata_lwidth(&inner);
                     }
                 }
                 let mut xs = Vec::new();
@@ -1169,7 +1217,7 @@ impl Interpreter {
                 }
                 all_series.push(crate::graphics::Series {
                     label: format!("{} / {}", ds.variables[y1_col].name, ds.variables[y2_col].name),
-                    kind: crate::graphics::PlotKind::RArea,
+                    kind,
                     xs,
                     ys: y1s,
                 });
@@ -1231,6 +1279,12 @@ impl Interpreter {
         if has_kdensity && !has_non_kdensity && gopts.ytitle.is_none() {
             gopts.ytitle = Some("Density".to_string());
         }
+        if all_series.is_empty() && self.options.allow_gui_noop {
+            let svg = Self::placeholder_svg();
+            self.maybe_save_svg(&svg, saving)?;
+            self.store_rendered_graph(svg, &trailing_opts)?;
+            return Ok(());
+        }
         Self::apply_legend_labels(&mut all_series, &trailing_opts);
         let svg = crate::graphics::render_twoway_svg(&all_series, &x_label, &gopts)?;
         self.maybe_save_svg(&svg, saving)?;
@@ -1283,6 +1337,72 @@ impl Interpreter {
             return self.exec_twoway(subrest, quiet);
         } else if low == "combine" || low == "comb" {
             return self.exec_graph_combine(subrest, quiet);
+        } else if low == "save" {
+            let (fname_raw, opts_str) = split_comma(subrest);
+            let toks = split_quoted_tokens(fname_raw.trim());
+            let (graph_name_opt, raw_name) = match toks.as_slice() {
+                [] => return Err("graph save requires a filename".to_string()),
+                [f] => (None, strip_quotes(f).to_string()),
+                [gn, f] => (
+                    Some(strip_quotes(gn).to_string()),
+                    strip_quotes(f).to_string(),
+                ),
+                _ => return Err("invalid syntax in graph save".to_string()),
+            };
+            if raw_name.is_empty() {
+                return Err("graph save requires a filename".to_string());
+            }
+            let replace = split_option_tokens(opts_str)
+                .iter()
+                .any(|o| o.eq_ignore_ascii_case("replace"));
+            let svg = if let Some(ref gn) = graph_name_opt {
+                match self.named_graphs.get(gn).cloned() {
+                    Some(s) => s,
+                    None => {
+                        if self.options.allow_gui_noop {
+                            return Ok(());
+                        }
+                        return Err(rc_err(111, format!("graph {gn} not found")));
+                    }
+                }
+            } else {
+                match self.last_graph_svg.clone() {
+                    Some(s) => s,
+                    None => {
+                        if self.options.allow_gui_noop {
+                            return Ok(());
+                        }
+                        return Err("graph save: no graph in memory".to_string());
+                    }
+                }
+            };
+            let file_name = if std::path::Path::new(&raw_name).extension().is_some() {
+                raw_name.clone()
+            } else {
+                format!("{raw_name}.gph")
+            };
+            let path = self.resolve_path(&file_name)?;
+            if path.exists() && !replace {
+                return Err(format!(
+                    "file {} already exists; specify replace",
+                    path.display()
+                ));
+            }
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = fs::create_dir_all(parent);
+                }
+            }
+            fs::write(&path, &svg)
+                .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+            if graph_name_opt.is_none() {
+                self.named_graphs.insert(raw_name.clone(), svg.clone());
+            }
+            self.named_graphs.insert(file_name.clone(), svg);
+            if !quiet {
+                println!("(file {} saved)", path.display());
+            }
+            return Ok(());
         }
 
         if self.options.allow_gui_noop {
@@ -1873,7 +1993,7 @@ impl Interpreter {
                 if let Some(kind) = ap_kind {
                     if let Some(ds) = self.dataset.as_ref() {
                         let (ap_vars, ap_quals) = split_qualifiers(ap_rest)?;
-                        if let Ok(cols) = expand_varlist_columns(ds, &ap_vars) {
+                        if let Ok(cols) = expand_varlist_columns_allow_dups(ds, &ap_vars) {
                             if cols.len() >= 2 {
                                 let x_col = *cols.last().unwrap();
                                 let mask = self.selected_mask(ds, &ap_quals)?;

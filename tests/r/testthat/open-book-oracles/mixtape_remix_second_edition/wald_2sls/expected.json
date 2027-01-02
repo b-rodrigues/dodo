@@ -1,0 +1,106 @@
+{
+  "source": "Causal Inference: The Remix, second edition, wald_2sls",
+  "command": "see test.do and original.do",
+  "oracle": "numerical results harvested from an actual run of the companion R script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "fs_model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 12.698014629049126,
+          "nearc4": 0.8290189803030472
+        },
+        "nobs": 3010
+      },
+      "iv_model": {
+        "class": "ivreg",
+        "coefficients": {
+          "(Intercept)": 3.7674720151357626,
+          "educ": 0.18806260423128213
+        },
+        "coef_table": {
+          "(Intercept)": {
+            "Estimate": 3.7674720151357626,
+            "Std. Error": 0.3488617184288651,
+            "t value": 10.79932768806782,
+            "Pr(>|t|)": 1.0637392328572964e-26
+          },
+          "educ": {
+            "Estimate": 0.18806260423128213,
+            "Std. Error": 0.026291341987337926,
+            "t value": 7.153024152280026,
+            "Pr(>|t|)": 1.0614682221282839e-12
+          }
+        },
+        "r.squared": -0.5738905883779526,
+        "adj.r.squared": -0.5744138232810039,
+        "sigma": 0.5568579495464054,
+        "nobs": 3010
+      },
+      "rf_model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 6.1554937148418105,
+          "nearc4": 0.1559074683929218
+        },
+        "nobs": 3010
+      },
+      "ss_model": {
+        "class": "fixest",
+        "coefficients": {
+          "(Intercept)": 3.767472014968007,
+          "shat": 0.1880626042438962
+        },
+        "nobs": 3010
+      }
+    },
+    "numeric_objects": {
+      "cov_sz": [
+        0.17977627178507838
+      ],
+      "cov_yz": [
+        0.0338091938508871
+      ],
+      "fs": {
+        "nearc4": 0.8290189803030472
+      },
+      "mean_educ": [
+        13.263455149501661
+      ],
+      "mean_iv": [
+        0.6820598006644518
+      ],
+      "mean_sz": [
+        9.226245847176079
+      ],
+      "mean_wage": [
+        6.261831931655985
+      ],
+      "mean_yz": [
+        4.304753032950468
+      ],
+      "rf": {
+        "nearc4": 0.1559074683929218
+      },
+      "sz_product": [
+        9.046469575391
+      ],
+      "wald_2sls1": {
+        "shat": 0.1880626042438962
+      },
+      "wald_2sls2": {
+        "educ": 0.18806260423128213
+      },
+      "wald_iv1": [
+        0.18806260423125148
+      ],
+      "wald_iv2": {
+        "nearc4": 0.18806260423124443
+      },
+      "yz_product": [
+        4.270943839099581
+      ]
+    }
+  }
+}

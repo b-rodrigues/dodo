@@ -1,0 +1,87 @@
+{
+  "source": "Causal Inference: The Remix, second edition, dw_ipw",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "models": {
+      "ipw_fals": {
+        "(Intercept)": 2207.8384450588337,
+        "treat": -1347.414730421077
+      },
+      "ipw_model": {
+        "(Intercept)": 3697.6635129639935,
+        "treat": 2741.132790691874
+      },
+      "ps_match_model": {
+        "(Intercept)": -36.242123257968316,
+        "age": 2.6977878508178796,
+        "agesq": -0.0785304769042835,
+        "agecube": 0.0007042710876882356,
+        "educ": 0.8473263690942336,
+        "edusq": -0.049281214233230376,
+        "marr": -1.3549678765011999,
+        "nodegree": 1.1171095862023086,
+        "black": 2.7220874891235742,
+        "hisp": 0.9750238019347829,
+        "re74": -0.00015960003892702927,
+        "u74": 1.5951181616688295
+      },
+      "ps_model": {
+        "(Intercept)": -35.220977934469914,
+        "age": 2.4252291627653504,
+        "agesq": -0.06723946541514327,
+        "agecube": 0.0005685469964866772,
+        "educ": 0.9247846814265304,
+        "edusq": -0.05720210233575002,
+        "marr": -1.5564711715355337,
+        "nodegree": 0.9270591709409212,
+        "black": 3.8506676825755735,
+        "hisp": 1.673885058115673,
+        "re74": -0.00022029901269375788,
+        "re75": -0.0001969024611204993,
+        "u74": 1.7495224364954947,
+        "u75": 0.009440081752130808,
+        "interaction1": 2.2222034514514617e-05
+      },
+      "ps_model_fals": {
+        "(Intercept)": -35.1539328562841,
+        "age": 2.4242365351653232,
+        "agesq": -0.06746320224010038,
+        "agecube": 0.0005732411390111452,
+        "educ": 0.8882762890999558,
+        "edusq": -0.05521106052605895,
+        "marr": -1.6681592511897885,
+        "nodegree": 0.8479272389604006,
+        "black": 3.9055619383928546,
+        "hisp": 1.6259810092826112,
+        "re74": -0.0003187469916862076,
+        "u74": 1.8342332619021744,
+        "interaction1": 1.967004359066706e-05
+      }
+    },
+    "numeric_objects": {
+      "kob_att": [
+        2124.470095759575
+      ],
+      "kob_att_fals": [
+        -884.6266259037794
+      ],
+      "robust_se": {
+        "(Intercept)": 570.3195953040494,
+        "treat": 915.3666741993802
+      },
+      "robust_se_fals": {
+        "(Intercept)": 685.3985668382737,
+        "treat": 702.9854162089435
+      }
+    },
+    "printed": [
+      "OLS estimation, Dep. Var.: re78\nObservations: 445\nStandard-errors: IID \n            Estimate Std. Error  t value  Pr(>|t|)    \n(Intercept)  4554.80    408.046 11.16247 < 2.2e-16 ***\ntreat        1794.34    632.853  2.83532 0.0047875 ** \n---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\nRMSE: 6,564.7   Adj. R2: 0.015606",
+      "OLS estimation, Dep. Var.: re75\nObservations: 445\nStandard-errors: IID \n            Estimate Std. Error  t value   Pr(>|t|)    \n(Intercept) 1266.909    195.466 6.481479 2.4248e-10 ***\ntreat        265.146    303.155 0.874621 3.8225e-01    \n---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\nRMSE: 3,144.7   Adj. R2: -5.296e-4",
+      "# A tibble: 2 \u00d7 21\n  treat age_mean age_sd educ_mean educ_sd marr_mean marr_sd nodegree_mean\n  <dbl>    <dbl>  <dbl>     <dbl>   <dbl>     <dbl>   <dbl>         <dbl>\n1     0     33.2  11.0       12.0    2.87     0.712   0.453         0.296\n2     1     25.8   7.16      10.3    2.01     0.189   0.393         0.708\n# \u2139 13 more variables: nodegree_sd <dbl>, black_mean <dbl>, black_sd <dbl>,\n#   hisp_mean <dbl>, hisp_sd <dbl>, re74_mean <dbl>, re74_sd <dbl>,\n#   re75_mean <dbl>, re75_sd <dbl>, u74_mean <dbl>, u74_sd <dbl>,\n#   u75_mean <dbl>, u75_sd <dbl>",
+      "OLS estimation, Dep. Var.: re78\nObservations: 361\nWeights: ipw\nStandard-errors: IID \n            Estimate Std. Error t value   Pr(>|t|)    \n(Intercept)  3697.66    506.611 7.29882 1.8813e-12 ***\ntreat        2741.13    723.566 3.78837 1.7775e-04 ***\n---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\nRMSE: 6,853.5   Adj. R2: 0.035762",
+      "OLS estimation, Dep. Var.: re75\nObservations: 365\nWeights: new_ipw\nStandard-errors: IID \n            Estimate Std. Error  t value   Pr(>|t|)    \n(Intercept)  2207.84    235.033  9.39373  < 2.2e-16 ***\ntreat       -1347.41    339.347 -3.97061 8.6446e-05 ***\n---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\nRMSE: 3,230.0   Adj. R2: 0.038984"
+    ]
+  }
+}

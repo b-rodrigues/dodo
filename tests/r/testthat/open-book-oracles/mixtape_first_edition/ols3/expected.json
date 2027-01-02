@@ -1,0 +1,13 @@
+{
+  "source": "Causal Inference: The Mixtape, first edition, ols3",
+  "command": "see test.do and original.R",
+  "oracle": "numerical results printed or stored by an actual R run of the companion script; not Stata output and not Dodo output",
+  "oracle_method": "ran R",
+  "results": {
+    "printed": [
+      "x                u                 y                yhat      \n Min.   :-7.521   Min.   :-79.729   Min.   :-48.014   Min.   :13.49  \n 1st Qu.:-4.916   1st Qu.: -1.359   1st Qu.: -7.242   1st Qu.:14.09  \n Median : 2.309   Median : 17.707   Median : 19.612   Median :14.27  \n Mean   : 1.190   Mean   :  8.958   Mean   : 14.338   Mean   :14.34  \n 3rd Qu.: 4.983   3rd Qu.: 32.875   3rd Qu.: 45.343   3rd Qu.:14.73  \n Max.   :14.358   Max.   : 54.424   Max.   : 50.268   Max.   :14.90  \n      uhat        \n Min.   :-61.502  \n 1st Qu.:-21.943  \n Median :  5.161  \n Mean   :  0.000  \n 3rd Qu.: 30.739  \n Max.   : 36.282",
+      "x            u            y         yhat         uhat \n1.189825e+01 8.958419e+01 1.433807e+02 1.433807e+02 1.776357e-15",
+      "(Intercept)          x        \n Min.   :1.839   Min.   :1.875  \n 1st Qu.:2.773   1st Qu.:1.970  \n Median :3.012   Median :1.997  \n Mean   :2.999   Mean   :1.997  \n 3rd Qu.:3.236   3rd Qu.:2.021  \n Max.   :4.372   Max.   :2.150"
+    ]
+  }
+}

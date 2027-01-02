@@ -20,13 +20,19 @@ mod lasso;
 mod lexer;
 mod mata;
 mod matrix;
+mod me;
+mod meta;
 mod mi;
+mod mv;
+mod mv_plots;
 mod output;
 mod pkg;
 mod pss;
 mod regression;
 mod repl;
 mod rng;
+mod sas7bdat;
+mod xt;
 mod ts_models;
 
 use std::env;
@@ -360,9 +366,11 @@ fn execute_run(args: RunArgs) -> Result<(), String> {
             (None, _) => invocation_dir.clone(),
         },
     };
-    let resolved_workdir = resolved_workdir
-        .canonicalize()
-        .map_err(|err| format!("{}: {err}", resolved_workdir.display()))?;
+    let resolved_workdir = crate::interpreter::strip_windows_verbatim_prefix(
+        resolved_workdir
+            .canonicalize()
+            .map_err(|err| format!("{}: {err}", resolved_workdir.display()))?,
+    );
 
     let adopath = project_root
         .as_ref()
@@ -507,20 +515,22 @@ fn start_repl(opts: ReplLaunchOptions) -> Result<(), String> {
         None => (None, DodoConfig::default()),
     };
 
-    let resolved_workdir = match workdir {
-        Some(p) if p.is_absolute() => p,
-        Some(p) => invocation_dir.join(p),
-        None => match (&project_root, &cfg.runtime.workdir) {
-            (Some(root), Some(rel)) => {
-                let p = PathBuf::from(rel);
-                if p.is_absolute() { p } else { root.join(p) }
-            }
-            (Some(root), None) => root.clone(),
-            (None, _) => invocation_dir,
-        },
-    }
-    .canonicalize()
-    .map_err(|err| format!("workdir: {err}"))?;
+    let resolved_workdir = crate::interpreter::strip_windows_verbatim_prefix(
+        match workdir {
+            Some(p) if p.is_absolute() => p,
+            Some(p) => invocation_dir.join(p),
+            None => match (&project_root, &cfg.runtime.workdir) {
+                (Some(root), Some(rel)) => {
+                    let p = PathBuf::from(rel);
+                    if p.is_absolute() { p } else { root.join(p) }
+                }
+                (Some(root), None) => root.clone(),
+                (None, _) => invocation_dir,
+            },
+        }
+        .canonicalize()
+        .map_err(|err| format!("workdir: {err}"))?,
+    );
 
     let sv_str = stata_version
         .or(cfg.runtime.stata_version.clone())

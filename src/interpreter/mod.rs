@@ -16,18 +16,14 @@ use crate::expression::{evaluate, EvalEnv};
 use crate::lexer::prepare_lines;
 use crate::matrix::{resolve_matrix, StataMatrix};
 use crate::output::{println, LogFormat, OutputHub, TeeLog};
-use crate::mi::{
-    impute_logit_draws, impute_mlogit_draws, impute_mvn_draws, impute_ologit_draws,
-    impute_pmm_draws, impute_poisson_draws, impute_regress_draws, rubin_combine, sq_to_matrix,
-    vec_to_row_matrix, MiRng, MiState, MiStyle,
-};
+use crate::mi::{sq_to_matrix, vec_to_row_matrix, MiRng, MiState};
 use crate::regression::{
     chi2_sf, compute_lincom, compute_wald_test, expand_rhs_design, expand_rhs_design_with_cons, f_sf, fit_areg,
     fit_fractional_mle,
-    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mixed, fit_mlogit_mle,
+    fit_clogit, fit_glm_gamma_log, fit_heckman, fit_mlogit_mle,
     fit_nbreg_mle, fit_newey, fit_ologit_mle, fit_ols, fit_oprobit_mle, fit_poisson_mle, fit_prais,
-    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle, fit_xtpoisson_fe,
-    fit_xtpoisson_re, fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
+    fit_qreg, fit_rreg, fit_stcox, fit_sureg, fit_tobit_mle, fit_truncreg_mle,
+    fit_zinb_mle, fit_zip_mle, invert_matrix, normal_cdf, normal_inv_cdf, t_inv_two_sided,
     t_two_sided_p, FittedRegression, ModelKind, SuregEqSpec, VceMode, WeightKind, WeightSpec,
 };
 
@@ -50,11 +46,13 @@ mod bma_cmds;
 mod irt_cmds;
 mod cm_cmds;
 mod erm_cmds;
+mod me_cmds;
 mod ml;
 mod mata_host;
 mod tab_object;
 mod options;
 mod parser;
+pub(crate) use parser::{strip_windows_verbatim_prefix, strip_windows_verbatim_str};
 mod pk_cmds;
 mod prefix_cmds;
 mod diag_cmds;
@@ -71,13 +69,23 @@ mod irf_cmds;
 mod bayes_cmds;
 mod bayes_prefix;
 mod bayes_ts_select;
+mod xt;
 mod lasso_cmds;
+mod meta_cmds;
+mod mv_cmds;
+mod mv_factor;
+mod mv_models;
+mod mv_cluster;
+mod mv_ca;
+mod mv_mds;
+mod mv_discrim;
 pub(crate) use parser::parse_stata_hex_float;
 #[cfg(test)]
 mod tests;
 
 use self::options::*;
 use self::parser::*;
+pub(crate) use self::parser::{parse_paren_option, split_comma, split_option_tokens, split_qualifiers};
 
 /// Copy the upper triangle of a square matrix into its lower triangle.
 pub(super) fn symmetrize_from_upper(m: &mut [Vec<f64>]) {
@@ -281,12 +289,75 @@ struct Grouping {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct Qualifiers {
-    condition: Option<String>,
-    in_range: Option<String>,
+pub(crate) struct Qualifiers {
+    pub(crate) condition: Option<String>,
+    pub(crate) in_range: Option<String>,
 }
 
 const MAX_NESTING_DEPTH: usize = 32;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct XtAbsorbState {
+    #[serde(with = "crate::xt::serde_panel_f64_map")]
+    pub panel_u: HashMap<crate::xt::PanelKey, f64>,
+    #[serde(with = "crate::xt::serde_opt_vec")]
+    pub obs_d: Vec<Option<f64>>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct XtEstState {
+    last_quadchk: Option<crate::xt::QuadchkSpec>,
+    last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
+    last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
+    last_xt_count_cens: Option<xt::count_cens::XtCountCensMeta>,
+    last_xtstreg: Option<xt::surv_heckman::XtstregMeta>,
+    last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
+    last_dpd: Option<crate::xt::dynamic::DpdResult>,
+    last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
+    last_xt_absorb: Option<XtAbsorbState>,
+}
+
+impl XtEstState {
+    fn is_empty(&self) -> bool {
+        self.last_quadchk.is_none()
+            && self.last_xt_nonlinear.is_none()
+            && self.last_xtmlogit.is_none()
+            && self.last_xt_count_cens.is_none()
+            && self.last_xtstreg.is_none()
+            && self.last_xtheckman.is_none()
+            && self.last_dpd.is_none()
+            && self.last_xtvar.is_none()
+            && self.last_xt_absorb.is_none()
+    }
+
+    fn sample_mask(&self) -> Option<Vec<bool>> {
+        if let Some(ref m) = self.last_xt_nonlinear {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtmlogit {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xt_count_cens {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtstreg {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtheckman {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_dpd {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_xtvar {
+            return Some(m.sample_mask.clone());
+        }
+        if let Some(ref m) = self.last_quadchk {
+            return Some(m.mask.clone());
+        }
+        None
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct StoredEclass {
@@ -306,6 +377,13 @@ pub(super) struct StoredEclass {
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
+    pub(super) me: Option<crate::me::MeFittedModel>,
+    pub(super) mi_est_cache: Option<crate::mi::rubin::MiEstCache>,
+    pub(super) xt_state: XtEstState,
+    pub(super) meta_reg: Option<crate::meta::regress::MetaRegResult>,
+    pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
+    pub(super) meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
+    pub(in crate::interpreter) mv_state: crate::interpreter::mv_cmds::MvState,
 }
 
 #[derive(Debug, Clone)]
@@ -313,6 +391,14 @@ struct PostFileHandle {
     path: PathBuf,
     variables: Vec<VariableMeta>,
     rows: Vec<Vec<Cell>>,
+}
+
+#[derive(Clone, Default)]
+struct SvyStage {
+    su: String,
+    strata: Option<String>,
+    fpc: Option<String>,
+    weight: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -325,15 +411,8 @@ struct SvyDesign {
     vce: Option<String>,
     singleunit: Option<String>,
     dof: Option<f64>,
-}
-
-#[derive(Clone)]
-struct FactorModel {
-    var_names: Vec<String>,
-    means: Vec<f64>,
-    sds: Vec<f64>,
-    scoring: Vec<Vec<f64>>,
-    n_factors: usize,
+    stages: Vec<SvyStage>,
+    pweight_is_overall: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -439,6 +518,7 @@ pub struct Interpreter {
     b_coefs: Option<HashMap<String, f64>>,
     se_coefs: Option<HashMap<String, f64>>,
     last_regression: Option<FittedRegression>,
+    mi_est_cache: Option<crate::mi::rubin::MiEstCache>,
     last_dsge: Option<crate::dsge::DsgeEstimation>,
     active_irf_key: Option<String>,
     irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
@@ -450,7 +530,7 @@ pub struct Interpreter {
     last_demandsys: Option<DemandsysState>,
     last_ivqr: Option<IvqrState>,
     e_sample: Option<Vec<bool>>,
-    last_factor: Option<FactorModel>,
+    mv_state: mv_cmds::MvState,
     last_bma: Option<crate::bma::BmaResult>,
     last_lasso: Option<crate::lasso::LassoState>,
     last_capm: Option<fin_cmds::LastCapmState>,
@@ -461,6 +541,10 @@ pub struct Interpreter {
     last_fmm: Option<crate::fmm::FmmResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
+    last_me: Option<crate::me::MeFittedModel>,
+    last_meta_reg: Option<crate::meta::regress::MetaRegResult>,
+    last_meta_me: Option<crate::meta::meregress::MetaMeResult>,
+    last_meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
     svy_design: Option<SvyDesign>,
     last_graph_svg: Option<String>,
     transmap: std::collections::BTreeMap<String, String>,
@@ -487,6 +571,17 @@ pub struct Interpreter {
     default_level: f64,
     default_clevel: f64,
     last_bayes: Option<crate::bayes::BayesResult>,
+    last_quadchk: Option<crate::xt::QuadchkSpec>,
+    quadchk_init_override: Option<Vec<f64>>,
+    last_xt_nonlinear: Option<xt::nonlinear::XtNonlinearMeta>,
+    last_xtmlogit: Option<xt::mlogit::XtmlogitMeta>,
+    last_xt_count_cens: Option<xt::count_cens::XtCountCensMeta>,
+    last_xtstreg: Option<xt::surv_heckman::XtstregMeta>,
+    last_xtheckman: Option<xt::surv_heckman::XtheckmanMeta>,
+    last_dpd: Option<crate::xt::dynamic::DpdResult>,
+    last_xtvar: Option<crate::xt::dynamic::XtvarResult>,
+    last_xt_absorb: Option<XtAbsorbState>,
+    xt_irf_sets: HashMap<String, crate::xt::dynamic::XtIrfSet>,
     active_irf_file: Option<PathBuf>,
     bayes_irf_sets: HashMap<String, bayes_cmds::BayesIrfSet>,
     active_version: f64,
@@ -519,6 +614,7 @@ pub struct Interpreter {
     more_on: bool,
     pagesize: usize,
     linesize: usize,
+    tracedepth: usize,
     httpproxy: bool,
     httpproxyhost: String,
     httpproxyport: u16,
@@ -625,7 +721,7 @@ impl Interpreter {
     pub fn new(options: RunOptions) -> Self {
         crate::dataset::set_varabbrev(true);
         coef_table::reset_display_settings();
-        let cwd = options.workdir.clone();
+        let cwd = strip_windows_verbatim_prefix(options.workdir.clone());
         let active_version = options.stata_version.as_f64();
         let mut globals = HashMap::new();
         globals.insert("S_level".to_string(), "95".to_string());
@@ -661,6 +757,7 @@ impl Interpreter {
             b_coefs: None,
             se_coefs: None,
             last_regression: None,
+            mi_est_cache: None,
             last_dsge: None,
             active_irf_key: None,
             irf_store: HashMap::new(),
@@ -672,7 +769,7 @@ impl Interpreter {
             last_demandsys: None,
             last_ivqr: None,
             e_sample: None,
-            last_factor: None,
+            mv_state: mv_cmds::MvState::default(),
             last_bma: None,
             last_lasso: None,
             last_capm: None,
@@ -683,6 +780,10 @@ impl Interpreter {
             last_fmm: None,
             last_choice_model: None,
             last_erm: None,
+            last_me: None,
+            last_meta_reg: None,
+            last_meta_me: None,
+            last_meta_mv: None,
             svy_design: None,
             last_graph_svg: None,
             transmap: std::collections::BTreeMap::new(),
@@ -712,6 +813,17 @@ impl Interpreter {
             default_level: 95.0,
             default_clevel: 95.0,
             last_bayes: None,
+            last_quadchk: None,
+            quadchk_init_override: None,
+            last_xt_nonlinear: None,
+            last_xtmlogit: None,
+            last_xt_count_cens: None,
+            last_xtstreg: None,
+            last_xtheckman: None,
+            last_dpd: None,
+            last_xtvar: None,
+            last_xt_absorb: None,
+            xt_irf_sets: HashMap::new(),
             active_irf_file: None,
             bayes_irf_sets: HashMap::new(),
             active_version,
@@ -741,6 +853,7 @@ impl Interpreter {
             more_on: false,
             pagesize: 24,
             linesize: 80,
+            tracedepth: 32000,
             httpproxy: false,
             httpproxyhost: String::new(),
             httpproxyport: 8080,
@@ -1660,6 +1773,17 @@ impl Interpreter {
                 | "probit"
                 | "poisson"
                 | "xtreg"
+                | "xtregar"
+                | "xtgls"
+                | "xtpcse"
+                | "xtrc"
+                | "xtivreg"
+                | "xthtaylor"
+                | "xtfrontier"
+                | "xtabond"
+                | "xtdpd"
+                | "xtdpdsys"
+                | "xtvar"
                 | "areg"
                 | "qreg"
                 | "bsqreg"
@@ -1676,8 +1800,17 @@ impl Interpreter {
                 | "tobit"
                 | "stcox"
                 | "xtlogit"
+                | "xtprobit"
                 | "xtcloglog"
+                | "xtologit"
+                | "xtoprobit"
+                | "xtmlogit"
+                | "xtnbreg"
                 | "xtpoisson"
+                | "xttobit"
+                | "xtintreg"
+                | "xtstreg"
+                | "xtheckman"
                 | "truncreg"
                 | "clogit"
                 | "zip"
@@ -1831,11 +1964,22 @@ impl Interpreter {
                 "generate" | "gen" | "ge" | "g" | "replace" | "egen" | "drop" | "keep"
                 | "rename" | "ren" | "sort" | "gsort" | "input" | "append" | "merge"
                 | "collapse" | "reshape" | "xpose" | "recode" | "destring" | "tostring" | "encode"
-                | "decode" | "label" | "la" | "lab" | "char" | "note" | "notes" | "note:"
+                | "decode" | "char" | "note" | "notes" | "note:"
                 | "notes:" | "compress" | "order" | "recast" | "mvencode" | "mvdecode"
                 | "expand" | "expandcl" | "duplicates" | "fillin" | "tsfill" | "tsappend" | "split"
                 | "separate" | "xtset" | "tsset" | "svyset" | "range" => {
                     self.data_changed = true;
+                }
+                "label" | "la" | "lab" => {
+                    let sub = rest.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                    let display_only = matches!(
+                        sub.as_str(),
+                        "list" | "li" | "l" | "dir" | "directory" | "bookmark" | "bookmarks"
+                            | "books" | "language" | "lang"
+                    );
+                    if !display_only {
+                        self.data_changed = true;
+                    }
                 }
                 "set" if rest.trim_start().to_ascii_lowercase().starts_with("obs") => {
                     self.data_changed = true;
@@ -2159,6 +2303,11 @@ impl Interpreter {
                     }
                     self.dataset = dataset;
                     self.svy_design = svy_design;
+                    if let Some(ds_ref) = self.dataset.clone() {
+                        self.hydrate_mi_from_characteristics(&ds_ref);
+                    } else {
+                        self.mi.reset();
+                    }
                 }
                 Ok(Flow::Normal)
             }
@@ -2179,6 +2328,10 @@ impl Interpreter {
                 match rest.trim().to_ascii_lowercase().as_str() {
                     "" => {
                         self.dataset = None;
+                        self.mi.reset();
+                        self.panel_var = None;
+                        self.time_var = None;
+                        self.data_changed = false;
                     }
                     "mata" => {
                         if let Some(m) = self.mata.as_mut() {
@@ -2192,6 +2345,7 @@ impl Interpreter {
                         self.e_matrices.clear();
                         self.s_results.clear();
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
@@ -2201,6 +2355,11 @@ impl Interpreter {
                         self.last_fmm = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.last_me = None;
+                        self.clear_xt_est_state();
+                        self.last_meta_reg = None;
+                        self.last_meta_me = None;
+                        self.last_meta_mv = None;
                     }
                     "matrix" => {
                         self.matrices.clear();
@@ -2218,6 +2377,7 @@ impl Interpreter {
                     }
                     "all" | "*" => {
                         self.dataset = None;
+                        self.mi.reset();
                         self.frames.clear();
                         self.current_frame = "default".to_string();
                         self.r_results.clear();
@@ -2228,6 +2388,7 @@ impl Interpreter {
                         self.scalars.clear();
                         self.matrices.clear();
                         self.last_regression = None;
+                        self.mi_est_cache = None;
                         self.last_lasso = None;
                         self.last_capm = None;
                         self.last_arima = None;
@@ -2238,6 +2399,12 @@ impl Interpreter {
                         self.last_choice_model = None;
                         self.last_dsge = None;
                         self.last_erm = None;
+                        self.last_me = None;
+                        self.clear_xt_est_state();
+                        self.xt_irf_sets.clear();
+                        self.last_meta_reg = None;
+                        self.last_meta_me = None;
+                        self.last_meta_mv = None;
                         self.named_graphs.clear();
                         self.irf_store.clear();
                         self.bayes_irf_sets.clear();
@@ -2291,6 +2458,10 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_me = None;
+                self.last_meta_reg = None;
+                self.last_meta_me = None;
+                self.last_meta_mv = None;
                 self.named_graphs.clear();
                 self.irf_store.clear();
                 self.bayes_irf_sets.clear();
@@ -2334,6 +2505,10 @@ impl Interpreter {
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
+                self.last_me = None;
+                self.last_meta_reg = None;
+                self.last_meta_me = None;
+                self.last_meta_mv = None;
                 Ok(Flow::Normal)
             }
             "ds" => {
@@ -2451,7 +2626,7 @@ impl Interpreter {
                 let raw = strip_quotes(rest.trim());
                 let target = self.resolve_path(raw)?;
                 if target.is_dir() {
-                    self.cwd = std::fs::canonicalize(&target).unwrap_or(target);
+                    self.cwd = strip_windows_verbatim_prefix(std::fs::canonicalize(&target).unwrap_or(target));
                     Ok(Flow::Normal)
                 } else {
                     Err(format!("directory not found: {}", target.display()))
@@ -2587,17 +2762,20 @@ impl Interpreter {
                     .characteristics
                     .iter()
                     .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "_TStvar")
+                    .or_else(|| dataset.characteristics.iter().find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "tis"))
                     .map(|c| c.value().trim().to_string())
                     .filter(|s| !s.is_empty());
                 self.panel_var = dataset
                     .characteristics
                     .iter()
                     .find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "_TSpanel")
+                    .or_else(|| dataset.characteristics.iter().find(|c| matches!(c.target(), dta::stata::dta::characteristic::CharacteristicTarget::Dataset) && c.name() == "iis"))
                     .map(|c| c.value().trim().to_string())
                     .filter(|s| !s.is_empty());
                 self.globals
                     .insert("S_FN".to_string(), path.display().to_string());
                 self.hydrate_svy_from_characteristics(&dataset);
+                self.hydrate_mi_from_characteristics(&dataset);
                 self.dataset = Some(dataset);
                 Ok(Flow::Normal)
             }
@@ -2878,6 +3056,31 @@ impl Interpreter {
                 let replace = split_option_tokens(options)
                     .iter()
                     .any(|o| o.eq_ignore_ascii_case("replace"));
+                if Self::is_url(&args[0]) {
+                    let mut dst = self.resolve_path(&args[1])?;
+                    if dst.is_dir() {
+                        let path_part = args[0].split(['?', '#']).next().unwrap_or(&args[0]);
+                        let after_scheme = path_part
+                            .split_once("://")
+                            .map(|(_, rest)| rest)
+                            .unwrap_or(path_part);
+                        let raw_seg = after_scheme
+                            .split_once('/')
+                            .map(|(_, p)| p.rsplit('/').next().unwrap_or(""))
+                            .unwrap_or("");
+                        let seg = Path::new(raw_seg)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+                            .unwrap_or("download");
+                        dst = self.confine_to_sandbox(dst.join(seg), &args[1])?;
+                    }
+                    if fs::symlink_metadata(&dst).is_ok() && !replace {
+                        return Err(rc_err(602, format!("file {} already exists", dst.display())));
+                    }
+                    self.download_url(&args[0], &dst)?;
+                    return Ok(Flow::Normal);
+                }
                 let src = self.resolve_path(&args[0])?;
                 let mut dst = self.resolve_path(&args[1])?;
                 if dst.is_dir() {
@@ -2987,6 +3190,10 @@ impl Interpreter {
             }
             "mi" => {
                 self.exec_mi(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "u_mi_impute_user_setup" => {
+                self.exec_u_mi_impute_user_setup(rest)?;
                 Ok(Flow::Normal)
             }
             "frame" | "frames" => {
@@ -3174,6 +3381,10 @@ impl Interpreter {
             }
             "fmm," => {
                 self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meta" => {
+                self.exec_meta(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lcstats" => {
@@ -3398,9 +3609,39 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "parse" => {
-                let normalized = rest.replace("parse (", "parse(");
-                self.exec_tokenize(&normalized)?;
+                self.exec_stata5_parse(rest)?;
                 Ok(Flow::Normal)
+            }
+            "if" => {
+                let if_line = format!("if {rest}");
+                if let Some((cond, cmd)) = split_single_line_if(&if_line) {
+                    let mut inner = Stmt::Command(cmd);
+                    let mut stack = vec![cond];
+                    while let Stmt::Command(ref c) = inner {
+                        if strip_if_prefix(c).is_some() && split_single_line_if(c).is_some() {
+                            let (c2, cmd2) = split_single_line_if(c).unwrap();
+                            stack.push(c2);
+                            inner = Stmt::Command(cmd2);
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut cur = inner;
+                    while let Some(c_cond) = stack.pop() {
+                        cur = Stmt::If {
+                            condition: c_cond,
+                            then_body: vec![cur],
+                            else_body: Vec::new(),
+                        };
+                    }
+                    let saved_quiet = self.options.quiet;
+                    self.options.quiet = quiet;
+                    let res = self.exec_block(std::slice::from_ref(&cur));
+                    self.options.quiet = saved_quiet;
+                    res
+                } else {
+                    Err(rc_err(198, format!("invalid if syntax: {if_line}")))
+                }
             }
             "_get_diopts" => {
                 self.exec_get_diopts(rest)?;
@@ -3542,23 +3783,115 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtreg" => {
-                self.exec_xtreg(rest, quiet)?;
+                self.exec_xtreg_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xttest0" => {
+                self.exec_xttest0(quiet)?;
                 Ok(Flow::Normal)
             }
             "xtregar" => {
-                self.exec_xtregar(rest, quiet)?;
+                self.exec_xtregar_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtgls" => {
-                self.exec_xtgls(rest, quiet)?;
+                self.exec_xtgls_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtpcse" => {
+                self.exec_xtpcse(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtrc" => {
+                self.exec_xtrc(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "factor" => {
-                self.exec_factor(rest, quiet)?;
+                mv_factor::exec_factor_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "factormat" => {
+                mv_factor::exec_factormat_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "alpha" => {
-                self.exec_alpha(rest, quiet)?;
+                self.exec_alpha_mv(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "hotelling" | "hotel" | "hot" => {
+                self.exec_hotelling(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mvtest" => {
+                self.exec_mvtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pca" => {
+                mv_models::exec_pca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "pcamat" => {
+                mv_models::exec_pcamat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "canon" => {
+                mv_models::exec_canon_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "manova" => {
+                mv_models::exec_manova_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "manovatest" => {
+                mv_models::exec_manovatest(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "procrustes" => {
+                mv_models::exec_procrustes_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ca" => {
+                mv_ca::exec_ca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "camat" => {
+                mv_ca::exec_camat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mca" => {
+                mv_ca::exec_mca_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mds" => {
+                mv_mds::exec_mds_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mdslong" => {
+                mv_mds::exec_mdslong_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mdsmat" => {
+                mv_mds::exec_mdsmat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "discrim" => {
+                mv_discrim::exec_discrim_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "candisc" => {
+                mv_discrim::exec_candisc_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "biplot" | "loadingplot" | "scoreplot" | "screeplot" | "scree" | "cabiplot" | "caprojection" | "mcaplot" | "mcaprojection" | "mdsconfig" | "mdsshepard" | "procoverlay" => {
+                mv_cmds::exec_mv_plot(self, command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rotatemat" => {
+                mv_cmds::exec_rotatemat_cmd(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "rotate" => {
+                mv_cmds::exec_rotate_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "varsoc" => {
@@ -3589,16 +3922,72 @@ impl Interpreter {
                 self.exec_irf(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "melogit" => {
-                self.exec_melogit(rest, quiet)?;
+            "meglm" => {
+                self.exec_me_command(crate::me::MeCommand::Meglm, rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "mepoisson" => {
-                self.exec_mepoisson(rest, quiet)?;
+            "melogit" | "meqrlogit" => {
+                self.exec_me_command(crate::me::MeCommand::Melogit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meprobit" => {
+                self.exec_me_command(crate::me::MeCommand::Meprobit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mecloglog" => {
+                self.exec_me_command(crate::me::MeCommand::Mecloglog, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meologit" => {
+                self.exec_me_command(crate::me::MeCommand::Meologit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meoprobit" => {
+                self.exec_me_command(crate::me::MeCommand::Meoprobit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mepoisson" | "meqrpoisson" => {
+                self.exec_me_command(crate::me::MeCommand::Mepoisson, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "menbreg" => {
+                self.exec_me_command(crate::me::MeCommand::Menbreg, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "metobit" => {
+                self.exec_me_command(crate::me::MeCommand::Metobit, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "meintreg" => {
+                self.exec_me_command(crate::me::MeCommand::Meintreg, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "mestreg" => {
+                self.exec_me_command(crate::me::MeCommand::Mestreg, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "menl" => {
+                self.exec_menl(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "stcurve" => {
+                if self.active_me().is_some() {
+                    self.exec_stcurve_me(rest, quiet)?;
+                } else {
+                    self.exec_stcurve_xt(rest, quiet)?;
+                }
                 Ok(Flow::Normal)
             }
             "xtivreg" => {
-                self.exec_xtivreg(rest, quiet)?;
+                self.exec_xtivreg_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xthtaylor" => {
+                self.exec_xthtaylor(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtfrontier" => {
+                self.exec_xtfrontier(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "svyset" => {
@@ -3655,7 +4044,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "cluster" | "clust" | "clus" => {
-                self.exec_cluster(rest, quiet)?;
+                mv_cluster::exec_cluster(self, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "clustermat" => {
+                mv_cluster::exec_clustermat(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "rcof" => {
@@ -3762,15 +4155,51 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtlogit" => {
-                self.exec_xtlogit(rest, quiet)?;
+                self.exec_xtlogit_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtprobit" => {
+                self.exec_xtprobit(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtcloglog" => {
-                self.exec_xtcloglog(rest, quiet)?;
+                self.exec_xtcloglog_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtologit" => {
+                self.exec_xtologit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtoprobit" => {
+                self.exec_xtoprobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtmlogit" => {
+                self.exec_xtmlogit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtnbreg" => {
+                self.exec_xtnbreg(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "xtpoisson" => {
-                self.exec_xtpoisson(rest, quiet)?;
+                self.exec_xtpoisson_v2(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xttobit" => {
+                self.exec_xttobit(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtintreg" => {
+                self.exec_xtintreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtstreg" => {
+                self.exec_xtstreg(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtheckman" => {
+                self.exec_xtheckman(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "newey" => {
@@ -4322,7 +4751,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "mixed" | "xtmixed" => {
-                self.exec_mixed(rest, quiet)?;
+                self.exec_me_command(crate::me::MeCommand::Mixed, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "oprobit" => {
@@ -4569,7 +4998,12 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "matrix" | "mat" => {
-                self.exec_matrix(rest, quiet)?;
+                let (mw, mafter) = split_word(rest.trim());
+                if matches!(mw.to_ascii_lowercase().as_str(), "dissim" | "dissimilarity") {
+                    mv_models::exec_matrix_dissimilarity(self, mafter, quiet)?;
+                } else {
+                    self.exec_matrix(rest, quiet)?;
+                }
                 Ok(Flow::Normal)
             }
             "mat_capp" => {
@@ -4703,8 +5137,57 @@ impl Interpreter {
                 self.exec_etable(rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "xtdescribe" | "xtdescrib" | "xtdescri" | "xtdescr" | "xtdesc" | "xtdes" => {
-                self.exec_xtdescribe(rest, quiet)?;
+            cmd if parser::canonical_xt_summary_cmd(cmd).is_some() => {
+                match parser::canonical_xt_summary_cmd(cmd).unwrap() {
+                    "xtdescribe" => self.exec_xtdescribe_v2(rest, quiet)?,
+                    "xtsum" => self.exec_xtsum(rest, quiet)?,
+                    "xttab" => self.exec_xttab(rest, quiet)?,
+                    "xttrans" => self.exec_xttrans(rest, quiet)?,
+                    "xtdata" => self.exec_xtdata(rest, quiet)?,
+                    "xtline" => self.exec_xtline(rest, quiet)?,
+                    "quadchk" => self.exec_quadchk(rest, quiet)?,
+                    _ => unreachable!(),
+                }
+                Ok(Flow::Normal)
+            }
+            "xtunitroot" => {
+                self.exec_xtunitroot(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtcointtest" => {
+                self.exec_xtcointtest(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtabond" => {
+                self.exec_xtabond(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtdpd" => {
+                self.exec_xtdpd(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtdpdsys" => {
+                self.exec_xtdpdsys(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtvar" => {
+                self.exec_xtvar(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "xtvarsoc" => {
+                self.exec_xtvarsoc(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "varwle" => {
+                self.exec_varwle(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "vargranger" => {
+                self.exec_vargranger(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "varstable" => {
+                self.exec_varstable(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "tabstat" => {
@@ -5108,6 +5591,7 @@ impl Interpreter {
             "histogram" | "hist" => {
                 if let Err(err) = self.exec_histogram(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5120,6 +5604,7 @@ impl Interpreter {
             "scatter" | "sc" => {
                 if let Err(err) = self.exec_twoway(&format!("scatter {rest}"), quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5132,6 +5617,7 @@ impl Interpreter {
             "line" => {
                 if let Err(err) = self.exec_twoway(&format!("line {rest}"), quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5144,6 +5630,7 @@ impl Interpreter {
             "tsline" => {
                 if let Err(err) = self.exec_tsline(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5156,6 +5643,7 @@ impl Interpreter {
             "twoway" | "tw" => {
                 if let Err(err) = self.exec_twoway(rest, quiet) {
                     if self.options.allow_gui_noop {
+                        self.register_noop_graph_name(rest);
                         if !quiet {
                             println!("[dodo] skipping GUI/graph command: {command}");
                         }
@@ -5278,6 +5766,10 @@ impl Interpreter {
             }
             "pnorm" => {
                 self.exec_pnorm(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "qnorm" => {
+                self.exec_qnorm(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "lnskew0" => {
@@ -5421,7 +5913,7 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "xtgee" => {
-                self.exec_xtgee(rest, quiet)?;
+                self.exec_xtgee_v2(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "reri" => {
@@ -5550,6 +6042,9 @@ impl Interpreter {
             }
             "browse" | "br" | "edit" | "ed" | "qqplot" | "varmanage" => {
                 if self.options.allow_gui_noop {
+                    if command == "qqplot" {
+                        self.register_noop_graph_name(rest);
+                    }
                     if !quiet {
                         println!("[dodo] skipping GUI/graph command: {command}");
                     }
@@ -5727,14 +6222,54 @@ impl Interpreter {
         result
     }
 
+    fn clear_xt_est_state(&mut self) {
+        self.last_quadchk = None;
+        self.last_xt_nonlinear = None;
+        self.last_xtmlogit = None;
+        self.last_xt_count_cens = None;
+        self.last_xtstreg = None;
+        self.last_xtheckman = None;
+        self.last_dpd = None;
+        self.last_xtvar = None;
+        self.last_xt_absorb = None;
+    }
+
+    fn snapshot_xt_est_state(&self) -> XtEstState {
+        XtEstState {
+            last_quadchk: self.last_quadchk.clone(),
+            last_xt_nonlinear: self.last_xt_nonlinear.clone(),
+            last_xtmlogit: self.last_xtmlogit.clone(),
+            last_xt_count_cens: self.last_xt_count_cens.clone(),
+            last_xtstreg: self.last_xtstreg.clone(),
+            last_xtheckman: self.last_xtheckman.clone(),
+            last_dpd: self.last_dpd.clone(),
+            last_xtvar: self.last_xtvar.clone(),
+            last_xt_absorb: self.last_xt_absorb.clone(),
+        }
+    }
+
+    fn restore_xt_est_state(&mut self, st: XtEstState) {
+        self.last_quadchk = st.last_quadchk;
+        self.last_xt_nonlinear = st.last_xt_nonlinear;
+        self.last_xtmlogit = st.last_xtmlogit;
+        self.last_xt_count_cens = st.last_xt_count_cens;
+        self.last_xtstreg = st.last_xtstreg;
+        self.last_xtheckman = st.last_xtheckman;
+        self.last_dpd = st.last_dpd;
+        self.last_xtvar = st.last_xtvar;
+        self.last_xt_absorb = st.last_xt_absorb;
+    }
+
     pub(super) fn store_fitted_regression(&mut self, fitted: FittedRegression) {
         self.e_matrices.clear();
         self.e_sample = None;
         self.r_results
             .insert("level".to_string(), Cell::Number(self.level));
         self.last_regression = Some(fitted);
+        self.last_me = None;
         self.last_lasso = None;
         self.last_test_rq = None;
+        self.clear_xt_est_state();
     }
 
     fn scalar_env(&self) -> EvalEnv<'_> {
@@ -5783,6 +6318,7 @@ impl Interpreter {
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.linesize = self.linesize;
+        env.tracedepth = self.tracedepth;
         env.logtype = self.default_logtype.as_str();
         env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
@@ -5896,6 +6432,7 @@ impl Interpreter {
         env.clevel = self.default_clevel;
         env.collect_settings = Some(&self.collect_settings);
         env.linesize = self.linesize;
+        env.tracedepth = self.tracedepth;
         env.logtype = self.default_logtype.as_str();
         env.logmsg = self.logmsg;
         env.sandbox = self.options.sandbox;
@@ -6058,13 +6595,18 @@ impl Interpreter {
         Ok(())
     }
 
-    fn exec_query(&self, rest: &str, quiet: bool) {
-        if quiet {
-            return;
-        }
+    fn exec_query(&mut self, rest: &str, quiet: bool) {
         let topic = rest.trim().trim_start_matches(',').trim().to_ascii_lowercase();
         if topic.starts_with("born") {
+            // 19 Nov 2025, as days since 1 Jan 1960. Store it even when output is suppressed.
+            self.globals.insert("S_1".to_string(), "24064".to_string());
+            if quiet {
+                return;
+            }
             println!("19 Nov 2025 (Dodo runtime)");
+            return;
+        }
+        if quiet {
             return;
         }
         let show_all = topic.is_empty();
@@ -6141,9 +6683,10 @@ impl Interpreter {
 
     fn exec_set_defaults(&mut self, rest: &str, quiet: bool) {
         let topic = rest.trim().to_ascii_lowercase();
-        if !quiet {
-            match topic.as_str() {
-                "trace" => {
+        match topic.as_str() {
+            "trace" => {
+                self.tracedepth = 32000;
+                if !quiet {
                     println!("-> set trace off");
                     println!("-> set tracedepth 32000");
                     println!("-> set traceexpand on");
@@ -6152,20 +6695,24 @@ impl Interpreter {
                     println!("-> set tracenumber off");
                     println!("-> set tracehilite");
                 }
-                _ => {
-                    self.more_on = false;
-                    self.pagesize = 24;
-                    self.linesize = 80;
-                    self.default_level = 95.0;
-                    self.default_logtype = LogFormat::Smcl;
-                    self.logmsg = true;
-                    coef_table::reset_display_settings();
+            }
+            _ => {
+                self.more_on = false;
+                self.pagesize = 24;
+                self.linesize = 80;
+                self.default_level = 95.0;
+                self.default_logtype = LogFormat::Smcl;
+                self.logmsg = true;
+                coef_table::reset_display_settings();
+                if !quiet {
                     println!("-> set more off");
                     println!("-> set linesize 80");
                     println!("-> set pagesize 24");
                     println!("-> set level 95");
                 }
             }
+        }
+        if !quiet {
             println!("(preferences reset)");
         }
     }
@@ -6940,9 +7487,20 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "trace" | "mem" | "memory"
+            "trace" | "traceexpand" | "tracesep" | "traceindent" | "tracenumber"
+            | "tracehilite" | "mem" | "memory"
             | "rmsg" | "segmentsize" | "sortseed" | "scheme"
             | "processors" | "processor" | "graphics" | "gr" => {
+                Ok(())
+            }
+            "tracedepth" => {
+                let depth = value.trim().parse::<usize>().map_err(|_| {
+                    rc_err(198, format!("invalid tracedepth '{value}'"))
+                })?;
+                if depth == 0 || depth > 32000 {
+                    return Err(rc_err(198, "tracedepth must be between 1 and 32000".to_string()));
+                }
+                self.tracedepth = depth;
                 Ok(())
             }
             "varabbrev" => {
@@ -6970,6 +7528,8 @@ impl Interpreter {
     }
 
     fn resolve_path(&self, raw: &str) -> Result<PathBuf, String> {
+        let clean_raw = strip_windows_verbatim_str(raw);
+        let raw = clean_raw.as_ref();
         let path = Path::new(raw);
         let mut candidate = if path.is_absolute() {
             path.to_path_buf()
@@ -6990,15 +7550,20 @@ impl Interpreter {
                 candidate = slash_cand;
             }
         }
+        self.confine_to_sandbox(candidate, raw)
+    }
+
+    fn confine_to_sandbox(&self, candidate: PathBuf, raw: &str) -> Result<PathBuf, String> {
         if !self.options.sandbox {
             return Ok(candidate);
         }
-        let root = self
-            .options
-            .workdir
-            .canonicalize()
-            .unwrap_or_else(|_| self.options.workdir.clone());
-        let normalized = normalize_and_canonicalize(&candidate)?;
+        let root = strip_windows_verbatim_prefix(
+            self.options
+                .workdir
+                .canonicalize()
+                .unwrap_or_else(|_| self.options.workdir.clone()),
+        );
+        let normalized = strip_windows_verbatim_prefix(normalize_and_canonicalize(&candidate)?);
         if !normalized.starts_with(&root) {
             return Err(format!(
                 "sandbox violation: path '{}' escapes workdir '{}'",

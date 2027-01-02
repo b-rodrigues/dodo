@@ -412,12 +412,13 @@ pub(super) fn print_stata_coef_table_opts(
             format!("{s:.2}")
         };
         let p_str = if p.is_finite() { format!("{p:.3}") } else { ".".to_string() };
-        if term_name.starts_with("/cut")
+        if (term_name.starts_with("/cut")
             && matches!(
                 fitted.kind,
                 crate::regression::ModelKind::Ologit | crate::regression::ModelKind::Oprobit
             )
-            && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c == "heckoprobit")
+            && !matches!(fitted.extra_e.get("cmd"), Some(Cell::String(c)) if c == "heckoprobit"))
+            || (term_name == "/lnalpha" && fitted.kind == crate::regression::ModelKind::Nbreg)
         {
             println!(
                 "{display_stub:>12}   {:>11} {:>10} {:>7} {:>8} {:>11} {:>11}",
@@ -615,7 +616,9 @@ impl Interpreter {
         self.e_results.clear();
         self.e_matrices.clear();
         self.last_regression = None;
+        self.last_me = None;
         self.last_lasso = None;
+        self.clear_xt_est_state();
         self.e_sample = None;
         self.b_coefs = None;
         self.se_coefs = None;
