@@ -5187,6 +5187,7 @@ impl Interpreter {
                         self.last_regression = None;
                         self.last_lasso = None;
                         self.last_erm = None;
+                        self.spatial.last_model = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;

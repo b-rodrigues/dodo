@@ -71,6 +71,7 @@ mod bayes_prefix;
 mod bayes_ts_select;
 mod xt;
 mod lasso_cmds;
+mod spatial_cmds;
 mod meta_cmds;
 mod mv_cmds;
 mod mv_factor;
@@ -360,7 +361,7 @@ impl XtEstState {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct StoredEclass {
+pub(super) struct StoredEclassData {
     pub(super) e_results: HashMap<String, Cell>,
     pub(super) e_matrices: HashMap<String, StataMatrix>,
     pub(super) b_coefs: Option<HashMap<String, f64>>,
@@ -384,6 +385,60 @@ pub(super) struct StoredEclass {
     pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
     pub(super) meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
     pub(in crate::interpreter) mv_state: crate::interpreter::mv_cmds::MvState,
+    pub(in crate::interpreter) spatial_model: Option<spatial_cmds::SpatialModel>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct StoredEclass(pub(super) Box<StoredEclassData>);
+
+impl StoredEclass {
+    #[inline(never)]
+    pub(super) fn new(data: StoredEclassData) -> Self {
+        Self(Box::new(data))
+    }
+
+    #[inline(never)]
+    pub(super) fn from_regression(reg: &FittedRegression) -> Self {
+        Self(Box::new(StoredEclassData {
+            e_results: reg.to_e_results(),
+            e_matrices: HashMap::new(),
+            b_coefs: Some(reg.coef_map()),
+            se_coefs: Some(reg.se_map()),
+            regression: Some(reg.clone()),
+            e_sample: Some(reg.sample_mask.clone()),
+            bayes: None,
+            lasso: None,
+            arima: None,
+            capm: None,
+            arch: None,
+            irt: None,
+            fmm: None,
+            choice_model: None,
+            dsge: None,
+            erm: None,
+            me: None,
+            mi_est_cache: None,
+            xt_state: XtEstState::default(),
+            meta_reg: None,
+            meta_me: None,
+            meta_mv: None,
+            mv_state: crate::interpreter::mv_cmds::MvState::default(),
+            spatial_model: None,
+        }))
+    }
+}
+
+impl std::ops::Deref for StoredEclass {
+    type Target = StoredEclassData;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for StoredEclass {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -627,6 +682,7 @@ pub struct Interpreter {
     forecast_models: forecast::ForecastState,
     collections: table_collect::CollectionStore,
     collect_settings: table_collect::CollectSettings,
+    spatial: Box<spatial_cmds::SpatialState>,
 }
 
 struct CmdLog {
@@ -866,6 +922,7 @@ impl Interpreter {
             forecast_models: forecast::ForecastState::default(),
             collections: table_collect::CollectionStore::default(),
             collect_settings: table_collect::CollectSettings::default(),
+            spatial: Box::default(),
         }
     }
 
@@ -3156,6 +3213,11 @@ impl Interpreter {
                 self.exec_pwcorr(rest, quiet)?;
                 Ok(Flow::Normal)
             }
+            "spset" | "spmatrix" | "spgenerate" | "spdistance" | "spbalance" | "spcompress"
+            | "spregress" | "spivregress" | "spxtregress" | "spshape2dta" | "grmap" => {
+                self.exec_spatial_cmd(command, rest, quiet)?;
+                Ok(Flow::Normal)
+            }
             "regress" | "reg" | "regr" | "regre" | "regres" | "_regress" => {
                 self.exec_regress(rest, quiet)?;
                 Ok(Flow::Normal)
@@ -4260,6 +4322,9 @@ impl Interpreter {
                 }
             }
             "estat" => {
+                if self.exec_spatial_estat(rest, quiet)? {
+                    return Ok(Flow::Normal);
+                }
                 self.exec_estat(rest, quiet)?;
                 Ok(Flow::Normal)
             }
@@ -4847,6 +4912,9 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "predict" => {
+                if self.exec_spatial_predict(rest)? {
+                    return Ok(Flow::Normal);
+                }
                 self.exec_predict(rest)?;
                 Ok(Flow::Normal)
             }

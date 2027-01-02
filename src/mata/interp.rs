@@ -2292,6 +2292,16 @@ impl Mata {
         Ok((ret, finals, final_views))
     }
 
+    pub(crate) fn call_function_value(
+        &mut self,
+        name: &str,
+        vals: Vec<Value>,
+        h: &mut dyn Host,
+    ) -> Result<Value, String> {
+        let (ret, _) = self.call_named(name, vals, h)?;
+        Ok(ret)
+    }
+
     /// Call a function by name with already-evaluated arguments (used for `moptimize`
     /// evaluators). Returns the result and the final parameter values.
     pub(super) fn call_named(

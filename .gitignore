@@ -53,6 +53,10 @@
 # Stata Press FMM manual example datasets (downloaded on demand)
 /tests/r/manual-fmm/data/*.dta
 
+# Stata Press Spatial manual example datasets (downloaded on demand)
+/tests/r/manual-sp/data/*
+!/tests/r/manual-sp/data/README.md
+
 # Stata Press Multivariate Statistics manual example datasets (downloaded on demand)
 /tests/r/manual-mv/data/*.dta
 /tests/r/manual-mv/data/*.gph

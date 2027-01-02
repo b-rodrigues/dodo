@@ -19329,31 +19329,11 @@ impl Interpreter {
                             return Err(rc_err(301, "last estimates not found"));
                         }
                     } else if let Some(reg) = self.stored_estimates.get(name) {
-                        let snap = self.stored_eclass.get(name).cloned().unwrap_or_else(|| StoredEclass {
-                            e_results: reg.to_e_results(),
-                            e_matrices: HashMap::new(),
-                            b_coefs: Some(reg.coef_map()),
-                            se_coefs: Some(reg.se_map()),
-                            regression: Some(reg.clone()),
-                            e_sample: Some(reg.sample_mask.clone()),
-                            bayes: None,
-                            lasso: None,
-                            arima: None,
-                            capm: None,
-                            arch: None,
-                            irt: None,
-                            fmm: None,
-                            choice_model: None,
-                            dsge: None,
-                            erm: None,
-                            me: None,
-                            mi_est_cache: None,
-                            xt_state: XtEstState::default(),
-                            meta_reg: None,
-                            meta_me: None,
-                            meta_mv: None,
-                            mv_state: crate::interpreter::mv_cmds::MvState::default(),
-                        });
+                        let snap = self
+                            .stored_eclass
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| StoredEclass::from_regression(reg));
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
                     } else {
@@ -19939,6 +19919,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19984,6 +19965,7 @@ impl Interpreter {
                         self.last_meta_reg = None;
                         self.last_meta_me = None;
                         self.last_meta_mv = None;
+                        self.spatial.last_model = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
@@ -20015,6 +19997,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                 } else {
                     self.last_regression = None;
                     self.last_me = None;
@@ -20024,6 +20007,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -20280,31 +20264,9 @@ impl Interpreter {
                         Some(saved.clone())
                     } else {
                         self.stored_eclass.get(&name).cloned().or_else(|| {
-                            self.stored_estimates.get(&name).map(|reg| StoredEclass {
-                                e_results: reg.to_e_results(),
-                                e_matrices: HashMap::new(),
-                                b_coefs: Some(reg.coef_map()),
-                                se_coefs: Some(reg.se_map()),
-                                regression: Some(reg.clone()),
-                                e_sample: Some(reg.sample_mask.clone()),
-                                bayes: None,
-                                lasso: None,
-                                arima: None,
-                                capm: None,
-                                arch: None,
-                                irt: None,
-                                fmm: None,
-                                choice_model: None,
-                                dsge: None,
-                                erm: None,
-                                me: None,
-                                mi_est_cache: None,
-                                xt_state: XtEstState::default(),
-                                meta_reg: None,
-                                meta_me: None,
-                                meta_mv: None,
-                                mv_state: crate::interpreter::mv_cmds::MvState::default(),
-                            })
+                            self.stored_estimates
+                                .get(&name)
+                                .map(StoredEclass::from_regression)
                         })
                     };
                     let Some(snap) = snap_opt else {
@@ -20548,6 +20510,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[inline(never)]
     fn snapshot_eclass(&self) -> StoredEclass {
         let mut e_results = self.e_results.clone();
         let mut e_matrices = self.e_matrices.clone();
@@ -20592,7 +20555,7 @@ impl Interpreter {
                 );
             }
         }
-        StoredEclass {
+        StoredEclass::new(StoredEclassData {
             e_results,
             e_matrices,
             b_coefs: self.b_coefs.clone(),
@@ -20648,10 +20611,20 @@ impl Interpreter {
                 None
             },
             mv_state: self.mv_state.clone(),
-        }
+            spatial_model: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "spregress" || s == "spivregress"
+            ) {
+                self.spatial.last_model.clone()
+            } else {
+                None
+            },
+        })
     }
 
+    #[inline(never)]
     pub(super) fn restore_eclass(&mut self, snap: StoredEclass) {
+        let snap = snap.0;
         self.e_results = snap.e_results;
         self.e_matrices = snap.e_matrices;
         self.b_coefs = snap.b_coefs;
@@ -20675,6 +20648,7 @@ impl Interpreter {
         self.last_meta_me = snap.meta_me;
         self.last_meta_mv = snap.meta_mv;
         self.mv_state = snap.mv_state;
+        self.spatial.last_model = snap.spatial_model;
     }
 }
 
@@ -20929,7 +20903,7 @@ impl SterEntry {
         let e_sample = e_sample
             .or_else(|| meta_me.as_ref().map(|m| m.sample_mask.clone()))
             .or_else(|| meta_mv.as_ref().map(|m| m.sample_mask.clone()));
-        StoredEclass {
+        StoredEclass::new(StoredEclassData {
             e_results,
             e_matrices,
             b_coefs,
@@ -20957,7 +20931,8 @@ impl SterEntry {
                 .as_ref()
                 .and_then(|v| v.clone().try_into().ok())
                 .unwrap_or_default(),
-        }
+            spatial_model: None,
+        })
     }
 }
 
@@ -25726,7 +25701,7 @@ mod xt_ster_tests {
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        let snap = StoredEclass {
+        let snap = StoredEclass::new(StoredEclassData {
             e_results: [("cmd".to_string(), Cell::String("xtreg".to_string()))].into_iter().collect(),
             e_matrices: HashMap::new(),
             b_coefs: None,
@@ -25750,13 +25725,14 @@ mod xt_ster_tests {
             meta_me: None,
             meta_mv: None,
             mv_state: crate::interpreter::mv_cmds::MvState::default(),
-        };
+            spatial_model: None,
+        });
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");
         let ster_parsed: SterEntry = toml::from_str(&ster_toml).expect("parse SterEntry");
         let snap2 = ster_parsed.to_snapshot();
         assert_eq!(snap2.e_sample, Some(vec![true, false, true]));
-        let reg2 = snap2.regression.expect("FittedRegression restored from SterEntry");
+        let reg2 = snap2.0.regression.expect("FittedRegression restored from SterEntry");
         assert_eq!(reg2.depvar_name, "y");
         assert_eq!(reg2.coefs, vec![1.5, -0.5]);
         assert_eq!(reg2.df_a, Some(3));
@@ -25796,7 +25772,7 @@ mod xt_ster_tests {
                 gen_vars: Vec::new(),
             },
         );
-        let snap = StoredEclass {
+        let snap = StoredEclass::new(StoredEclassData {
             e_results: HashMap::new(),
             e_matrices: HashMap::new(),
             b_coefs: None,
@@ -25820,7 +25796,8 @@ mod xt_ster_tests {
             meta_me: None,
             meta_mv: None,
             mv_state,
-        };
+            spatial_model: None,
+        });
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");
         let ster_parsed: SterEntry = toml::from_str(&ster_toml).expect("parse SterEntry");
