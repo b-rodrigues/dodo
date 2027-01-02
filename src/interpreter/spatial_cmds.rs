@@ -66,6 +66,7 @@ pub(super) struct SpatialModel {
     pub df_c: usize,
     pub loglik: Option<f64>,
     pub level: f64,
+    pub idvar: String,
 }
 
 #[derive(Debug, Default)]
@@ -463,45 +464,78 @@ fn sp_try_diagonally_symmetrize(rows: &[Vec<(usize, f64)>]) -> Option<Vec<Vec<f6
         }
         return Some(dense);
     }
-    // Check diagonal similarity via row sums (row-normalized symmetric matrices).
-    let rsum: Vec<f64> = rows.iter().map(|r| r.iter().map(|(_, v)| v.abs()).sum::<f64>()).collect();
-    let mut ok = true;
-    'chk_diag: for i in 0..n {
-        for &(j, w_ij) in &rows[i] {
-            if j >= n || i == j {
+    // Check diagonal similarity via component-wise BFS (handles row-normalized
+    // symmetric contiguity and general D^{-1} A matrices).
+    for (i, row) in rows.iter().enumerate() {
+        for &(j, w_ij) in row {
+            if j >= n || i == j || w_ij.abs() <= 1e-14 {
                 continue;
             }
-            let w_ji = dense[j][i];
-            let lhs = rsum[i] * w_ij;
-            let rhs = rsum[j] * w_ji;
-            if (lhs - rhs).abs() > 1e-10 * (1.0 + lhs.abs().max(rhs.abs())) {
-                ok = false;
-                break 'chk_diag;
+            if dense[j][i] * w_ij <= 0.0 {
+                return None;
             }
         }
     }
-    if ok {
-        let mut s = vec![vec![0.0_f64; n]; n];
-        for i in 0..n {
-            if rsum[i] <= 0.0 {
-                continue;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let a = dense[i][j];
+            let b = dense[j][i];
+            if (a.abs() > 1e-14) != (b.abs() > 1e-14) {
+                return None;
             }
-            for &(j, w_ij) in &rows[i] {
-                if j < n && rsum[j] > 0.0 {
-                    s[i][j] = (rsum[i] / rsum[j]).sqrt() * w_ij;
+            if a.abs() > 1e-14 && a * b <= 0.0 {
+                return None;
+            }
+        }
+    }
+    let mut d = vec![0.0_f64; n];
+    let mut queue = std::collections::VecDeque::new();
+    for start in 0..n {
+        if d[start] != 0.0 {
+            continue;
+        }
+        d[start] = 1.0;
+        queue.push_back(start);
+        while let Some(u) = queue.pop_front() {
+            for &(v, w_uv) in &rows[u] {
+                if v >= n || v == u || w_uv.abs() <= 1e-14 {
+                    continue;
+                }
+                let w_vu = dense[v][u];
+                let d_v = d[u] * (w_uv / w_vu);
+                if !d_v.is_finite() || d_v <= 1e-100 || d_v >= 1e100 {
+                    return None;
+                }
+                if d[v] == 0.0 {
+                    d[v] = d_v;
+                    queue.push_back(v);
+                } else {
+                    let lhs = d[u] * w_uv;
+                    let rhs = d[v] * w_vu;
+                    if (lhs - rhs).abs() > 1e-9 * (1.0 + lhs.abs().max(rhs.abs())) {
+                        return None;
+                    }
                 }
             }
         }
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let avg = 0.5 * (s[i][j] + s[j][i]);
-                s[i][j] = avg;
-                s[j][i] = avg;
+    }
+    let mut s = vec![vec![0.0_f64; n]; n];
+    for i in 0..n {
+        s[i][i] = dense[i][i];
+        for &(j, w_ij) in &rows[i] {
+            if j < n && j != i && d[i] > 0.0 && d[j] > 0.0 {
+                s[i][j] = (d[i] / d[j]).sqrt() * w_ij;
             }
         }
-        return Some(s);
     }
-    None
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let avg = 0.5 * (s[i][j] + s[j][i]);
+            s[i][j] = avg;
+            s[j][i] = avg;
+        }
+    }
+    Some(s)
 }
 
 /// Exact `ln|det(I_n - alpha * W)|` via dense flat-array LU with partial pivoting.
@@ -1532,8 +1566,16 @@ impl Interpreter {
         let (main, opts) = split_comma(rest);
         let main_trim = main.trim();
         let opts_list = split_option_tokens(opts);
-            let clear_opt = opts_list.iter().any(|o| o.eq_ignore_ascii_case("clear"));
+        let clear_opt = opts_list.iter().any(|o| o.eq_ignore_ascii_case("clear"));
         if clear_opt {
+            if !main_trim.is_empty() {
+                return Err(rc_err(198, format!("{} invalid", main_trim)));
+            }
+            for opt in &opts_list {
+                if !opt.trim().is_empty() && !opt.eq_ignore_ascii_case("clear") {
+                    return Err(rc_err(198, format!("option {opt} not allowed")));
+                }
+            }
             if let Some(ds) = self.dataset.as_mut() {
                 ds.characteristics.retain(|c| {
                     !(matches!(c.target(), CharacteristicTarget::Dataset) && c.name().starts_with("sp__"))
@@ -1596,6 +1638,9 @@ impl Interpreter {
                 let idcol = ds.column_index(&new_id_var)?;
                 if !ds.variables[idcol].name.eq_ignore_ascii_case("_ID") {
                     if replace_id {
+                        if sp_shpfile(&ds).is_some() && !noshp {
+                            return Err(rc_err(198, "cannot replace ID when linked to a shapefile; use noshpfile"));
+                        }
                         self.sp_validate_id_col(&ds, idcol)?;
                         self.sp_set_id_from_col(&mut ds, &new_id_var)?;
                     } else {
@@ -1790,7 +1835,7 @@ impl Interpreter {
         let vals: Vec<Cell> = ds.rows.iter().map(|r| r[idcol].clone()).collect();
         if ds.variable_index("_ID").is_some() {
             let col = ds.variable_index("_ID").unwrap();
-            // Replace values in place if types permit; otherwise leave existing _ID.
+            ds.variables[col].storage_type = VariableType::Double;
             for (i, row) in ds.rows.iter_mut().enumerate() {
                 row[col] = vals[i].clone();
             }
@@ -1804,6 +1849,7 @@ impl Interpreter {
 
     fn set_or_add_var(&self, ds: &mut Dataset, name: &str, ty: VariableType, vals: Vec<Cell>) -> Result<(), String> {
         if let Some(col) = ds.variable_index(name) {
+            ds.variables[col].storage_type = ty;
             for (i, row) in ds.rows.iter_mut().enumerate() {
                 row[col] = vals[i].clone();
             }
@@ -1938,7 +1984,7 @@ impl Interpreter {
         let (main_no_qual, opts_str, quals) = sp_parse_qualifiers_after(head.trim())?;
         let opts_all = format!("{}{}", opts_str.unwrap_or_default(), if opts.trim().is_empty() { String::new() } else { format!(",{}", opts) });
         let parts = split_names(main_no_qual.trim());
-        if parts.len() < 2 { return Err(rc_err(198, "spmatrix create requires type and matrix name")); }
+        if parts.len() != 2 { return Err(rc_err(198, "spmatrix create requires type and matrix name")); }
         let kindarg = parts[0].to_ascii_lowercase();
         let name = parts[1].clone();
         let mut replace = false;
@@ -2051,16 +2097,32 @@ impl Interpreter {
         }
         Ok(())
     }
+}
 
+fn sp_validate_matrix_ids(ids: &[f64]) -> Result<(), String> {
+    let mut seen: HashSet<i64> = HashSet::with_capacity(ids.len());
+    for &id in ids {
+        if !id.is_finite() || id <= 0.0 || id.fract() != 0.0 {
+            return Err(rc_err(459, "weighting matrix IDs must be positive integers"));
+        }
+        if !seen.insert(id as i64) {
+            return Err(rc_err(459, "weighting matrix IDs must be unique"));
+        }
+    }
+    Ok(())
+}
+
+impl Interpreter {
     fn spmatrix_summarize(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
         let (main, opts) = split_comma(arg);
         if !opts.trim().is_empty() {
             return Err(rc_err(198, format!("option {} not allowed", opts.trim())));
         }
-        let name = main.split_whitespace().next().unwrap_or("").to_string();
-        if name.is_empty() {
-            return Err(rc_err(198, "spmatrix summarize requires a matrix name"));
+        let names = split_names(main.trim());
+        if names.len() != 1 {
+            return Err(rc_err(198, "spmatrix summarize requires a single matrix name"));
         }
+        let name = names[0].clone();
         let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         let n = m.mat.len();
         let mut min = f64::INFINITY;
@@ -2127,20 +2189,13 @@ impl Interpreter {
 
     fn spmatrix_normalize(&mut self, arg: &str, quiet: bool) -> Result<(), String> {
         let (head, opts) = split_comma(arg);
-        let mut parts = split_names(head.trim());
-        if parts.is_empty() { return Err(rc_err(198, "spmatrix normalize requires a matrix name")); }
-        let name = parts.remove(0);
+        let parts = split_names(head.trim());
+        if parts.len() != 1 { return Err(rc_err(198, "spmatrix normalize requires a single matrix name")); }
+        let name = parts[0].clone();
         let mut norm = "spectral".to_string();
         for opt in split_option_tokens(opts) {
             if let Some(inner) = parse_paren_option(&opt, &["normalize", "norm"]) {
-                let low = inner.trim().to_ascii_lowercase();
-                norm = match low.as_str() {
-                    "spectral" => "spectral",
-                    "minmax" => "minmax",
-                    "row" => "row",
-                    "none" => "none",
-                    _ => return Err(rc_err(198, format!("unknown normalization {low}"))),
-                }.to_string();
+                norm = sp_parse_norm_value(inner.trim())?;
             } else if !opt.trim().is_empty() {
                 return Err(rc_err(198, format!("option {opt} not allowed")));
             }
@@ -2222,9 +2277,14 @@ impl Interpreter {
             if toks.len() != n + 1 { return Err(rc_err(198, "invalid spmatrix export file row")); }
             ids.push(toks[0].parse::<f64>().map_err(|_| rc_err(198, "invalid ID in matrix file"))?);
             for (j, cell) in row.iter_mut().enumerate().take(n) {
-                *cell = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid matrix value"))?;
+                let v = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid matrix value"))?;
+                if !v.is_finite() {
+                    return Err(rc_err(198, "matrix values must be finite"));
+                }
+                *cell = v;
             }
         }
+        sp_validate_matrix_ids(&ids)?;
         let sm = SpatialMatrix { name: name.clone(), ids, mat, kind: "custom".to_string(), norm: "none".to_string(), note: String::new() };
         self.spatial.mats.insert(name.clone(), sm);
         if replace { self.spatial.order.retain(|x| x != &name); }
@@ -2288,9 +2348,14 @@ impl Interpreter {
             if toks.len() != n + 1 { return Err(rc_err(198, "invalid matrix file")); }
             ids.push(toks[0].parse::<f64>().map_err(|_| rc_err(198, "invalid ID"))?);
             for (j, cell) in row.iter_mut().enumerate().take(n) {
-                *cell = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid value"))?;
+                let v = toks[j + 1].parse::<f64>().map_err(|_| rc_err(198, "invalid value"))?;
+                if !v.is_finite() {
+                    return Err(rc_err(198, "matrix values must be finite"));
+                }
+                *cell = v;
             }
         }
+        sp_validate_matrix_ids(&ids)?;
         let sm = SpatialMatrix { name: name.clone(), ids, mat, kind, norm, note: note.clone() };
         self.spatial.mats.insert(name.clone(), sm);
         if replace { self.spatial.order.retain(|x| x != &name); }
@@ -2365,8 +2430,17 @@ impl Interpreter {
         }
         let open = rhs.find('(').ok_or_else(|| rc_err(198, "spmatrix userdefined requires fcn(varlist)"))?;
         let close = rhs.rfind(')').ok_or_else(|| rc_err(198, "spmatrix userdefined requires fcn(varlist)"))?;
+        if close <= open {
+            return Err(rc_err(198, "spmatrix userdefined requires fcn(varlist)"));
+        }
+        if !rhs[close + 1..].trim().is_empty() {
+            return Err(rc_err(198, format!("unexpected tokens after {}()", rhs[..open].trim())));
+        }
         let fcn = rhs[..open].trim().to_string();
         let varlist = rhs[open + 1..close].trim().to_string();
+        if fcn.contains('(') || fcn.contains(')') || varlist.contains('(') || varlist.contains(')') {
+            return Err(rc_err(198, "spmatrix userdefined requires fcn(varlist)"));
+        }
         if !(fcn.starts_with('S') || fcn.starts_with('A')) {
             return Err(rc_err(198, "userdefined function must start with S or A"));
         }
@@ -2385,6 +2459,9 @@ impl Interpreter {
                 if i == j { continue; }
                 let vj: Vec<f64> = cols.iter().map(|&c| ds.rows[selected_rows[j]][c].as_number().unwrap_or(f64::NAN)).collect();
                 let val = self.call_mata_scalar_fn(&fcn, &[vi.clone(), vj.clone()])?;
+                if !val.is_finite() {
+                    return Err(rc_err(3499, format!("{fcn}() returned a missing or non-finite value")));
+                }
                 mat[i][j] = val;
                 if symmetric { mat[j][i] = val; }
             }
@@ -2414,8 +2491,11 @@ impl Interpreter {
         }
         let eqpos = main.find('=').ok_or_else(|| rc_err(198, "spmatrix matafromsp requires = spmatname"))?;
         let lhs: Vec<String> = main[..eqpos].split_whitespace().map(|s| s.to_string()).collect();
-        let name = main[eqpos + 1..].split_whitespace().next().unwrap_or("").to_string();
-        if lhs.len() != 2 || name.is_empty() { return Err(rc_err(198, "spmatrix matafromsp requires: matamatrix matavec = spmatname")); }
+        let rhs: Vec<String> = main[eqpos + 1..].split_whitespace().map(|s| s.to_string()).collect();
+        if lhs.len() != 2 || rhs.len() != 1 {
+            return Err(rc_err(198, "spmatrix matafromsp requires: matamatrix matavec = spmatname"));
+        }
+        let name = rhs[0].clone();
         let m = self.spatial.mats.get(&name).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         let n = m.mat.len();
         let md = crate::mata::Mat { r: n, c: n, d: m.mat.iter().flatten().cloned().collect() };
@@ -2456,9 +2536,13 @@ impl Interpreter {
         if mat.r != mat.c { return Err(rc_err(3499, "matrix must be square")); }
         let n = mat.r;
         if idsmat.d.len() != n { return Err(rc_err(3499, "ID vector must have one element per row")); }
+        sp_validate_matrix_ids(&idsmat.d)?;
         let mut matrix = vec![vec![0.0; n]; n];
         for (i, row) in matrix.iter_mut().enumerate().take(n) {
             row.copy_from_slice(mat.row_vec(i));
+            if row.iter().any(|v| !v.is_finite()) {
+                return Err(rc_err(198, "matrix values must be finite"));
+            }
         }
         sp_normalize_matrix(&mut matrix, &norm);
         let sm = SpatialMatrix { name: name.clone(), ids: idsmat.d.clone(), mat: matrix, kind: "custom".to_string(), norm, note: String::new() };
@@ -2502,11 +2586,19 @@ impl Interpreter {
             id_to_idx.insert(id.to_bits(), idx);
         }
         // Group selected rows by time variable when xtset panel data are active.
+        // Rows with missing time variable stay missing instead of sharing one pseudo-period.
         let time_col = self.time_var.as_ref().and_then(|t| ds.column_index(t).ok());
         let mut groups: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
         for (r, &keep) in mask.iter().enumerate() {
             if !keep { continue; }
-            let tkey = time_col.and_then(|tc| ds.rows[r][tc].as_number().map(|v| v.to_bits()));
+            let tkey = if let Some(tc) = time_col {
+                match ds.rows[r][tc].as_number().filter(|v| v.is_finite()) {
+                    Some(v) => Some(v.to_bits()),
+                    None => continue,
+                }
+            } else {
+                None
+            };
             groups.entry(tkey).or_default().push(r);
         }
         let mut out_vals = vec![Cell::Missing; ds.row_count()];
@@ -3102,25 +3194,7 @@ fn sp_bounds_from_eigs(eigs: &[(f64, f64)]) -> (f64, f64) {
         .map(|&(re, im)| re.hypot(im))
         .fold(0.0_f64, f64::max)
         .max(1e-12);
-    let mut min_real = f64::INFINITY;
-    let mut max_real = f64::NEG_INFINITY;
-    for &(re, im) in eigs {
-        if im.abs() <= 1e-10 * (1.0 + re.abs()) {
-            min_real = min_real.min(re);
-            max_real = max_real.max(re);
-        }
-    }
-    let lo = if min_real.is_finite() && min_real < -1e-12 {
-        0.999 / min_real
-    } else {
-        -0.999 / rho_max
-    };
-    let hi = if max_real.is_finite() && max_real > 1e-12 {
-        0.999 / max_real
-    } else {
-        0.999 / rho_max
-    };
-    (lo, hi)
+    (-0.999 / rho_max, 0.999 / rho_max)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -3266,9 +3340,6 @@ fn sp_expand_factor_part(ds: &Dataset, part: &str, mask: &[bool]) -> Result<Vec<
             colv.push(if !v.is_finite() { f64::NAN } else if (v - lv).abs() == 0.0 { 1.0 } else { 0.0 });
         }
         out.push((format!("{}.{}", sp_fmt_num(lv), var), colv));
-    }
-    if out.is_empty() {
-        out.push((format!("{}.{}", sp_fmt_num(base_val), var), vec![0.0; vals.len()]));
     }
     Ok(out)
 }
@@ -3852,14 +3923,20 @@ fn sp_fit_ml(
     let mut best_ll = f64::NEG_INFINITY;
     let ngrid = 18usize;
     let dv_grid: Vec<f64> = if has_dv {
-        let s = (dv_hi - dv_lo) / (ngrid as f64);
-        (0..=ngrid).map(|k| dv_lo + (k as f64) * s).collect()
+        let margin = 0.02 * (dv_hi - dv_lo);
+        let g_lo = dv_lo + margin;
+        let g_hi = dv_hi - margin;
+        let s = (g_hi - g_lo) / (ngrid as f64);
+        (0..=ngrid).map(|k| g_lo + (k as f64) * s).collect()
     } else {
         vec![0.0]
     };
     let err_grid: Vec<f64> = if has_err {
-        let s = (err_hi - err_lo) / (ngrid as f64);
-        (0..=ngrid).map(|k| err_lo + (k as f64) * s).collect()
+        let margin = 0.02 * (err_hi - err_lo);
+        let g_lo = err_lo + margin;
+        let g_hi = err_hi - margin;
+        let s = (g_hi - g_lo) / (ngrid as f64);
+        (0..=ngrid).map(|k| g_lo + (k as f64) * s).collect()
     } else {
         vec![0.0]
     };
@@ -3885,7 +3962,8 @@ fn sp_fit_ml(
         (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0),
         (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (1.0, 1.0),
     ];
-    while ((has_dv && step_dv > 1e-9) || (has_err && step_err > 1e-9)) && iters < 600 {
+    // Brief coarse compass phase before damped Newton polish.
+    while ((has_dv && step_dv >= 0.01) || (has_err && step_err >= 0.01)) && iters < 20 {
         iters += 1;
         let mut improved = false;
         for &(dl, dr) in dirs {
@@ -3909,6 +3987,120 @@ fn sp_fit_ml(
             step_dv *= 0.5;
             step_err *= 0.5;
         }
+    }
+    // Damped Newton-Raphson polish on the concentrated log likelihood.
+    if has_dv && has_err {
+        for _ in 0..60 {
+            iters += 1;
+            let hl = (1e-4 * (1.0 + lambda.abs()))
+                .min(0.25 * (lambda - dv_lo).max(1e-10))
+                .min(0.25 * (dv_hi - lambda).max(1e-10));
+            let hr = (1e-4 * (1.0 + rho.abs()))
+                .min(0.25 * (rho - err_lo).max(1e-10))
+                .min(0.25 * (err_hi - rho).max(1e-10));
+            let Some((f0, _, _)) = eval_profile(lambda, rho) else { break; };
+            let (Some((fpl, _, _)), Some((fml, _, _))) = (eval_profile(lambda + hl, rho), eval_profile(lambda - hl, rho)) else { break; };
+            let (Some((fpr, _, _)), Some((fmr, _, _))) = (eval_profile(lambda, rho + hr), eval_profile(lambda, rho - hr)) else { break; };
+            let (Some((fpp, _, _)), Some((fpm, _, _)), Some((fmp, _, _)), Some((fmm, _, _))) = (
+                eval_profile(lambda + hl, rho + hr),
+                eval_profile(lambda + hl, rho - hr),
+                eval_profile(lambda - hl, rho + hr),
+                eval_profile(lambda - hl, rho - hr),
+            ) else { break; };
+            let g0 = (fpl - fml) / (2.0 * hl);
+            let g1 = (fpr - fmr) / (2.0 * hr);
+            if g0.hypot(g1) < 1e-8 {
+                break;
+            }
+            let h00 = (fpl - 2.0 * f0 + fml) / (hl * hl);
+            let h11 = (fpr - 2.0 * f0 + fmr) / (hr * hr);
+            let h01 = (fpp - fpm - fmp + fmm) / (4.0 * hl * hr);
+            let (mut d0, mut d1) = (0.0_f64, 0.0_f64);
+            let mut solved = false;
+            for &mu in &[0.0_f64, 1e-6, 1e-4, 1e-2, 1.0, 100.0] {
+                let a00 = -h00 + mu;
+                let a11 = -h11 + mu;
+                let a01 = -h01;
+                let det = a00 * a11 - a01 * a01;
+                if a00 > 1e-12 && det > 1e-18 {
+                    let s0 = (a11 * g0 - a01 * g1) / det;
+                    let s1 = (-a01 * g0 + a00 * g1) / det;
+                    if s0.is_finite() && s1.is_finite() && (s0 * g0 + s1 * g1) > 0.0 {
+                        d0 = s0;
+                        d1 = s1;
+                        solved = true;
+                        break;
+                    }
+                }
+            }
+            if !solved {
+                let gn = g0.hypot(g1).max(1.0);
+                d0 = 1e-2 * g0 / gn;
+                d1 = 1e-2 * g1 / gn;
+            }
+            let mut scale = 1.0_f64;
+            let mut accepted = false;
+            for _ in 0..30 {
+                let cl = lambda + scale * d0;
+                let cr = rho + scale * d1;
+                if cl > dv_lo && cl < dv_hi && cr > err_lo && cr < err_hi {
+                    if let Some((ll, _, _)) = eval_profile(cl, cr) {
+                        if ll > best_ll + 1e-14 * (1.0 + best_ll.abs()) {
+                            best_ll = ll;
+                            lambda = cl;
+                            rho = cr;
+                            accepted = true;
+                            break;
+                        }
+                    }
+                }
+                scale *= 0.5;
+            }
+            if !accepted || (scale * d0).hypot(scale * d1) < 1e-10 {
+                break;
+            }
+        }
+    } else if has_dv || has_err {
+        let mut p = if has_dv { lambda } else { rho };
+        let (p_lo, p_hi) = if has_dv { (dv_lo, dv_hi) } else { (err_lo, err_hi) };
+        let eval_1d = |x: f64| if has_dv { eval_profile(x, 0.0) } else { eval_profile(0.0, x) };
+        for _ in 0..60 {
+            iters += 1;
+            let h = (1e-4 * (1.0 + p.abs()))
+                .min(0.25 * (p - p_lo).max(1e-10))
+                .min(0.25 * (p_hi - p).max(1e-10));
+            let (Some((f0, _, _)), Some((fp, _, _)), Some((fm, _, _))) =
+                (eval_1d(p), eval_1d(p + h), eval_1d(p - h))
+            else {
+                break;
+            };
+            let g = (fp - fm) / (2.0 * h);
+            if g.abs() < 1e-8 {
+                break;
+            }
+            let hess = (fp - 2.0 * f0 + fm) / (h * h);
+            let d = if hess < -1e-12 { -g / hess } else { g.signum() * 1e-3 };
+            let mut scale = 1.0_f64;
+            let mut accepted = false;
+            for _ in 0..30 {
+                let cand = p + scale * d;
+                if cand > p_lo && cand < p_hi {
+                    if let Some((ll, _, _)) = eval_1d(cand) {
+                        if ll > best_ll + 1e-14 * (1.0 + best_ll.abs()) {
+                            best_ll = ll;
+                            p = cand;
+                            accepted = true;
+                            break;
+                        }
+                    }
+                }
+                scale *= 0.5;
+            }
+            if !accepted || (scale * d).abs() < 1e-10 {
+                break;
+            }
+        }
+        if has_dv { lambda = p; } else { rho = p; }
     }
     let (ll, beta_xa, sigma2) = eval_profile(lambda, rho)
         .ok_or_else(|| rc_err(200, "could not evaluate likelihood at optimum"))?;
@@ -3983,11 +4175,7 @@ fn sp_fit_ml(
     for a in 0..npa {
         for b in 0..npa { imat[a][b] = -hess[a][b]; }
     }
-    let vtheta = sp_inv(&imat).unwrap_or_else(|_| {
-        let mut d = vec![vec![0.0; npa]; npa];
-        for a in 0..npa { d[a][a] = 1.0 / (imat[a][a].abs().max(1e-12)); }
-        d
-    });
+    let vtheta = sp_inv(&imat).unwrap_or_else(|_| vec![vec![0.0; npa]; npa]);
     // Delta method: d(sigma2)/d(ln sigma2) = sigma2.
     let last_a = npa - 1;
     let mut vparam = vtheta;
@@ -4069,6 +4257,42 @@ impl Interpreter {
         let mut iv_tokens_exp = iv_tokens.to_vec();
         let iv_cols = sp_design_columns(ds, &iv_tokens_exp, selected, None, true)?;
         let _ = &mut iv_tokens_exp;
+        // Reject endogenous covariates in ivarlag() (Stata [SP] spivregress).
+        if !endog_tokens.is_empty() && !opts.ivarlag.is_empty() {
+            let extract_var_cols = |tok: &str| -> Vec<usize> {
+                let mut cols = Vec::new();
+                for part in tok.split("##").flat_map(|s| s.split('#')) {
+                    let mut v = part.trim();
+                    if let Some(r) = v.strip_prefix("i.").or_else(|| v.strip_prefix("ib.")).or_else(|| v.strip_prefix("c.")) {
+                        v = r;
+                    } else if v.starts_with("ib") {
+                        if let Some(dot) = v.find('.') {
+                            v = &v[dot + 1..];
+                        }
+                    }
+                    if let Some(r) = v.strip_prefix("o.") {
+                        v = r;
+                    }
+                    if let Ok(c) = ds.column_index(v) {
+                        cols.push(c);
+                    }
+                }
+                cols
+            };
+            let mut endog_var_cols: HashSet<usize> = HashSet::new();
+            for et in endog_tokens {
+                for c in extract_var_cols(et) {
+                    endog_var_cols.insert(c);
+                }
+            }
+            for (_, vars) in &opts.ivarlag {
+                for v in vars {
+                    if extract_var_cols(v).iter().any(|c| endog_var_cols.contains(c)) {
+                        return Err(rc_err(198, format!("endogenous variable {v} not allowed in ivarlag()")));
+                    }
+                }
+            }
+        }
         let mut ivlag_full: Vec<SpDesignCol> = Vec::new();
         for (mat, vars) in &opts.ivarlag {
             let cols = sp_design_columns(ds, vars, selected, Some(mat), true)?;
@@ -4097,6 +4321,17 @@ impl Interpreter {
         let sample_rows: Vec<usize> = (0..rowcount).filter(|&r| mask[r]).collect();
         if sample_rows.is_empty() { return Err(rc_err(200, "no observations")); }
         let row_ids: Vec<f64> = sample_rows.iter().map(|&r| ds.rows[r][idcol].as_number().unwrap_or(f64::NAN)).collect();
+        {
+            let mut seen_ids: HashSet<u64> = HashSet::with_capacity(row_ids.len());
+            for &id in &row_ids {
+                if !id.is_finite() {
+                    return Err(rc_err(459, "missing spatial-unit ID"));
+                }
+                if !seen_ids.insert(id.to_bits()) {
+                    return Err(rc_err(459, "spatial-unit ID does not uniquely identify observations"));
+                }
+            }
+        }
         let row_groups = vec![0usize; sample_rows.len()];
         let mut matrix_order: Vec<String> = Vec::new();
         for m in opts.dvarlag.iter().chain(opts.errorlag.iter()).chain(opts.ivarlag.iter().map(|(m, _)| m)) {
@@ -4237,23 +4472,82 @@ struct SpEmit {
     n_obs: usize,
 }
 
+fn sp_parse_replay_opts(opts: &str) -> Result<Option<f64>, String> {
+    let mut level: Option<f64> = None;
+    for tok in split_option_tokens(opts) {
+        let low = tok.trim().to_ascii_lowercase();
+        if low.is_empty() {
+            continue;
+        }
+        if let Some(inner) = parse_paren_option(&tok, &["level", "l"]) {
+            let lv = inner.trim().parse::<f64>().map_err(|_| rc_err(198, "invalid level()"))?;
+            if !(10.0..=99.99).contains(&lv) {
+                return Err(rc_err(198, "level() must be between 10 and 99.99"));
+            }
+            level = Some(lv);
+            continue;
+        }
+        if matches!(
+            low.as_str(),
+            "noci"
+                | "nopvalues"
+                | "noomitted"
+                | "vsquish"
+                | "noemptycells"
+                | "baselevels"
+                | "allbaselevels"
+                | "nofvlabel"
+                | "nolstretch"
+                | "nocnsreport"
+                | "coeflegend"
+        ) {
+            continue;
+        }
+        return Err(rc_err(198, format!("option {tok} not allowed")));
+    }
+    Ok(level)
+}
+
+fn sp_build_r_table(model: &SpatialModel, level: f64) -> StataMatrix {
+    let k = model.coefs.len();
+    let crit = if (level - 95.0).abs() < 1e-9 {
+        1.959963984540054
+    } else {
+        let alpha = 1.0 - level / 100.0;
+        crate::regression::normal_inv_cdf(1.0 - alpha / 2.0)
+    };
+    let mut rt = StataMatrix::filled(9, k, f64::NAN);
+    rt.row_names = ["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    rt.col_names = model.coef_names.clone();
+    for j in 0..k {
+        let b = model.coefs[j];
+        let se = model.ses[j];
+        let z = if se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
+        let pv = if z.is_finite() {
+            2.0 * (1.0 - crate::regression::normal_cdf(z.abs()))
+        } else {
+            f64::NAN
+        };
+        rt.data[j] = b;
+        rt.data[k + j] = se;
+        rt.data[2 * k + j] = z;
+        rt.data[3 * k + j] = pv;
+        rt.data[4 * k + j] = b - crit * se;
+        rt.data[5 * k + j] = b + crit * se;
+        rt.data[6 * k + j] = f64::NAN;
+        rt.data[7 * k + j] = crit;
+        rt.data[8 * k + j] = 0.0;
+    }
+    rt
+}
+
 impl Interpreter {
     fn sp_emit_model(&mut self, model: SpatialModel, info: SpEmit) -> Result<(), String> {
         let k = model.coefs.len();
-        let zcrit = 1.959963984540054; // calibrated below for non-95 levels
         let level = info.opts.level.unwrap_or(95.0);
-        let alpha = 1.0 - level / 100.0;
-        // Normal critical value via approximation for arbitrary levels.
-        let crit = if (level - 95.0).abs() < 1e-9 { zcrit } else {
-            let mut lo = 0.0_f64;
-            let mut hi = 8.0_f64;
-            for _ in 0..80 {
-                let mid = 0.5 * (lo + hi);
-                let cdf = crate::regression::normal_cdf(mid);
-                if cdf < 1.0 - alpha / 2.0 { lo = mid; } else { hi = mid; }
-            }
-            0.5 * (lo + hi)
-        };
         // Wald tests.
         let wald = |idxs: &[usize], vcov: &[Vec<f64>], coefs: &[f64]| -> Option<(f64, f64)> {
             let m = idxs.len();
@@ -4276,30 +4570,14 @@ impl Interpreter {
         let df_m = info.main_indices.len();
         let (chi2_c, p_c) = wald(&info.spatial_indices, &model.vcov, &model.coefs).unwrap_or((f64::NAN, f64::NAN));
         let df_c = info.spatial_indices.len();
-        let _ = k;
+        let rank = (0..k)
+            .filter(|&i| model.vcov[i][i].is_finite() && model.vcov[i][i] > 0.0)
+            .count();
 
         // r() results: table and model metadata.
         self.r_results.clear();
         self.r_matrices.clear();
-        let mut rt = StataMatrix::filled(9, k, f64::NAN);
-        rt.row_names = ["b", "se", "z", "pvalue", "ll", "ul", "df", "crit", "eform"].iter().map(|s| s.to_string()).collect();
-        rt.col_names = model.coef_names.clone();
-        for j in 0..k {
-            let b = model.coefs[j];
-            let se = model.ses[j];
-            let z = if se > 0.0 { b / se } else { f64::NAN };
-            let pv = if z.is_finite() { 2.0 * (1.0 - crate::regression::normal_cdf(z.abs())) } else { f64::NAN };
-            rt.data[j] = b;
-            rt.data[k + j] = se;
-            rt.data[2 * k + j] = z;
-            rt.data[3 * k + j] = pv;
-            rt.data[4 * k + j] = b - crit * se;
-            rt.data[5 * k + j] = b + crit * se;
-            rt.data[6 * k + j] = f64::NAN;
-            rt.data[7 * k + j] = crit;
-            rt.data[8 * k + j] = 0.0;
-        }
-        self.r_matrices.insert("table".to_string(), rt);
+        self.r_matrices.insert("table".to_string(), sp_build_r_table(&model, level));
 
         // e() results.
         self.e_results.clear();
@@ -4307,13 +4585,10 @@ impl Interpreter {
         self.e_results.insert("cmd".to_string(), Cell::String(model.kind.clone()));
         self.e_results.insert("cmdline".to_string(), Cell::String(info.cmdline.clone()));
         self.e_results.insert("depvar".to_string(), Cell::String(model.depvar.clone()));
-        self.e_results.insert("indeps".to_string(), Cell::String(info.main_indices.iter()
-            .filter_map(|&idx| {
-                let nm = &model.coef_names[idx];
-                if nm == "_cons" { None } else { Some(nm.clone()) }
-            }).collect::<Vec<_>>().join(" ")));
-        self.e_results.insert("indepvars".to_string(), self.e_results.get("indeps").cloned().unwrap_or(Cell::String(String::new())));
-        self.e_results.insert("idvar".to_string(), Cell::String(String::new()));
+        let indeps = model.impact_vars.join(" ");
+        self.e_results.insert("indeps".to_string(), Cell::String(indeps.clone()));
+        self.e_results.insert("indepvars".to_string(), Cell::String(indeps));
+        self.e_results.insert("idvar".to_string(), Cell::String(model.idvar.clone()));
         self.e_results.insert("estimator".to_string(), Cell::String(info.estimator.clone()));
         self.e_results.insert("title".to_string(), Cell::String(info.title.clone()));
         self.e_results.insert("constant".to_string(), Cell::String(if info.opts.noconstant { "noconstant".to_string() } else { "hasconstant".to_string() }));
@@ -4345,7 +4620,7 @@ impl Interpreter {
             self.e_results.insert("iterations_2sls".to_string(), Cell::Number(1.0));
             self.e_results.insert("converged_2sls".to_string(), Cell::Number(1.0));
         }
-        self.e_results.insert("rank".to_string(), Cell::Number(k as f64));
+        self.e_results.insert("rank".to_string(), Cell::Number(rank as f64));
         self.e_results.insert("r2_p".to_string(), Cell::Number(info.r2_p));
         self.e_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.e_results.insert("chi2_c".to_string(), Cell::Number(chi2_c));
@@ -4377,7 +4652,16 @@ impl Interpreter {
         let mut se_map = std::collections::HashMap::new();
         for i in 0..k {
             b_map.insert(model.coef_names[i].clone(), model.coefs[i]);
-            se_map.insert(model.coef_names[i].clone(), model.ses[i]);
+            let se_val = if i < model.vcov.len()
+                && i < model.vcov[i].len()
+                && model.vcov[i][i].is_finite()
+                && model.vcov[i][i] >= 0.0
+            {
+                model.vcov[i][i].sqrt()
+            } else {
+                model.ses[i]
+            };
+            se_map.insert(model.coef_names[i].clone(), se_val);
         }
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
@@ -4423,17 +4707,24 @@ impl Interpreter {
     pub(super) fn exec_spregress_cmd(&mut self, rest: &str, quiet: bool, iv_mode: bool) -> Result<(), String> {
         let (head, opts_part) = split_comma(rest);
         let head_trim = head.trim();
+        let expected_cmd = if iv_mode { "spivregress" } else { "spregress" };
         if head_trim.is_empty() {
-            if let Some(mut m) = self.spatial.last_model.clone() {
-                if m.kind == "spregress" || m.kind == "spivregress" {
-                    if !opts_part.trim().is_empty() {
-                        let replay_opts = sp_parse_est_opts(opts_part)?;
-                        if let Some(lv) = replay_opts.level {
+            let cmd_matches = matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == expected_cmd
+            );
+            if cmd_matches {
+                if let Some(mut m) = self.spatial.last_model.clone() {
+                    if m.kind == expected_cmd {
+                        if let Some(lv) = sp_parse_replay_opts(opts_part)? {
                             m.level = lv;
                         }
+                        self.r_results.clear();
+                        self.r_matrices.clear();
+                        self.r_matrices.insert("table".to_string(), sp_build_r_table(&m, m.level));
+                        self.sp_print_model(&m, quiet);
+                        return Ok(());
                     }
-                    self.sp_print_model(&m, quiet);
-                    return Ok(());
                 }
             }
             return Err(rc_err(301, "last estimates not found"));
@@ -4448,12 +4739,24 @@ impl Interpreter {
         let mut iv_tokens: Vec<String> = Vec::new();
         let depvar: String;
         if iv_mode {
-            // split depvar and the top-level parenthesized (endog = instruments)
+            // split depvar and the single top-level parenthesized (endog = instruments)
             let open = main_str.find('(').ok_or_else(|| rc_err(198, "spivregress requires (endog = instruments)"))?;
             let close = main_str.rfind(')').ok_or_else(|| rc_err(198, "spivregress requires (endog = instruments)"))?;
+            if close <= open {
+                return Err(rc_err(198, "spivregress requires (endog = instruments)"));
+            }
             let before = main_str[..open].trim();
             let inside = main_str[open + 1..close].trim();
             let after = main_str[close + 1..].trim();
+            if before.contains('(')
+                || before.contains(')')
+                || inside.contains('(')
+                || inside.contains(')')
+                || after.contains('(')
+                || after.contains(')')
+            {
+                return Err(rc_err(198, "invalid parenthesized specification in spivregress"));
+            }
             let before_toks = split_names(before);
             if before_toks.is_empty() { return Err(rc_err(198, "spivregress requires a dependent variable")); }
             depvar = before_toks[0].clone();
@@ -4591,13 +4894,34 @@ impl Interpreter {
             let idx = coef_names.len() - 1;
             display_rows.push((None, format!("var(e.{depvar})"), idx));
         }
-        let mut main_indices: Vec<usize> = design.x_cols.iter().enumerate()
-            .filter(|(_, c)| c.row_name != "_cons").map(|(i, _)| i).collect();
-        for j in 0..nwy { main_indices.push(kx + j); }
+        let is_active = |i: usize| i < vcov.len() && vcov[i][i].is_finite() && vcov[i][i] > 0.0;
+        let mut main_indices: Vec<usize> = design
+            .x_cols
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| c.row_name != "_cons" && is_active(*i))
+            .map(|(i, _)| i)
+            .collect();
+        for j in 0..nwy {
+            if is_active(kx + j) {
+                main_indices.push(kx + j);
+            }
+        }
         let spatial_indices: Vec<usize> = {
-            let mut v: Vec<usize> = design.x_cols.iter().enumerate().filter_map(|(i, c)| if c.group.is_some() { Some(i) } else { None }).collect();
-            for j in 0..nwy { v.push(kx + j); }
-            if has_err { v.push(kx + nwy); }
+            let mut v: Vec<usize> = design
+                .x_cols
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| if c.group.is_some() && is_active(i) { Some(i) } else { None })
+                .collect();
+            for j in 0..nwy {
+                if is_active(kx + j) {
+                    v.push(kx + j);
+                }
+            }
+            if has_err && is_active(kx + nwy) {
+                v.push(kx + nwy);
+            }
             v
         };
 
@@ -4693,6 +5017,7 @@ impl Interpreter {
             df_c: df_c_l,
             loglik,
             level: level_val,
+            idvar: sp_id_var(&ds),
         };
         if !quiet {
             let main_base = main_base_count;
@@ -4776,6 +5101,15 @@ impl Interpreter {
             crate::regression::normal_inv_cdf(1.0 - alpha / 2.0)
         };
         let ci_hdr = format!("[{}% conf. interval]", super::coef_table::fmt_level(level));
+        let label_w = display_rows
+            .iter()
+            .map(|(grp, rowname, _)| rowname.len() + if grp.is_some() { 4 } else { 0 })
+            .chain(std::iter::once(model.depvar.len()))
+            .max()
+            .unwrap_or(12)
+            .max(12);
+        let total_w = label_w + 1 + 65;
+        let sep_line = format!("{}+{}", "-".repeat(label_w + 1), "-".repeat(64));
         println!("{:<62} Number of obs = {}", title, super::coef_table::fmt_int_commas(n));
         println!("{:<62} Wald chi2({}) = {:.2}", estimator_line, df_m, chi2);
         println!("{:<62} Prob > chi2   = {:.4}", "", p);
@@ -4785,13 +5119,19 @@ impl Interpreter {
             }
         }
         println!("{:<62} Pseudo R2     = {:.4}", "", r2_p);
-        println!("{}", "-".repeat(78));
-        println!("{:>12} | {:>11} {:>10} {:>7} {:>8} {:>12} {:>12}", model.depvar, "Coefficient", "Std. err.", "z", "P>|z|", ci_hdr, "");
-        println!("-------------+{}", "-".repeat(64));
+        println!("{}", "-".repeat(total_w));
+        println!("{:>width$} | {:>11} {:>10} {:>7} {:>8} {:>12} {:>12}", model.depvar, "Coefficient", "Std. err.", "z", "P>|z|", ci_hdr, "", width = label_w);
+        println!("{sep_line}");
         let mut last_group: Option<String> = None;
         for (grp, rowname, idx) in display_rows {
             let mut g_disp = grp.clone();
-            if g_disp.is_none() && rowname.starts_with("var(") { g_disp = None; }
+            let is_var = g_disp.is_none() && rowname.starts_with("var(");
+            if is_var {
+                g_disp = None;
+                if last_group.is_some() {
+                    println!("{sep_line}");
+                }
+            }
             if g_disp != last_group {
                 if let Some(g) = &g_disp {
                     println!("{g}");
@@ -4800,22 +5140,51 @@ impl Interpreter {
             }
             let b = model.coefs[*idx];
             let se = model.ses[*idx];
-            let z = if se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
-            let pv = if z.is_finite() { 2.0 * (1.0 - crate::regression::normal_cdf(z.abs())) } else { f64::NAN };
             let indent = if grp.is_some() { "    " } else { "" };
             let rn = format!("{indent}{rowname}");
+            if !is_var && b == 0.0 && (!se.is_finite() || se <= 0.0) {
+                println!("{:>width$} | {:>11}  (omitted)", rn, "0", width = label_w);
+                continue;
+            }
+            let z = if !is_var && se.is_finite() && se > 0.0 { b / se } else { f64::NAN };
+            let pv = if z.is_finite() { 2.0 * (1.0 - crate::regression::normal_cdf(z.abs())) } else { f64::NAN };
+            let b_s = if b.is_finite() { super::coef_table::fmt_g(b, 10) } else { ".".to_string() };
+            let se_s = if se.is_finite() { super::coef_table::fmt_g(se, 10) } else { ".".to_string() };
+            let z_s = if z.is_finite() {
+                format!("{z:>7.2}")
+            } else if is_var {
+                format!("{:>7}", "")
+            } else {
+                format!("{:>7}", ".")
+            };
+            let pv_s = if pv.is_finite() {
+                format!("{pv:>8.3}")
+            } else if is_var {
+                format!("{:>8}", "")
+            } else {
+                format!("{:>8}", ".")
+            };
+            let (lo_s, hi_s) = if b.is_finite() && se.is_finite() && se > 0.0 {
+                (
+                    super::coef_table::fmt_g(b - crit * se, 10),
+                    super::coef_table::fmt_g(b + crit * se, 10),
+                )
+            } else {
+                (".".to_string(), ".".to_string())
+            };
             println!(
-                "{:>12} | {:>11} {:>10} {:>7.2} {:>8.3} {:>12} {:>12}",
+                "{:>width$} | {:>11} {:>10} {} {} {:>12} {:>12}",
                 rn,
-                super::coef_table::fmt_g(b, 10),
-                super::coef_table::fmt_g(se, 10),
-                z,
-                pv,
-                super::coef_table::fmt_g(b - crit * se, 10),
-                super::coef_table::fmt_g(b + crit * se, 10),
+                b_s,
+                se_s,
+                z_s,
+                pv_s,
+                lo_s,
+                hi_s,
+                width = label_w,
             );
         }
-        println!("{}", "-".repeat(78));
+        println!("{}", "-".repeat(total_w));
         if df_c > 0 {
             println!("Wald test of spatial terms:        chi2({}) = {:.2}      Prob > chi2 = {:.4}", df_c, chi2_c, p_c);
         }

@@ -24,6 +24,8 @@ nix develop --command bash -c 'DODO_BIN=$PWD/target/debug/dodo Rscript tests/r/m
 | 003 | `spgenerate` / `spdistance` | `test-003-spgenerate-spdistance.R` |
 | 004 | `spregress` | `test-004-spregress.R` |
 | 005 | `spivregress` | `test-005-spivregress.R` |
+| 006 | `spregress, ml` / `ivarlag()` / replay & edge cases | `test-006-spregress-ml-ivarlag.R` |
+| 007 | `spshape2dta` / `spset` / `spgenerate` / `spbalance` / `spcompress` / `spmatrix` | `test-007-sp-utilities.R` |
 
 Unimplemented or partial entries in the manual (`spxtregress`, `grmap`,
 `estat moran`, `estat impact`, spatial `predict`) are tracked in

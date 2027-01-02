@@ -293,6 +293,10 @@ spmatrix summarize Wfd
 display "WFD_MAX=" %12.8f r(max)
 spmatrix matafromsp M ids = Wfd
 mata: assert(rows(M) == 3 & cols(M) == 3 & rows(ids) == 3)
+capture spmatrix create contiguity Wbad extra
+display "RC_CREATE_EXTRA=" _rc
+capture spmatrix matafromsp M2 ids2 = Wfd extra
+display "RC_MATAFROM_EXTRA=" _rc
 spmatrix spfrommata Wmata = M ids, normalize(none) replace
 spmatrix dir
 display "MAT_NAMES=" r(names)
@@ -304,7 +308,82 @@ display "MAT_NAMES=" r(names)
   expect_equal(manual_tag(res, "WR_NMAX"), "11")
   # Path graph P_3 has spectral radius sqrt(2), so 1/sqrt(2) = 0.70710678.
   expect_manual_num_approx(res, "WFD_MAX", 1 / sqrt(2), tol = 1e-7)
+  expect_equal(manual_tag(res, "RC_CREATE_EXTRA"), "198")
+  expect_equal(manual_tag(res, "RC_MATAFROM_EXTRA"), "198")
   expect_true(grepl("Wimp", manual_tag(res, "MAT_NAMES")))
   expect_true(grepl("Wuse", manual_tag(res, "MAT_NAMES")))
   expect_true(grepl("Wmata", manual_tag(res, "MAT_NAMES")))
+})
+
+test_that("spmatrix userdefined, validation checks, spset storage types, and spgenerate missing time", {
+  wd <- tempfile("sp-val-")
+  dir.create(wd, recursive = TRUE)
+  on.exit(unlink(wd, recursive = TRUE), add = TRUE)
+
+  writeLines(c(
+    "2",
+    "1 0 1",
+    "1 1 0"
+  ), file.path(wd, "dupid.txt"))
+
+  df <- data.frame(
+    id = c(1, 2, 1, 2, 1),
+    year = c(1980, 1980, 1990, 1990, NA),
+    x = c(1, 4, 2, 5, 9),
+    fips = c(48201, 48202, 48201, 48202, 48201)
+  )
+  haven::write_dta(df, file.path(wd, "val.dta"))
+
+  code <- '
+use val.dta, clear
+xtset id year
+spset id
+capture spmatrix import Wdup using dupid.txt
+display "RC_DUPID=" _rc
+capture spset id, clear
+display "RC_CLR1=" _rc
+capture spset, clear badopt
+display "RC_CLR2=" _rc
+mata:
+real scalar Sdist(real rowvector a, real rowvector b) {
+    return(1 / abs(a[1] - b[1]))
+}
+end
+capture spmatrix userdefined Wbad = )Sdist(
+display "RC_REVU=" _rc
+spmatrix userdefined Wu = Sdist(x) if year == 1990, normalize(none)
+spmatrix summarize Wu
+display "WU_MAX=" %12.8f r(max)
+capture spmatrix normalize Wu row
+display "RC_NORM=" _rc
+capture spmatrix summarize Wu extra
+display "RC_SUM=" _rc
+spgenerate wx_t = Wu*x
+quietly summarize wx_t if missing(year)
+display "WXT_N=" r(N)
+clear
+set obs 2
+gen long _ID = _n
+gen long fips = 48200 + _n
+spset _ID
+spset fips, modify replace
+save bigid.dta, replace
+use bigid.dta, clear
+display "BIGID2=" _ID[2]
+'
+  res <- rhea::run_dodo(script = {
+    f <- file.path(wd, "input.do")
+    writeLines(code, f)
+    f
+  }, workdir = wd, quiet = FALSE, extra_args = "--allow-gui-noop")
+  expect_equal(res$status, 0L, info = res$output)
+  expect_equal(manual_tag(res, "RC_DUPID"), "459")
+  expect_equal(manual_tag(res, "RC_CLR1"), "198")
+  expect_equal(manual_tag(res, "RC_CLR2"), "198")
+  expect_equal(manual_tag(res, "RC_REVU"), "198")
+  expect_manual_num_approx(res, "WU_MAX", 1 / 3, tol = 1e-8)
+  expect_equal(manual_tag(res, "RC_NORM"), "198")
+  expect_equal(manual_tag(res, "RC_SUM"), "198")
+  expect_equal(manual_tag(res, "WXT_N"), "0")
+  expect_equal(manual_tag(res, "BIGID2"), "48202")
 })

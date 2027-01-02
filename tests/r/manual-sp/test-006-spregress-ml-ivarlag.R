@@ -30,24 +30,24 @@ display "CHI2_C=" %10.2f e(chi2_c)
   expect_equal(res$status, 0L, info = res$output)
 
   expect_manual_output_match(res, "Maximum likelihood estimates")
-  expect_manual_num_approx(res, "LL", -4556.7539, tol = 0.05)
-  expect_manual_num_approx(res, "B_LNPOP", 0.5268248, tol = 1e-3)
-  expect_manual_num_approx(res, "B_LNDEN", 0.5269135, tol = 1e-3)
-  expect_manual_num_approx(res, "B_GINI", 91.44471, rel_tol = 1e-3)
-  expect_manual_num_approx(res, "B_CONS", -32.8348, rel_tol = 1e-3)
-  expect_manual_num_approx(res, "B_WY", -0.1850846, tol = 2e-3)
-  expect_manual_num_approx(res, "B_WE", 0.6244211, tol = 2e-3)
-  expect_manual_num_approx(res, "B_VAR", 34.79054, rel_tol = 2e-3)
+  expect_manual_num_approx(res, "LL", -4556.7539, tol = 1e-2)
+  expect_manual_num_approx(res, "B_LNPOP", 0.5268248, tol = 1e-4)
+  expect_manual_num_approx(res, "B_LNDEN", 0.5269135, tol = 1e-4)
+  expect_manual_num_approx(res, "B_GINI", 91.44471, rel_tol = 1e-4)
+  expect_manual_num_approx(res, "B_CONS", -32.8348, rel_tol = 1e-4)
+  expect_manual_num_approx(res, "B_WY", -0.1850846, tol = 5e-4)
+  expect_manual_num_approx(res, "B_WE", 0.6244211, tol = 5e-4)
+  expect_manual_num_approx(res, "B_VAR", 34.79054, rel_tol = 5e-4)
   expect_manual_num_approx(res, "SE_LNPOP", 0.3038838, rel_tol = 5e-3)
   expect_manual_num_approx(res, "SE_LNDEN", 0.3136227, rel_tol = 5e-3)
   expect_manual_num_approx(res, "SE_GINI", 6.263932, rel_tol = 5e-3)
   expect_manual_num_approx(res, "SE_CONS", 3.205075, rel_tol = 5e-3)
-  expect_manual_num_approx(res, "SE_WY", 0.1218453, rel_tol = 2e-2)
-  expect_manual_num_approx(res, "SE_WE", 0.0897639, rel_tol = 2e-2)
-  expect_manual_num_approx(res, "SE_VAR", 1.599235, rel_tol = 2e-2)
-  expect_manual_num_approx(res, "R2P", 0.1590, tol = 1e-3)
-  expect_manual_num_approx(res, "CHI2", 240.21, rel_tol = 1e-2)
-  expect_manual_num_approx(res, "CHI2_C", 227.84, rel_tol = 2e-2)
+  expect_manual_num_approx(res, "SE_WY", 0.1218453, rel_tol = 5e-3)
+  expect_manual_num_approx(res, "SE_WE", 0.0897639, rel_tol = 5e-3)
+  expect_manual_num_approx(res, "SE_VAR", 1.599235, rel_tol = 5e-3)
+  expect_manual_num_approx(res, "R2P", 0.1590, tol = 5e-4)
+  expect_manual_num_approx(res, "CHI2", 240.21, rel_tol = 5e-3)
+  expect_manual_num_approx(res, "CHI2_C", 227.84, rel_tol = 5e-3)
 })
 
 test_that("spregress ml rejects vce(robust) and heteroskedastic with r(198)", {
@@ -196,9 +196,138 @@ display "B_VEH=" %18.12f _b[vehicles]
 gen byte one = 1
 spregress dui nondui i.one, gs2sls dvarlag(W)
 display "B_NONDUI=" %18.12f _b[nondui]
+display "ONE_CHI2=" %18.6f e(chi2)
+display "ONE_P=" %18.6f e(p)
+display "ONE_DFM=" e(df_m)
+display "ONE_RANK=" e(rank)
+gen double nd2 = 2 * nondui
+spregress dui nondui nd2, gs2sls dvarlag(W)
+display "COL_CHI2=" %18.6f e(chi2)
+display "COL_DFM=" e(df_m)
+display "COL_RANK=" e(rank)
+display "COL_SE_ND2=" %18.12f _se[nd2]
+matrix Tcol = r(table)
+display "COL_RT_SE=" Tcol[2, 2]
 '
   res <- run_manual_example(code, data = c("dui_southern.dta", "dui_southern_shp.dta"))
   expect_equal(res$status, 0L, info = res$output)
   expect_true(is.finite(manual_num(res, "B_VEH")))
   expect_true(is.finite(manual_num(res, "B_NONDUI")))
+  expect_true(is.finite(manual_num(res, "ONE_CHI2")))
+  expect_true(is.finite(manual_num(res, "ONE_P")))
+  expect_equal(manual_tag(res, "ONE_DFM"), "2")
+  expect_equal(manual_tag(res, "ONE_RANK"), "3")
+  expect_true(is.finite(manual_num(res, "COL_CHI2")))
+  expect_equal(manual_tag(res, "COL_DFM"), "2")
+  expect_equal(manual_tag(res, "COL_RANK"), "3")
+  expect_equal(manual_num(res, "COL_SE_ND2"), 0)
+  expect_equal(manual_tag(res, "COL_RT_SE"), ".")
+  expect_manual_output_match(res, "\\(omitted\\)")
+  expect_false(grepl("\\bNaN\\b", res$output))
+})
+
+test_that("spregress ml row-normalized homicide1990 uses BFS symmetrization cleanly", {
+  code <- '
+use homicide1990.dta, clear
+spset
+spmatrix create contiguity Wr, normalize(row)
+spregress hrate ln_population gini, ml dvarlag(Wr) errorlag(Wr)
+display "ROW_LL=" %18.6f e(ll)
+display "ROW_WY=" %18.8f _b[Wr:hrate]
+display "ROW_WE=" %18.8f _b[Wr:e.hrate]
+display "ROW_VAR=" %18.8f _b[var(e.hrate)]
+display "ROW_IDVAR=" e(idvar)
+display "ROW_INDEPS=" e(indeps)
+'
+  res <- run_manual_example(code, data = c("homicide1990.dta", "homicide1990_shp.dta"))
+  expect_equal(res$status, 0L, info = res$output)
+  expect_true(is.finite(manual_num(res, "ROW_LL")))
+  expect_true(is.finite(manual_num(res, "ROW_WY")))
+  expect_true(is.finite(manual_num(res, "ROW_WE")))
+  expect_true(is.finite(manual_num(res, "ROW_VAR")))
+  expect_equal(manual_tag(res, "ROW_IDVAR"), "_ID")
+  expect_equal(manual_tag(res, "ROW_INDEPS"), "ln_population gini")
+})
+
+test_that("spregress/spivregress replay guards, paren guards, ivarlag endog rejection, and panel guard", {
+  code <- '
+use dui_southern.dta, clear
+spset
+spmatrix create contiguity W
+capture spivregress dui ) police (
+display "RC_REV=" _rc
+capture spivregress dui (police = elect) (nondui = elect)
+display "RC_TWO=" _rc
+capture spivregress dui nondui (police = elect), dvarlag(W) ivarlag(W: police)
+display "RC_ENDIV=" _rc
+spregress dui nondui, gs2sls dvarlag(W)
+capture spivregress
+display "RC_XREPLAY=" _rc
+capture spregress, ml
+display "RC_REPOPT=" _rc
+spregress, level(90)
+matrix T = r(table)
+display "REP_CRIT=" %12.8f T[8, 1]
+regress dui nondui
+capture spregress
+display "RC_STALE=" _rc
+clear
+set obs 4
+gen id = cond(_n <= 2, 1, 2)
+gen t = cond(mod(_n, 2) == 1, 1, 2)
+gen y = _n
+gen x = _n * 2
+xtset id t
+spset id
+capture spregress y x, gs2sls
+display "RC_DUP=" _rc
+'
+  res <- run_manual_example(code, data = c("dui_southern.dta", "dui_southern_shp.dta"))
+  expect_equal(res$status, 0L, info = res$output)
+  expect_equal(manual_tag(res, "RC_REV"), "198")
+  expect_equal(manual_tag(res, "RC_TWO"), "198")
+  expect_equal(manual_tag(res, "RC_ENDIV"), "198")
+  expect_equal(manual_tag(res, "RC_XREPLAY"), "301")
+  expect_equal(manual_tag(res, "RC_REPOPT"), "198")
+  expect_manual_num_approx(res, "REP_CRIT", qnorm(0.95), tol = 1e-6)
+  expect_equal(manual_tag(res, "RC_STALE"), "301")
+  expect_equal(manual_tag(res, "RC_DUP"), "459")
+})
+
+test_that("spregress ml handles high spatial autocorrelation without grid boundary lock-up", {
+  code <- '
+clear
+set seed 12345
+set obs 30
+gen id = _n
+gen double x = rnormal()
+gen double y_hi = .
+spset id
+mata:
+  n = 30
+  W = J(n, n, 0)
+  for (i = 1; i <= n; i++) {
+    prev = (i == 1 ? n : i - 1)
+    nxt  = (i == n ? 1 : i + 1)
+    W[i, prev] = 0.5
+    W[i, nxt]  = 0.5
+  }
+  ids = (1::n)
+  x = st_data(., "x")
+  eps = rnormal(n, 1, 0, 0.1)
+  u = luinv(I(n) + 0.3 * W) * eps
+  y = luinv(I(n) - 0.97 * W) * (1 :+ 2 * x + u)
+  st_store(., "y_hi", y)
+end
+spmatrix spfrommata W = W ids, normalize(spectral) replace
+spregress y_hi x, ml dvarlag(W) errorlag(W)
+display "HI_LL=" %18.6f e(ll)
+display "HI_WY=" %18.8f _b[W:y_hi]
+display "HI_WE=" %18.8f _b[W:e.y_hi]
+'
+  res <- run_manual_example(code)
+  expect_equal(res$status, 0L, info = res$output)
+  expect_true(is.finite(manual_num(res, "HI_LL")))
+  expect_true(manual_num(res, "HI_WY") > 0.90)
+  expect_true(is.finite(manual_num(res, "HI_WE")))
 })
