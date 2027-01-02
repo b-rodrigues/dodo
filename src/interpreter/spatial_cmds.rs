@@ -4810,6 +4810,8 @@ impl Interpreter {
         self.last_arch = None;
         self.last_irt = None;
         self.last_fmm = None;
+        self.last_sem = None;
+        self.last_gsem = None;
         self.last_choice_model = None;
         self.last_dsge = None;
         self.last_erm = None;

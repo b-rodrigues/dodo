@@ -65,6 +65,7 @@
             glmmTMB
             haven
             jsonlite
+            lavaan
             lme4
             lmerTest
             maxLik

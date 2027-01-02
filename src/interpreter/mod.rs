@@ -73,6 +73,7 @@ mod xt;
 mod lasso_cmds;
 mod spatial_cmds;
 mod meta_cmds;
+mod sem_cmds;
 mod mv_cmds;
 mod mv_factor;
 mod mv_models;
@@ -375,6 +376,8 @@ pub(super) struct StoredEclassData {
     pub(super) arch: Option<crate::interpreter::ts_models_cmd::LastArchState>,
     pub(super) irt: Option<crate::irt::IrtFittedModel>,
     pub(super) fmm: Option<crate::fmm::FmmResult>,
+    pub(super) sem: Option<crate::sem::SemFitResult>,
+    pub(super) gsem: Option<crate::sem::GsemFitResult>,
     pub(super) choice_model: Option<crate::choice::ChoiceModelState>,
     pub(super) dsge: Option<crate::dsge::DsgeEstimation>,
     pub(super) erm: Option<crate::erm::ErmFittedModel>,
@@ -413,6 +416,8 @@ impl StoredEclass {
             arch: None,
             irt: None,
             fmm: None,
+            sem: None,
+            gsem: None,
             choice_model: None,
             dsge: None,
             erm: None,
@@ -594,6 +599,8 @@ pub struct Interpreter {
     last_irt: Option<crate::irt::IrtFittedModel>,
     last_dif: Option<crate::irt::DifResult>,
     last_fmm: Option<crate::fmm::FmmResult>,
+    last_sem: Option<crate::sem::SemFitResult>,
+    last_gsem: Option<crate::sem::GsemFitResult>,
     last_choice_model: Option<crate::choice::ChoiceModelState>,
     last_erm: Option<crate::erm::ErmFittedModel>,
     last_me: Option<crate::me::MeFittedModel>,
@@ -834,6 +841,8 @@ impl Interpreter {
             last_irt: None,
             last_dif: None,
             last_fmm: None,
+            last_sem: None,
+            last_gsem: None,
             last_choice_model: None,
             last_erm: None,
             last_me: None,
@@ -2410,6 +2419,8 @@ impl Interpreter {
                         self.last_irt = None;
                         self.last_dif = None;
                         self.last_fmm = None;
+                        self.last_sem = None;
+                        self.last_gsem = None;
                         self.last_dsge = None;
                         self.last_erm = None;
                         self.last_me = None;
@@ -2453,6 +2464,8 @@ impl Interpreter {
                         self.last_irt = None;
                         self.last_dif = None;
                         self.last_fmm = None;
+                        self.last_sem = None;
+                        self.last_gsem = None;
                         self.last_choice_model = None;
                         self.last_dsge = None;
                         self.last_erm = None;
@@ -2512,6 +2525,8 @@ impl Interpreter {
                 self.last_irt = None;
                 self.last_dif = None;
                 self.last_fmm = None;
+                self.last_sem = None;
+                self.last_gsem = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
@@ -2559,6 +2574,8 @@ impl Interpreter {
                 self.last_irt = None;
                 self.last_dif = None;
                 self.last_fmm = None;
+                self.last_sem = None;
+                self.last_gsem = None;
                 self.last_choice_model = None;
                 self.last_dsge = None;
                 self.last_erm = None;
@@ -3443,6 +3460,26 @@ impl Interpreter {
             }
             "fmm," => {
                 self.exec_fmm(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sem" => {
+                self.exec_sem(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "sem," => {
+                self.exec_sem(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gsem" => {
+                self.exec_gsem(rest, quiet)?;
+                Ok(Flow::Normal)
+            }
+            "gsem," => {
+                self.exec_gsem(&format!(", {rest}"), quiet)?;
+                Ok(Flow::Normal)
+            }
+            "ssd" => {
+                self.exec_ssd(rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "meta" => {

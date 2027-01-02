@@ -9,6 +9,7 @@ impl Interpreter {
         let mut fail_vals: Option<Vec<f64>> = None;
         let mut enter_var: Option<String> = None;
         let mut origin_var: Option<String> = None;
+        let mut scale = 1.0f64;
         for opt in split_option_tokens(options) {
             if let Some(inner) = parse_paren_option(
                 &opt,
@@ -42,10 +43,22 @@ impl Interpreter {
                     fail_vals = None;
                 }
             } else if let Some(inner) = parse_paren_option(&opt, &["enter", "time0"]) {
-                enter_var = Some(inner.trim().to_string());
+                let t = inner.trim();
+                let v = t.strip_prefix("time ").or_else(|| t.strip_prefix("TIME ")).unwrap_or(t).trim();
+                enter_var = Some(v.to_string());
             } else if let Some(inner) = parse_paren_option(&opt, &["origin"]) {
-                origin_var = Some(inner.trim().to_string());
-            } else if parse_paren_option(&opt, &["id", "scale", "exit"]).is_some()
+                let t = inner.trim();
+                let v = t.strip_prefix("time ").or_else(|| t.strip_prefix("TIME ")).unwrap_or(t).trim();
+                origin_var = Some(v.to_string());
+            } else if let Some(inner) = parse_paren_option(&opt, &["scale"]) {
+                scale = inner
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| rc_err(198, format!("invalid scale({inner})")))?;
+                if scale <= 0.0 || !scale.is_finite() {
+                    return Err(rc_err(198, "scale() must be positive"));
+                }
+            } else if parse_paren_option(&opt, &["id", "exit"]).is_some()
                 || opt.eq_ignore_ascii_case("noshow")
             {
                 // accepted
@@ -103,10 +116,10 @@ impl Interpreter {
                     t0_vals.push(Cell::Missing);
                     continue;
                 };
-                let t = raw_t - origin;
+                let t = (raw_t - origin) / scale;
                 let t0 = ev_idx
                     .and_then(|c| row[c].as_number())
-                    .map(|v| v - origin)
+                    .map(|v| (v - origin) / scale)
                     .unwrap_or(0.0);
                 if t <= t0 {
                     st_vals.push(Cell::Number(0.0));

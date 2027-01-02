@@ -4083,6 +4083,12 @@ pub(super) fn find_param_index(param_names: &[String], name: &str) -> Result<usi
             return Ok(matches[0]);
         }
     }
+    if let Some(bare) = target.strip_prefix('/') {
+        let with_colon = format!("/:{bare}");
+        if let Some(idx) = param_names.iter().position(|p| p == &with_colon) {
+            return Ok(idx);
+        }
+    }
     Err(format!("parameter '{target}' not found in active estimation"))
 }
 
