@@ -1958,6 +1958,7 @@ fn ln_pq_w(a: f64, ln_a: f64, w: f64) -> (f64, f64) {
 }
 
 /// `(ln P(a, x), ln Q(a, x))` for the regularized incomplete gamma functions.
+#[allow(dead_code)]
 pub fn ln_gamma_pq(a: f64, ln_x: f64) -> (f64, f64) {
     let ln_a = a.ln();
     ln_pq_w(a, ln_a, ln_x - ln_a)

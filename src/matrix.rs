@@ -228,6 +228,31 @@ impl StataMatrix {
         })
     }
 
+    pub fn kron(a: &Self, b: &Self) -> Self {
+        let rows = a.rows * b.rows;
+        let cols = a.cols * b.cols;
+        let mut data = vec![0.0; rows * cols];
+        for i1 in 0..a.rows {
+            for j1 in 0..a.cols {
+                let av = a.get(i1, j1);
+                for i2 in 0..b.rows {
+                    for j2 in 0..b.cols {
+                        data[(i1 * b.rows + i2) * cols + (j1 * b.cols + j2)] = av * b.get(i2, j2);
+                    }
+                }
+            }
+        }
+        Self {
+            rows,
+            cols,
+            data,
+            row_names: (1..=rows).map(|i| format!("r{i}")).collect(),
+            row_eqs: vec!["_".to_string(); rows],
+            col_names: (1..=cols).map(|i| format!("c{i}")).collect(),
+            col_eqs: vec!["_".to_string(); cols],
+        }
+    }
+
     pub fn vcat(a: &Self, b: &Self) -> Result<Self, String> {
         if a.is_empty() {
             return Ok(b.clone());

@@ -4409,10 +4409,21 @@ impl Interpreter {
         let names = split_names(using_main.trim());
         let dataset = match temp_using_ds.as_ref() {
             Some(ds) => ds,
-            None => self
-                .dataset
-                .as_ref()
-                .ok_or_else(|| "no data in memory".to_string())?,
+            None => match self.dataset.as_ref() {
+                Some(ds) => ds,
+                None if using_main.trim().is_empty() => {
+                    if !quiet {
+                        println!("Contains data");
+                        println!(" Observations:             0");
+                        println!("    Variables:             0");
+                    }
+                    self.r_results.clear();
+                    self.r_results.insert("N".to_string(), Cell::Number(0.0));
+                    self.r_results.insert("k".to_string(), Cell::Number(0.0));
+                    return Ok(());
+                }
+                None => return Err("no data in memory".to_string()),
+            },
         };
         let indices: Vec<usize> = if using_main.trim().is_empty() {
             (0..dataset.variables.len()).collect()
@@ -4604,6 +4615,8 @@ impl Interpreter {
                     | "noheader"
                     | "divider"
                     | "nodivider"
+                    | "sum"
+                    | "summary"
             ) || parse_paren_option(
                 &opt,
                 &["sep", "separator", "sepby", "sepbyexp"],
@@ -4632,6 +4645,40 @@ impl Interpreter {
             }
         } else {
             for tok in split_names(varlist_str.trim()) {
+                if tok.contains('#') {
+                    let factors: Vec<usize> = tok
+                        .split('#')
+                        .map(|part| {
+                            let p = part
+                                .trim()
+                                .strip_prefix("c.")
+                                .or_else(|| part.trim().strip_prefix("C."))
+                                .unwrap_or(part.trim());
+                            dataset.column_index(p)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut vals = Vec::with_capacity(dataset.row_count());
+                    for row in &dataset.rows {
+                        let mut prod = 1.0_f64;
+                        let mut ok = true;
+                        for &fc in &factors {
+                            match row[fc].as_number() {
+                                Some(v) if v.is_finite() => prod *= v,
+                                _ => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        vals.push(if ok { Cell::Number(prod) } else { Cell::Missing });
+                    }
+                    cols.push(ListCol::Ts {
+                        label: tok.to_string(),
+                        vals,
+                        fmt: "%9.0g".to_string(),
+                    });
+                    continue;
+                }
                 if let Some((op_raw, base_name)) = tok.split_once('.') {
                     let bytes = op_raw.as_bytes();
                     let mut ops: Vec<(char, usize)> = Vec::new();

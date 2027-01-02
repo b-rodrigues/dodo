@@ -3488,6 +3488,133 @@ pub(super) fn render_collection_pdf(text: &str) -> Vec<u8> {
     pdf
 }
 
+/// Populate a collection from a one-way or two-way `svy: tabulate ..., collect` execution.
+pub(super) fn populate_svy_tab_collection(
+    store: &mut CollectionStore,
+    dataset: &Dataset,
+    st: &crate::svy::tabulate::SvyTabState,
+    opts: &crate::svy::tabulate::SvyTabDisplayOpts,
+    coll_name: &str,
+) {
+    let mut coll = Collection::new(coll_name.to_string());
+    coll.zerocounts = true;
+    coll.nototals = false;
+    coll.totals_dims = None;
+
+    let row_var = &st.row_var;
+    if let Some(rc) = dataset.variable_index(row_var) {
+        let lbl = normalize_dashes(&dataset.variables[rc].label);
+        if !lbl.is_empty() {
+            coll.var_labels.insert(row_var.clone(), lbl.clone());
+            coll.dim_labels.insert(row_var.clone(), lbl);
+        }
+    }
+    for (ri, rcell) in st.row_vals.iter().enumerate() {
+        let k = crate::regression::cell_key_string(rcell);
+        let lbl = st.row_labels.get(ri).cloned().unwrap_or_else(|| k.clone());
+        coll.ensure_dim_level(row_var, &k);
+        coll.set_level_label(row_var, &k, normalize_dashes(&lbl));
+    }
+    coll.ensure_dim_level(row_var, ".m");
+    coll.set_level_label(row_var, ".m", "Total".to_string());
+
+    if let Some(ref col_var) = st.col_var {
+        if let Some(cc) = dataset.variable_index(col_var) {
+            let lbl = normalize_dashes(&dataset.variables[cc].label);
+            if !lbl.is_empty() {
+                coll.var_labels.insert(col_var.clone(), lbl.clone());
+                coll.dim_labels.insert(col_var.clone(), lbl);
+            }
+        }
+        for (ci, ccell) in st.col_vals.iter().enumerate() {
+            let k = crate::regression::cell_key_string(ccell);
+            let lbl = st.col_labels.get(ci).cloned().unwrap_or_else(|| k.clone());
+            coll.ensure_dim_level(col_var, &k);
+            coll.set_level_label(col_var, &k, normalize_dashes(&lbl));
+        }
+        coll.ensure_dim_level(col_var, ".m");
+        coll.set_level_label(col_var, ".m", "Total".to_string());
+    }
+
+    let mult = if opts.percent { 100.0 } else { 1.0 };
+    let res_key = if opts.percent {
+        "percent"
+    } else if opts.count {
+        "count"
+    } else if opts.row {
+        "row"
+    } else if opts.column {
+        "col"
+    } else {
+        "proportion"
+    };
+    coll.ensure_dim_level("result", res_key);
+    coll.set_level_label("result", res_key, res_key.to_string());
+    if opts.se {
+        coll.ensure_dim_level("result", "se");
+        coll.set_level_label("result", "se", "SE".to_string());
+    }
+    if opts.obs {
+        coll.ensure_dim_level("result", "obs");
+        coll.set_level_label("result", "obs", "Obs".to_string());
+    }
+
+    for (ri, rcell) in st.row_vals.iter().enumerate() {
+        let rk = crate::regression::cell_key_string(rcell);
+        for ci in 0..st.c {
+            let mut tags = BTreeMap::new();
+            tags.insert(row_var.clone(), rk.clone());
+            if let Some(ref col_var) = st.col_var {
+                let ck = crate::regression::cell_key_string(&st.col_vals[ci]);
+                tags.insert(col_var.clone(), ck);
+            }
+            let idx = ri * st.c + ci;
+            let val = if opts.count {
+                st.count_mat[idx]
+            } else if opts.row {
+                st.row_prop_mat[idx] * mult
+            } else if opts.column {
+                st.col_prop_mat[idx] * mult
+            } else {
+                st.prop_mat[idx] * mult
+            };
+            let mut t1 = tags.clone();
+            t1.insert("result".to_string(), res_key.to_string());
+            coll.upsert_item(CollectionItem {
+                tags: t1,
+                value: val,
+                str_value: None,
+                is_zero_count: false,
+                result_kind: res_key.to_string(),
+            });
+            if opts.se {
+                let mut t2 = tags.clone();
+                t2.insert("result".to_string(), "se".to_string());
+                coll.upsert_item(CollectionItem {
+                    tags: t2,
+                    value: st.se_mat[idx] * if opts.count { 1.0 } else { mult },
+                    str_value: None,
+                    is_zero_count: false,
+                    result_kind: "se".to_string(),
+                });
+            }
+            if opts.obs {
+                let mut t3 = tags;
+                t3.insert("result".to_string(), "obs".to_string());
+                coll.upsert_item(CollectionItem {
+                    tags: t3,
+                    value: st.obs_mat[idx],
+                    str_value: None,
+                    is_zero_count: false,
+                    result_kind: "obs".to_string(),
+                });
+            }
+        }
+    }
+    store.collections.insert(coll_name.to_string(), coll);
+    store.current = coll_name.to_string();
+}
+
 /// Populate a collection from a two-way `tabulate ..., collect` execution.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn populate_tabulate_twoway_collection(

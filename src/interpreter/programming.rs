@@ -3026,6 +3026,16 @@ impl Interpreter {
                 return StataMatrix::add_sub(&a, &b, op == '-');
             }
         }
+        // 3b. Matrix Kronecker product `#`
+        let k_parts = split_top_level_op(trimmed, '#');
+        if k_parts.len() > 1 {
+            let mut acc = self.eval_matrix_expr(k_parts[0])?;
+            for part in &k_parts[1..] {
+                let next = self.eval_matrix_expr(part)?;
+                acc = StataMatrix::kron(&acc, &next);
+            }
+            return Ok(acc);
+        }
         // 4. Matrix multiplication `*` / scalar division `/`
         if let Some((pos, op)) = find_last_top_level_muldiv(trimmed) {
             let lhs_str = trimmed[..pos].trim();
@@ -3360,6 +3370,31 @@ impl Interpreter {
                             }),
                         };
                         return mat.ok_or_else(|| rc_err(111, format!("matrix {arg} not found")));
+                    }
+                    "el" => {
+                        let parts = split_top_level_op(args_str, ',');
+                        if parts.len() != 3 {
+                            return Err(rc_err(198, format!("el() expects 3 arguments: {trimmed}")));
+                        }
+                        let m = self.eval_matrix_expr(parts[0].trim())?;
+                        let env = self.scalar_env();
+                        let r_cell = evaluate(parts[1].trim(), &env)?;
+                        let c_cell = evaluate(parts[2].trim(), &env)?;
+                        let r_idx = match r_cell {
+                            Cell::Number(n) if n >= 1.0 && (n as usize) <= m.rows => (n as usize) - 1,
+                            Cell::String(s) => m
+                                .rownumb(&s)
+                                .ok_or_else(|| rc_err(111, format!("row '{s}' not found")))?,
+                            _ => return Ok(StataMatrix::new(1, 1, vec![crate::mata::MISSING])),
+                        };
+                        let c_idx = match c_cell {
+                            Cell::Number(n) if n >= 1.0 && (n as usize) <= m.cols => (n as usize) - 1,
+                            Cell::String(s) => m
+                                .colnumb(&s)
+                                .ok_or_else(|| rc_err(111, format!("col '{s}' not found")))?,
+                            _ => return Ok(StataMatrix::new(1, 1, vec![crate::mata::MISSING])),
+                        };
+                        return Ok(StataMatrix::new(1, 1, vec![m.get(r_idx, c_idx)]));
                     }
                     "hadamard" => {
                         let parts = split_top_level_op(args_str, ',');

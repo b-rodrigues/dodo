@@ -5,6 +5,7 @@ use super::*;
 /// Stata `[SVY] svy: regress` (stratified PSU cluster-robust linearization).
 #[allow(clippy::needless_range_loop)]
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub fn fit_svy_regress(
     dataset: &Dataset,
     depvar: &str,
@@ -280,6 +281,7 @@ pub fn fit_svy_regress(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub fn fit_svy_mle(
     dataset: &Dataset,
     depvar: &str,

@@ -444,7 +444,7 @@ pub(super) fn print_stata_coef_table_opts(
 
 /// Stata `%9.0g`-style number: as many significant digits as fit in `width`, trailing
 /// zeros removed, no leading zero for |x| < 1.
-pub(super) fn fmt_g(x: f64, width: usize) -> String {
+pub(crate) fn fmt_g(x: f64, width: usize) -> String {
     if !x.is_finite() || x >= 8.98e307 {
         return ".".to_string();
     }
