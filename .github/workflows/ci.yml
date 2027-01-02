@@ -13,6 +13,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Build workspace
         run: nix develop --command cargo build --workspace
@@ -34,6 +38,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Build release binary
         run: nix develop --command cargo build --release -p dodo
@@ -52,6 +60,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -78,6 +90,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -104,6 +120,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -130,6 +150,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -156,6 +180,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -175,6 +203,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -194,6 +226,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -220,6 +256,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -246,6 +286,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -272,6 +316,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -298,6 +346,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -324,6 +376,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -350,6 +406,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -376,6 +436,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
@@ -402,6 +466,10 @@ jobs:
         with:
           lfs: true
       - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://rstats-on-nix.cachix.org https://osmzhlab.uni-muenster.de:4949/r-packages
+            extra-trusted-public-keys = rstats-on-nix.cachix.org-1:vdiiVgocg6WeJrODIqdprZRUrhi1JzhBnXv7aWI6+F0= r-packages:Op7Q3XME8az4XNcP1clupGw4ZbuaguBw+sUziweqpTY=
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Download release binary
         uses: actions/download-artifact@v4
