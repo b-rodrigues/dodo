@@ -2717,7 +2717,22 @@ impl Interpreter {
 
         let (before_using, file_part) = split_using_clause(main.trim())
             .unwrap_or_else(|_| (String::new(), main.trim().to_string()));
-        let (var_part, qualifiers) = split_qualifiers(before_using.trim())?;
+        let (var_part, mut qualifiers) = split_qualifiers(before_using.trim())?;
+        // Export filters may follow the output filename:
+        // export delimited varlist using filename [if] [in]
+        let (file_part, after_qualifiers) = split_qualifiers(file_part.trim())?;
+        if after_qualifiers.condition.is_some() {
+            if qualifiers.condition.is_some() {
+                return Err("duplicate if qualifier".to_string());
+            }
+            qualifiers.condition = after_qualifiers.condition;
+        }
+        if after_qualifiers.in_range.is_some() {
+            if qualifiers.in_range.is_some() {
+                return Err("duplicate in qualifier".to_string());
+            }
+            qualifiers.in_range = after_qualifiers.in_range;
+        }
         let raw_file = strip_quotes(file_part.trim());
         if raw_file.is_empty() {
             return Err("export delimited requires a filename after 'using'".to_string());

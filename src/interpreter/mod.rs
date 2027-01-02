@@ -583,6 +583,7 @@ pub struct Interpreter {
     active_irf_key: Option<String>,
     irf_store: HashMap<String, HashMap<String, irf_cmds::FreqIrfSet>>,
     named_graphs: HashMap<String, String>,
+    cleared_graphs: std::collections::HashSet<String>,
     last_test_rq: Option<(Vec<Vec<f64>>, Vec<f64>)>,
     last_boxcox: Option<BoxCoxState>,
     last_fp: Option<FpState>,
@@ -825,6 +826,7 @@ impl Interpreter {
             active_irf_key: None,
             irf_store: HashMap::new(),
             named_graphs: HashMap::new(),
+            cleared_graphs: std::collections::HashSet::new(),
             last_test_rq: None,
             last_boxcox: None,
             last_fp: None,
@@ -2475,6 +2477,7 @@ impl Interpreter {
                         self.last_meta_reg = None;
                         self.last_meta_me = None;
                         self.last_meta_mv = None;
+                        self.cleared_graphs.extend(self.named_graphs.keys().cloned());
                         self.named_graphs.clear();
                         self.irf_store.clear();
                         self.bayes_irf_sets.clear();
@@ -2534,6 +2537,7 @@ impl Interpreter {
                 self.last_meta_reg = None;
                 self.last_meta_me = None;
                 self.last_meta_mv = None;
+                self.cleared_graphs.extend(self.named_graphs.keys().cloned());
                 self.named_graphs.clear();
                 self.irf_store.clear();
                 self.bayes_irf_sets.clear();
