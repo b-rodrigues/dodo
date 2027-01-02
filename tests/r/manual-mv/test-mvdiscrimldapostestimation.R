@@ -46,7 +46,6 @@ test_that("MV manual mvdiscrimldapostestimation: examples", {
     ),
     data = c("rootstock", "iris", "lawnmower2")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

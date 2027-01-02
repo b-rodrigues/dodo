@@ -35,7 +35,6 @@ test_that("MV manual mvclustermat: examples", {
     ),
     data = c("iris", "wclub")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

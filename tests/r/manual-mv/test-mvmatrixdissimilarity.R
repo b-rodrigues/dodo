@@ -25,7 +25,6 @@ test_that("MV manual mvmatrixdissimilarity: examples", {
     ),
     data = c("labtech", "homework", "gower")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

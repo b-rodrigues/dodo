@@ -12,12 +12,14 @@ test_that("MV manual mvcapostestimationplots: examples", {
       "cabiplot, xnegate norow legend(on label(1 smoking))",
       "quietly ca rank smoking, normalize(symmetric) dim(2)",
       "cabiplot, origin",
-      "cabiplot, origin subtitle(\"Fictitious data, N = 193\") legend(pos(2) ring(0) col(1) lab(1 Employee rank) lab(2 Smoking status))",
-      "caprojection"
+      "cabiplot, origin subtitle(\"Fictitious data, N = 193\") legend(pos(2) ring(0) col(1) lab(1 Employee rank) lab(2 Smoking status)) saving(\"cabiplot.svg\", replace)",
+      "caprojection, saving(\"caproj.svg\", replace)"
     ),
     data = c("ca_smoking")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_plot_saved(res, "cabiplot.svg")
+  expect_manual_plot_saved(res, "caproj.svg")
+  expect_manual_plots_distinct(res, c("cabiplot.svg", "caproj.svg"))
 })
 

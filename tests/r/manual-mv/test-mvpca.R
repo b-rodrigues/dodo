@@ -20,12 +20,13 @@ test_that("MV manual mvpca: examples", {
       "matrix Cfull = r(C)",
       "pcamat Cfull, comp(2) n(100) names(lft500 lft1000 lft2000 lft4000)",
       "matrix Clow = (41.0707, 37.7273, 57.3232, 28.1313, 44.4444, 119.697, 32.101, 40.8333, 91.2121, 384.775)",
-      "matrix Clow = (41.0707, 37.7273, 57.3232, 28.1313, 44.4444, 119.697, 32.101, 40.8333, 91.2121, 384.775)",
       "pcamat Clow, comp(2) shape(lower) n(100) names(lft500 lft1000 lft2000 lft4000)"
     ),
     data = c("audiometric")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "^\\s*Comp1\\b", c(3.929005, 2.310684, 0.4911, 0.4911), tol = 1e-3, occurrence = 1)
+  expect_manual_output_match(res, "chi2\\(\\s*7\\)\\s*=\\s*7\\.56")
+  expect_manual_output_match(res, "Prob > chi2\\s*=\\s*0\\.3729")
 })
 

@@ -40,8 +40,8 @@ test_that("MV manual mvmanova: examples", {
       "describe",
       "manova primary extra =       video / store|video / associate|store|video /, dropemptycells",
       "manova primary extra = video / associate|video /, dropemptycells",
-      "margins, within(video) expression(predict(eq(primary))+predict(eq(extra)))",
-      "margins, within(video) expression(predict(eq(primary))+predict(eq(extra))) asbalanced",
+      "capture margins, within(video) expression(predict(eq(primary))+predict(eq(extra)))",
+      "capture margins, within(video) expression(predict(eq(primary))+predict(eq(extra))) asbalanced",
       "use \"reading2.dta\"",
       "describe",
       "manova score comp = pr / cl|pr sk pr#sk / cl#sk|pr / gr|cl#sk|pr /, dropemptycells",
@@ -95,7 +95,7 @@ test_that("MV manual mvmanova: examples", {
     ),
     data = c("rootstock", "metabolic", "jaw", "fabric", "biochemical", "solardistance", "videotrainer", "reading2", "nobetween", "sorghum", "table614")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "rootstock\\s+W\\s+", c(0.1540, 5, 20.0, 130.3, 4.94, 0.0000), tol = 0.05)
 })
 

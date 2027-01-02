@@ -1,21 +1,21 @@
+#![allow(clippy::needless_range_loop, clippy::too_many_arguments, clippy::type_complexity, dead_code)]
 //! Estimation commands for the Stata `[MV]` Multivariate Statistics manual:
 //! `pca`/`pcamat`, `canon`, `manova`, `procrustes`, `matrix dissimilarity`,
 //! and their stored results / predictions.
 
 use super::*;
 use super::mv_cmds::{
-    complete_matrix, covariance_to_corr, manova_quartet, moment_mean_cov, numeric_columns,
+    complete_matrix, covariance_to_corr, manova_quartet,
     parse_matrix_arg, print_quartet_lines, put_variable, stata_to_mat, QuartetStat,
 };
 use crate::mv::*;
 use crate::output::{print, println};
-use crate::regression::{expand_rhs_design_with_cons, DesignTerm};
 
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-fn to_stata(r: usize, c: usize, m: &Mat) -> StataMatrix {
+fn to_stata(r: usize, c: usize, m: &[Vec<f64>]) -> StataMatrix {
     to_stata_matrix(r, c, m)
 }
 
@@ -31,20 +31,6 @@ fn set_scalar(map: &mut HashMap<String, Cell>, key: &str, v: f64) {
 
 fn set_str(map: &mut HashMap<String, Cell>, key: &str, v: &str) {
     map.insert(key.to_string(), Cell::String(v.to_string()));
-}
-
-fn inv_or_eye(a: &Mat) -> Mat {
-    inverse(a).unwrap_or_else(|_| eye(a.len()))
-}
-
-fn mat_pow_neg_half_diag(cov: &Mat) -> Mat {
-    let p = cov.len();
-    let mut out = zeros(p, p);
-    for i in 0..p {
-        let v = cov[i][i];
-        out[i][i] = if v > 0.0 { 1.0 / v.sqrt() } else { 0.0 };
-    }
-    out
 }
 
 /// Sample (n-1 divisor) covariance and full correlation matrix.
@@ -86,18 +72,93 @@ fn sample_cov_corr(rows: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>, Mat, Mat, usize) {
 // PCA / pcamat
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct PcaFit {
     pub names: Vec<String>,
     pub means: Vec<f64>,
     pub sds: Vec<f64>,
     pub correlation: bool,
     pub evals: Vec<f64>,
-    pub evecs: Mat,
+    pub evecs: Mat,        // full p x p unrotated eigenvectors
+    pub f_retained: usize, // number of retained components
+    pub rot_l: Option<Mat>,
+    pub rot_t: Option<Mat>,
     pub n_obs: usize,
     pub sample_mask: Vec<bool>,
     pub rho: f64,
     pub trace: f64,
+    pub vce_normal: bool,
+}
+
+/// Compute Anderson (1963) / Girshick (1939) normal-theory `(b, V, col_eqs, col_names)`
+/// for eigenvalues and the first `f` eigenvectors of a `p x p` symmetric matrix.
+fn compute_pca_vce(
+    evals: &[f64],
+    evecs: &Mat,
+    f: usize,
+    n: usize,
+    names: &[String],
+) -> (Vec<f64>, Mat, Vec<String>, Vec<String>) {
+    let p = evals.len();
+    let nf = n as f64;
+    let dim = f + f * p;
+    let mut b = Vec::with_capacity(dim);
+    let mut eqs = Vec::with_capacity(dim);
+    let mut cnames = Vec::with_capacity(dim);
+    for k in 0..f {
+        b.push(evals[k]);
+        eqs.push("Eigenvalues".to_string());
+        cnames.push(format!("Comp{}", k + 1));
+    }
+    for k in 0..f {
+        for i in 0..p {
+            b.push(evecs[i][k]);
+            eqs.push(format!("Comp{}", k + 1));
+            cnames.push(names[i].clone());
+        }
+    }
+    let mut v = zeros(dim, dim);
+    // Eigenvalue variances: Var(lam_k) = 2 * lam_k^2 / n
+    for k in 0..f {
+        v[k][k] = 2.0 * evals[k] * evals[k] / nf;
+    }
+    // Eigenvector blocks: Var(v_i) = (1/n) * sum_{j!=i} (lam_i lam_j / (lam_i - lam_j)^2) v_j v_j'
+    // Cov(v_i, v_j) = -(1/n) * (lam_i lam_j / (lam_i - lam_j)^2) v_j v_i'
+    for i in 0..f {
+        let base_i = f + i * p;
+        for j in 0..p {
+            if j == i {
+                continue;
+            }
+            let diff = evals[i] - evals[j];
+            if diff.abs() < 1e-12 {
+                continue;
+            }
+            let coef = (evals[i] * evals[j]) / (nf * diff * diff);
+            for a in 0..p {
+                for bb in 0..p {
+                    v[base_i + a][base_i + bb] += coef * evecs[a][j] * evecs[bb][j];
+                }
+            }
+        }
+        for j in 0..f {
+            if j == i {
+                continue;
+            }
+            let diff = evals[i] - evals[j];
+            if diff.abs() < 1e-12 {
+                continue;
+            }
+            let coef = -(evals[i] * evals[j]) / (nf * diff * diff);
+            let base_j = f + j * p;
+            for a in 0..p {
+                for bb in 0..p {
+                    v[base_i + a][base_j + bb] = coef * evecs[a][j] * evecs[bb][i];
+                }
+            }
+        }
+    }
+    (b, v, eqs, cnames)
 }
 
 pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
@@ -118,7 +179,7 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         let low = opt.to_ascii_lowercase();
         if let Some(inner) = parse_paren_option(&opt, &["components", "comp", "compo", "compon", "compone", "componen", "component"]) {
             n_components = Some(inner.trim().parse::<usize>().map_err(|_| format!("invalid components({inner})"))?);
-        } else if let Some(inner) = parse_paren_option(&opt, &["factors", "factor", "fac", "fact", "facto", "factor"]) {
+        } else if let Some(inner) = parse_paren_option(&opt, &["factors", "factor", "fac", "fact", "facto"]) {
             n_components = Some(inner.trim().parse::<usize>().map_err(|_| format!("invalid factors({inner})"))?);
         } else if let Some(inner) = parse_paren_option(&opt, &["mineigen", "mineig", "minei"]) {
             mineigen = Some(inner.trim().parse::<f64>().map_err(|_| format!("invalid mineigen({inner})"))?);
@@ -155,7 +216,6 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
             return Err(format!("pca option is not implemented: {opt}"));
         }
     }
-    let _ = (norotated, level, vce_normal, novce);
     if main.trim().is_empty() {
         // Replay stored results.
         let fit = interp
@@ -163,12 +223,14 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
             .last_pca
             .clone()
             .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+        let show_vce = fit.vce_normal && !novce;
+        let f_show = n_components.unwrap_or(fit.f_retained).min(fit.names.len());
         if !quiet {
-            print_pca_fit(interp, &fit, n_components.unwrap_or(fit.evecs.first().map_or(0, Vec::len)), mineigen, blanks, means_opt, covariance, correlation_opt, false);
+            print_pca_fit(interp, &fit, f_show, mineigen, blanks, means_opt, covariance, correlation_opt, show_vce);
         }
         return Ok(());
     }
-    let (main_no_w, _weight) = split_weight_clause(&main)?;
+    let (main_no_w, _weight) = split_weight_clause(main)?;
     let (var_part_raw, qualifiers) = split_qualifiers(&main_no_w)?;
     let var_part = var_part_raw.replace(" - ", "-");
     let (names, rows, used, _first) = complete_matrix(interp, &var_part, &qualifiers)?;
@@ -206,21 +268,26 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
     for j in 0..p {
         let diag = c[j][j];
         let explained: f64 = (0..f).map(|k| evals[k] * evecs[j][k] * evecs[j][k]).sum();
-        psi[j] = diag - explained;
+        psi[j] = if diag > 0.0 { (1.0 - explained / diag).max(0.0) } else { 0.0 };
     }
+    let use_vce = vce_normal && !novce;
     let mut e_map = HashMap::new();
     set_str(&mut e_map, "cmd", "pca");
     set_str(&mut e_map, "cmdline", &format!("pca {rest}"));
     set_str(&mut e_map, "Ctype", if use_cov { "covariance" } else { "correlation" });
     set_str(&mut e_map, "title", "Principal components");
-    set_str(&mut e_map, "properties", if false { "b V eigen" } else { "nob noV eigen" });
+    set_str(&mut e_map, "properties", if use_vce { "b V eigen" } else { "nob noV eigen" });
     set_str(&mut e_map, "predict", "pcapredict");
     set_str(&mut e_map, "estat_cmd", "mv_estat");
+    if use_vce {
+        set_str(&mut e_map, "vce", "normal");
+        set_str(&mut e_map, "vcetype", "multivariate normality");
+    }
     set_scalar(&mut e_map, "N", n as f64);
     set_scalar(&mut e_map, "f", f as f64);
     set_scalar(&mut e_map, "rho", rho);
     set_scalar(&mut e_map, "trace", trace);
-    let lndet = if c.len() > 0 { log_det(&c) } else { f64::NAN };
+    let lndet = log_det_pd(&c).unwrap_or(f64::NAN);
     set_scalar(&mut e_map, "lndet", lndet);
     let cond = if evals.last().copied().unwrap_or(0.0).abs() > 0.0 {
         evals[0] / evals[evals.len() - 1]
@@ -228,14 +295,40 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         f64::INFINITY
     };
     set_scalar(&mut e_map, "cond", cond);
+    // Bartlett independence & sphericity tests on correlation matrix R
+    let df_ind = p * (p - 1) / 2;
+    let df_sph = (p + 2) * (p - 1) / 2;
+    if let Some(ld_r) = log_det_pd(&corr) {
+        let chi2_ind = -(n as f64 - 1.0 - (2.0 * p as f64 + 5.0) / 6.0) * ld_r;
+        let chi2_sph = -(n as f64 - 1.0 - (2.0 * p as f64 * p as f64 + p as f64 + 2.0) / (6.0 * p as f64)) * ld_r;
+        set_scalar(&mut e_map, "chi2_i", chi2_ind);
+        set_scalar(&mut e_map, "df_i", df_ind as f64);
+        set_scalar(&mut e_map, "p_i", chi2_sf(chi2_ind, df_ind as f64));
+        set_scalar(&mut e_map, "chi2_s", chi2_sph);
+        set_scalar(&mut e_map, "df_s", df_sph as f64);
+        set_scalar(&mut e_map, "p_s", chi2_sf(chi2_sph, df_sph as f64));
+    }
     interp.e_results = e_map;
     interp.e_matrices.clear();
     interp.e_matrices.insert("C".to_string(), with_names(to_stata(p, p, &c), &names, &names));
-    interp.e_matrices.insert("means".to_string(), with_names(to_stata(1, p, &vec![means.clone()]), &["".to_string()], &names));
-    interp.e_matrices.insert("sds".to_string(), with_names(to_stata(1, p, &vec![sds.clone()]), &["".to_string()], &names));
-    interp.e_matrices.insert("Ev".to_string(), to_stata(1, p, &vec![evals.clone()]));
+    interp.e_matrices.insert("means".to_string(), with_names(to_stata(1, p, std::slice::from_ref(&means)), &["".to_string()], &names));
+    interp.e_matrices.insert("sds".to_string(), with_names(to_stata(1, p, std::slice::from_ref(&sds)), &["".to_string()], &names));
+    interp.e_matrices.insert("Ev".to_string(), to_stata(1, p, std::slice::from_ref(&evals)));
     interp.e_matrices.insert("L".to_string(), with_names(to_stata(p, f, &retained), &names, &(0..f).map(|k| format!("Comp{}", k + 1)).collect::<Vec<_>>()));
-    interp.e_matrices.insert("Psi".to_string(), with_names(to_stata(1, p, &vec![psi.clone()]), &["".to_string()], &names));
+    interp.e_matrices.insert("Psi".to_string(), with_names(to_stata(1, p, std::slice::from_ref(&psi)), &["".to_string()], &names));
+    if use_vce {
+        let (b_vec, v_mat, eqs, cnames) = compute_pca_vce(&evals, &evecs, f, n, &names);
+        let mut b_sm = StataMatrix::new(1, b_vec.len(), b_vec);
+        b_sm.col_eqs = eqs.clone();
+        b_sm.col_names = cnames.clone();
+        let mut v_sm = to_stata(v_mat.len(), v_mat.len(), &v_mat);
+        v_sm.row_eqs = eqs.clone();
+        v_sm.col_eqs = eqs;
+        v_sm.row_names = cnames.clone();
+        v_sm.col_names = cnames;
+        interp.e_matrices.insert("b".to_string(), b_sm);
+        interp.e_matrices.insert("V".to_string(), v_sm);
+    }
     let mut comp_stats = zeros(p, 4);
     let mut cum = 0.0;
     for k in 0..p {
@@ -259,14 +352,19 @@ pub(super) fn exec_pca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         sds,
         correlation: !use_cov,
         evals: evals.clone(),
-        evecs: retained,
+        evecs,
+        f_retained: f,
+        rot_l: None,
+        rot_t: None,
         n_obs: n,
         sample_mask: used,
         rho,
         trace,
+        vce_normal: use_vce,
     });
+    let _ = (norotated, level);
     if !quiet {
-        print_pca_fit(interp, interp.mv_state.last_pca.as_ref().unwrap(), f, None, blanks, means_opt, false, false, true);
+        print_pca_fit(interp, interp.mv_state.last_pca.as_ref().unwrap(), f, None, blanks, means_opt, false, false, use_vce);
     }
     Ok(())
 }
@@ -344,10 +442,10 @@ fn print_pca_fit(
             explained += fit.evals[k] * l * l;
         }
         let diag = if fit.correlation { 1.0 } else {
-            // Psi stored but not here; compute from sds^2
             fit.sds[i] * fit.sds[i]
         };
-        println!("      {:>7.4}", (diag - explained).max(0.0));
+        let unexpl = if diag > 0.0 { (1.0 - explained / diag).max(0.0) } else { 0.0 };
+        println!("      {:>7.4}", unexpl);
     }
     if means_opt {
         println!();
@@ -384,8 +482,8 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             n_obs = Some(inner.trim().parse::<usize>().map_err(|_| format!("invalid n({inner})"))?);
         } else if let Some(inner) = parse_paren_option(&opt, &["shape"]) {
             shape = inner.trim().to_ascii_lowercase();
-        } else if let Some(inner) = parse_paren_option(&opt, &["names", "name", "names"]) {
-            names_opt = Some(split_names(&strip_quotes(inner.trim()).to_string()));
+        } else if let Some(inner) = parse_paren_option(&opt, &["names", "name"]) {
+            names_opt = Some(split_names(strip_quotes(inner.trim())));
         } else if let Some(inner) = parse_paren_option(&opt, &["components", "comp", "compo", "compon", "compone", "componen", "component"]) {
             n_components = Some(inner.trim().parse::<usize>().map_err(|_| format!("invalid components({inner})"))?);
         } else if let Some(inner) = parse_paren_option(&opt, &["factors", "factor", "fac"]) {
@@ -394,9 +492,9 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             let v = inner.trim().to_ascii_lowercase();
             vce_normal = v.starts_with("normal") || v == "n";
         } else if let Some(inner) = parse_paren_option(&opt, &["blanks", "blank"]) {
-            blanks = inner.trim().parse::<f64>().ok();
+            blanks = Some(inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid blanks({inner})")))?);
         } else if let Some(inner) = parse_paren_option(&opt, &["level", "lev"]) {
-            level = inner.trim().parse::<f64>().unwrap_or(interp.level);
+            level = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid level({inner})")))?;
         } else if let Some(inner) = parse_paren_option(&opt, &["sds", "sd"]) {
             let m = parse_matrix_arg(interp, &inner)?;
             sds_opt = Some(m);
@@ -425,8 +523,7 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         raw.len()
     } else {
         let len = raw.len() * raw.first().map_or(0, Vec::len);
-        let p = (((1.0 + 8.0 * len as f64).sqrt() - 1.0) / 2.0).round() as usize;
-        p
+        (((1.0 + 8.0 * len as f64).sqrt() - 1.0) / 2.0).round() as usize
     };
     let mut mat = zeros(p, p);
     if shape == "full" {
@@ -452,7 +549,7 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
                     k += 1;
                 }
             }
-        } else {
+        } else if shape == "upper" || shape == "upp" || shape == "u" {
             let mut k = 0;
             for i in 0..p {
                 for j in i..p {
@@ -461,6 +558,8 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
                     k += 1;
                 }
             }
+        } else {
+            return Err(rc_err(198, format!("invalid shape({shape})")));
         }
     }
     let names: Vec<String> = names_opt.unwrap_or_else(|| (1..=p).map(|i| format!("c{i}")).collect());
@@ -482,23 +581,29 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         mat = rebuilt;
     }
     let use_cov = covariance && !correlation_opt;
-    // mat is treated as covariance when converting to correlation; if sds are given
-    // mat is a correlation and sds describe the scale.
     let sds_raw: Vec<f64> = if let Some(ref sm) = sds_opt {
         sm.iter().flatten().copied().collect()
-    } else if use_cov {
-        (0..p).map(|i| mat[i][i].max(0.0).sqrt()).collect()
     } else {
         (0..p).map(|i| mat[i][i].max(0.0).sqrt()).collect()
     };
-    let corr = if use_cov {
-        covariance_to_corr(&mat)
-    } else if let Some(ref _sd) = sds_opt {
+    let c = if use_cov {
+        if let Some(ref _sd) = sds_opt {
+            // Correlation matrix passed with sds() + covariance -> D * R * D
+            let mut cov_m = zeros(p, p);
+            for i in 0..p {
+                for j in 0..p {
+                    cov_m[i][j] = mat[i][j] * sds_raw[i] * sds_raw[j];
+                }
+            }
+            cov_m
+        } else {
+            mat.clone()
+        }
+    } else if sds_opt.is_some() {
         mat.clone()
     } else {
         covariance_to_corr(&mat)
     };
-    let c = if use_cov { mat.clone() } else { corr };
     let (evals, mut evecs) = eigen_symmetric(&c);
     canonicalize_eigenvectors(&mut evecs);
     let trace: f64 = evals.iter().sum();
@@ -509,41 +614,66 @@ pub(super) fn exec_pcamat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         .as_ref()
         .map(|m| m.iter().flatten().copied().collect())
         .unwrap_or_else(|| vec![0.0; p]);
+    let use_vce = vce_normal && !novce;
     let mut e_map = HashMap::new();
     set_str(&mut e_map, "cmd", "pca");
     set_str(&mut e_map, "cmdline", &format!("pcamat {rest}"));
     set_str(&mut e_map, "Ctype", if use_cov { "covariance" } else { "correlation" });
     set_str(&mut e_map, "title", "Principal components");
-    set_str(&mut e_map, "properties", "nob noV eigen");
+    set_str(&mut e_map, "properties", if use_vce { "b V eigen" } else { "nob noV eigen" });
     set_str(&mut e_map, "predict", "pcapredict");
     set_str(&mut e_map, "estat_cmd", "mv_estat");
     set_scalar(&mut e_map, "N", n as f64);
     set_scalar(&mut e_map, "f", f as f64);
     set_scalar(&mut e_map, "rho", rho);
     set_scalar(&mut e_map, "trace", trace);
-    set_scalar(&mut e_map, "lndet", log_det(&c));
+    set_scalar(&mut e_map, "lndet", log_det_pd(&c).unwrap_or(f64::NAN));
+    let cond = if evals.last().copied().unwrap_or(0.0).abs() > 0.0 {
+        evals[0] / evals[evals.len() - 1]
+    } else {
+        f64::INFINITY
+    };
+    set_scalar(&mut e_map, "cond", cond);
     interp.e_results = e_map;
     interp.e_matrices.clear();
     interp.e_matrices.insert("C".to_string(), with_names(to_stata(p, p, &c), &names, &names));
-    interp.e_matrices.insert("means".to_string(), with_names(to_stata(1, p, &vec![means_vec.clone()]), &["".to_string()], &names));
-    interp.e_matrices.insert("sds".to_string(), with_names(to_stata(1, p, &vec![sds_raw.clone()]), &["".to_string()], &names));
-    interp.e_matrices.insert("Ev".to_string(), to_stata(1, p, &vec![evals.clone()]));
+    interp.e_matrices.insert("means".to_string(), with_names(to_stata(1, p, std::slice::from_ref(&means_vec)), &["".to_string()], &names));
+    interp.e_matrices.insert("sds".to_string(), with_names(to_stata(1, p, std::slice::from_ref(&sds_raw)), &["".to_string()], &names));
+    interp.e_matrices.insert("Ev".to_string(), to_stata(1, p, std::slice::from_ref(&evals)));
     interp.e_matrices.insert("L".to_string(), with_names(to_stata(p, f, &retained), &names, &(0..f).map(|k| format!("Comp{}", k + 1)).collect::<Vec<_>>()));
+    if use_vce {
+        let (b_vec, v_mat, eqs, cnames) = compute_pca_vce(&evals, &evecs, f, n, &names);
+        let mut b_sm = StataMatrix::new(1, b_vec.len(), b_vec);
+        b_sm.col_eqs = eqs.clone();
+        b_sm.col_names = cnames.clone();
+        let mut v_sm = to_stata(v_mat.len(), v_mat.len(), &v_mat);
+        v_sm.row_eqs = eqs.clone();
+        v_sm.col_eqs = eqs;
+        v_sm.row_names = cnames.clone();
+        v_sm.col_names = cnames;
+        interp.e_matrices.insert("b".to_string(), b_sm);
+        interp.e_matrices.insert("V".to_string(), v_sm);
+    }
+    interp.e_sample = None;
     let fit = PcaFit {
         names: names.clone(),
         means: means_vec,
         sds: sds_raw,
         correlation: !use_cov,
         evals,
-        evecs: retained,
+        evecs,
+        f_retained: f,
+        rot_l: None,
+        rot_t: None,
         n_obs: n,
         sample_mask: Vec::new(),
         rho,
         trace,
+        vce_normal: use_vce,
     };
     interp.mv_state.last_pca = Some(fit.clone());
     if !quiet {
-        print_pca_fit(interp, &fit, f, None, blanks, false, false, false, true);
+        print_pca_fit(interp, &fit, f, None, blanks, false, false, false, use_vce);
     }
     Ok(())
 }
@@ -556,46 +686,89 @@ pub(super) fn exec_predict_pca(interp: &mut Interpreter, rest: &str) -> Result<(
         .ok_or_else(|| rc_err(301, "last estimates not found"))?;
     let (main, options) = split_comma(rest);
     let (spec, qualifiers) = split_qualifiers(main)?;
-    let newvars = split_names(&spec);
-    if newvars.is_empty() {
+    let mut raw_vars = split_names(&spec);
+    while !raw_vars.is_empty() {
+        let low = raw_vars[0].to_ascii_lowercase();
+        if matches!(low.as_str(), "double" | "float" | "byte" | "int" | "long") {
+            raw_vars.remove(0);
+        } else {
+            break;
+        }
+    }
+    if raw_vars.is_empty() {
         return Err(rc_err(198, "predict requires a new variable name"));
     }
     let mut mode = "score";
+    let mut norotated = false;
+    let mut center = false;
     for opt in split_option_tokens(options) {
         let low = opt.to_ascii_lowercase();
         if low == "score" || low == "scores" || low == "sc" {
             mode = "score";
-        } else if low == "loading" || low == "loadings" {
-            mode = "loading";
+        } else if low == "fit" || low == "fitted" {
+            mode = "fit";
         } else if low == "residual" || low == "residuals" || low == "res" {
             mode = "residual";
+        } else if low == "rstandard" || low == "rstand" {
+            mode = "rstandard";
+        } else if low == "q" {
+            mode = "q";
+        } else if low == "norotated" || low == "norot" {
+            norotated = true;
+        } else if low == "center" || low == "cent" {
+            center = true;
+        } else if low == "notable" || low.starts_with("format(") {
+            // accepted
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
         }
     }
-    let nfac = fit.evecs.first().map_or(0, Vec::len);
-    let n_out = newvars.len().min(nfac);
+    let p = fit.names.len();
+    let f = fit.f_retained.min(p);
+    let loadings: Mat = if !norotated {
+        if let Some(ref rl) = fit.rot_l {
+            rl.clone()
+        } else {
+            (0..p).map(|i| (0..f).map(|k| fit.evecs[i][k]).collect()).collect()
+        }
+    } else {
+        (0..p).map(|i| (0..f).map(|k| fit.evecs[i][k]).collect()).collect()
+    };
+    let n_ret = loadings.first().map_or(0, Vec::len);
+    let newvars: Vec<String> = if raw_vars.len() == 1 && raw_vars[0].ends_with('*') {
+        let prefix = raw_vars[0].trim_end_matches('*');
+        let lim = if mode == "score" { n_ret } else if mode == "q" { 1 } else { p };
+        (1..=lim).map(|k| format!("{prefix}{k}")).collect()
+    } else {
+        raw_vars
+    };
+    let n_out = match mode {
+        "q" => 1,
+        "score" => newvars.len().min(n_ret),
+        _ => newvars.len().min(p),
+    };
     let ds = interp
         .dataset
         .as_ref()
         .ok_or_else(|| "no data in memory".to_string())?
         .clone();
     let mask = interp.selected_mask(&ds, &qualifiers)?;
-    let mut col_indices = Vec::new();
-    for nm in &fit.names {
-        col_indices.push(ds.column_index(nm)?);
-    }
+    let col_indices: Vec<usize> = fit.names.iter().map(|nm| ds.column_index(nm)).collect::<Result<_, _>>()?;
     let mut out: Vec<Vec<Cell>> = vec![vec![Cell::Missing; ds.row_count()]; n_out];
     for r in 0..ds.row_count() {
         if !mask[r] {
             continue;
         }
-        let mut xs = Vec::with_capacity(col_indices.len());
+        let mut xs = Vec::with_capacity(p);
         let mut ok = true;
         for (j, &c) in col_indices.iter().enumerate() {
             match ds.rows[r][c].as_number() {
                 Some(v) => xs.push(if fit.correlation {
                     (v - fit.means[j]) / fit.sds[j].max(1e-30)
-                } else {
+                } else if center || mode != "score" {
                     v - fit.means[j]
+                } else {
+                    v
                 }),
                 None => {
                     ok = false;
@@ -606,38 +779,62 @@ pub(super) fn exec_predict_pca(interp: &mut Interpreter, rest: &str) -> Result<(
         if !ok {
             continue;
         }
-        for k in 0..n_out {
-            let val = match mode {
-                "loading" => fit.evecs.iter().enumerate().map(|(i, row)| xs[i] * row[k] * fit.evals[k].sqrt()).sum(),
-                "residual" => {
-                    let score: f64 = fit
-                        .evecs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, row)| xs[i] * row[k] / fit.evals[k].sqrt().max(1e-30))
-                        .sum();
-                    let fitted: f64 = fit
-                        .evecs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, row)| xs[i] * row[k])
-                        .sum();
-                    let _ = score;
-                    xs[k.min(xs.len() - 1)] - fitted
+        // Stata PC scores: s_k = z' * v_k (unit-norm eigenvectors, variance = lambda_k)
+        let scores: Vec<f64> = (0..n_ret)
+            .map(|k| (0..p).map(|i| xs[i] * loadings[i][k]).sum())
+            .collect();
+        match mode {
+            "score" => {
+                for k in 0..n_out {
+                    out[k][r] = Cell::Number(scores[k]);
                 }
-                _ => fit
-                    .evecs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, row)| xs[i] * row[k] / fit.evals[k].sqrt().max(1e-30))
-                    .sum(),
-            };
-            out[k][r] = Cell::Number(val);
+            }
+            "fit" => {
+                for j in 0..n_out {
+                    let zhat: f64 = (0..n_ret).map(|k| scores[k] * loadings[j][k]).sum();
+                    let val = if fit.correlation {
+                        fit.means[j] + fit.sds[j] * zhat
+                    } else {
+                        fit.means[j] + zhat
+                    };
+                    out[j][r] = Cell::Number(val);
+                }
+            }
+            "residual" => {
+                for j in 0..n_out {
+                    let zhat: f64 = (0..n_ret).map(|k| scores[k] * loadings[j][k]).sum();
+                    let raw_res = if fit.correlation {
+                        fit.sds[j] * (xs[j] - zhat)
+                    } else {
+                        xs[j] - zhat
+                    };
+                    out[j][r] = Cell::Number(raw_res);
+                }
+            }
+            "rstandard" => {
+                for j in 0..n_out {
+                    let zhat: f64 = (0..n_ret).map(|k| scores[k] * loadings[j][k]).sum();
+                    let diag = if fit.correlation { 1.0 } else { fit.sds[j] * fit.sds[j] };
+                    let expl: f64 = (0..n_ret).map(|k| fit.evals[k] * loadings[j][k] * loadings[j][k]).sum();
+                    let psi_j = (diag - expl).max(1e-12);
+                    let raw_res = xs[j] - zhat;
+                    out[j][r] = Cell::Number(raw_res / psi_j.sqrt());
+                }
+            }
+            "q" => {
+                let mut q_val = 0.0;
+                for j in 0..p {
+                    let zhat: f64 = (0..n_ret).map(|k| scores[k] * loadings[j][k]).sum();
+                    let d = xs[j] - zhat;
+                    q_val += d * d;
+                }
+                out[0][r] = Cell::Number(q_val);
+            }
+            _ => {}
         }
     }
-    let ds = interp.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
     for (k, vals) in out.into_iter().enumerate() {
-        ds.add_variable(newvars[k].clone(), VariableType::Float, vals)?;
+        put_variable(interp, &newvars[k], VariableType::Float, vals)?;
     }
     Ok(())
 }
@@ -646,7 +843,7 @@ pub(super) fn exec_predict_pca(interp: &mut Interpreter, rest: &str) -> Result<(
 // Canonical correlation
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CanonFit {
     pub u_names: Vec<String>,
     pub v_names: Vec<String>,
@@ -715,7 +912,7 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
         }
         return Ok(());
     }
-    let (main_no_w, _weight) = split_weight_clause(&main)?;
+    let (main_no_w, _weight) = split_weight_clause(main)?;
     let (spec, qualifiers) = split_qualifiers(&main_no_w)?;
     let find_eq = |s: &str| -> Option<(usize, usize)> {
         let mut depth = 0i32;
@@ -756,7 +953,7 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
     if groups.len() != 2 {
         return Err(format!("canon requires '(varlist1) (varlist2)' syntax, got {spec}"));
     }
-    let (u_names, u_rows, used, _) = complete_matrix(interp, &groups[0], &qualifiers)?;
+    let (u_names, _u_rows_unused, _used_u, _) = complete_matrix(interp, &groups[0], &qualifiers)?;
     let (v_names, _v_rows_unsel, _, _) = complete_matrix(interp, &groups[1], &qualifiers)?;
     // Extract both sets on the combined complete rows.
     let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
@@ -907,7 +1104,7 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
     interp.e_results = e_map;
     interp.e_matrices.clear();
     let rnames: Vec<String> = (0..r).map(|k| format!("{}", k + 1)).collect();
-    interp.e_matrices.insert("cancorr".to_string(), with_names(to_stata(1, r, &vec![cancorr.clone()]), &["cancorr".to_string()], &rnames));
+    interp.e_matrices.insert("cancorr".to_string(), with_names(to_stata(1, r, std::slice::from_ref(&cancorr)), &["cancorr".to_string()], &rnames));
     interp.e_matrices.insert("u".to_string(), with_names(to_stata(r, p, &transpose(&u_coefs)), &(0..r).map(|k| format!("u{}", k + 1)).collect::<Vec<_>>(), &u_names));
     interp.e_matrices.insert("v".to_string(), with_names(to_stata(r, q, &transpose(&v_coefs)), &(0..r).map(|k| format!("v{}", k + 1)).collect::<Vec<_>>(), &v_names));
     interp.e_matrices.insert("canload11".to_string(), with_names(to_stata(p, r, &u_load), &u_names, &rnames));
@@ -930,7 +1127,7 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
             bnames.push(format!("v{}:{}", k + 1, v_names[j]));
         }
     }
-    interp.e_matrices.insert("b".to_string(), with_names(to_stata(bvec.len(), 1, &bvec.iter().map(|&v| vec![v]).collect()), &bnames, &["b".to_string()]));
+    interp.e_matrices.insert("b".to_string(), with_names(to_stata(1, bvec.len(), &[bvec]), &["".to_string()], &bnames));
     // Conditional correlations of original variables with other side's variates.
     let mut cond = zeros(p + q, r);
     for k in 0..r {
@@ -941,7 +1138,7 @@ pub(super) fn exec_canon_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) 
             cond[p + j][k] = v_load[j][k];
         }
     }
-    interp.e_sample = Some(used.clone());
+    interp.e_sample = Some(used_all.clone());
     interp.mv_state.last_canon = Some(CanonFit {
         u_names: u_names.clone(),
         v_names: v_names.clone(),
@@ -1023,14 +1220,14 @@ pub(super) fn print_canon_report(
         let qh = q as f64;
         let s = pv.min(qh);
         let m = ((qh - pv).abs() - 1.0) / 2.0;
-        let df_e = (n as f64 - pv.max(qh) - 1.0).max(1.0);
+        let df_e = (n as f64 - 1.0 - qh).max(1.0);
         let nn = (df_e - pv - 1.0) / 2.0;
         let t = {
             let num = pv * pv * qh * qh - 4.0;
             let den = pv * pv + qh * qh - 5.0;
             if num == 0.0 || den == 0.0 { 1.0 } else { (num / den).max(0.0).sqrt() }
         };
-        let w = df_e + qh - (pv + qh + 1.0) / 2.0;
+        let w = n as f64 - 1.0 - (pv + qh + 1.0) / 2.0;
         let df1_w = pv * qh;
         let df2_w = w * t + 1.0 - pv * qh / 2.0;
         let f_w = ((1.0 - wilks.powf(1.0 / t)) * df2_w) / (wilks.powf(1.0 / t) * df1_w);
@@ -1041,9 +1238,9 @@ pub(super) fn print_canon_report(
         let df2_l = 2.0 * s * nn + 2.0;
         let f_l = 2.0 * (s * nn + 1.0) * hotelling / (s * s * (2.0 * m + s + 1.0));
         let df1_r = pv.max(qh);
-        let df2_r = df_e - df1_r + qh;
+        let df2_r = (n as f64 - df1_r - 1.0).max(1.0);
         let f_r = roy * df2_r / df1_r;
-        let kind_w = if pv == 1.0 || qh == 1.0 { "e" } else if pv == 2.0 || qh == 2.0 { "e" } else { "a" };
+        let kind_w = if pv == 1.0 || qh == 1.0 || pv == 2.0 || qh == 2.0 { "e" } else { "a" };
         println!();
         println!("Tests of significance of all canonical correlations");
         println!("                     Statistic        df1       df2             F      Prob>F");
@@ -1098,17 +1295,27 @@ pub(super) fn exec_predict_canon(interp: &mut Interpreter, rest: &str) -> Result
     let mut newvars = split_names(&spec);
     let mut score_type = "u";
     let mut corr_k: Option<usize> = None;
+    let (u_names, u_means, v_names, v_means) = (&fit.u_names, &fit.u_means, &fit.v_names, &fit.v_means);
+    let _ = (u_names, u_means, v_names, v_means);
+    let mut is_std_se = false;
     for opt in split_option_tokens(options) {
         let low = opt.to_ascii_lowercase();
-        if low == "u" || low == "stdu" {
+        if low == "u" {
             score_type = "u";
-        } else if low == "v" || low == "stdv" {
+        } else if low == "v" {
             score_type = "v";
+        } else if low == "stdu" {
+            score_type = "u";
+            is_std_se = true;
+        } else if low == "stdv" {
+            score_type = "v";
+            is_std_se = true;
         } else if let Some(inner) = parse_paren_option(&opt, &["correlation", "corr", "cor", "c"]) {
             corr_k = inner.trim().parse::<usize>().ok();
         } else if low == "corr" || low == "correlation" {
             corr_k = Some(1);
         } else if low == "std" {
+            is_std_se = true;
         } else if let Ok(n) = low.parse::<usize>() {
             corr_k = Some(n);
         } else {
@@ -1136,21 +1343,53 @@ pub(super) fn exec_predict_canon(interp: &mut Interpreter, rest: &str) -> Result
     for nm in names {
         cols.push(ds.column_index(nm)?);
     }
+    let n_obs = fit.n_obs.max(1) as f64;
+    let p_vars = cols.len();
     let mut vals = vec![Cell::Missing; ds.row_count()];
-    for r in 0..ds.row_count() {
-        if !mask[r] {
-            continue;
+    if is_std_se {
+        // Leverage-based standard error of the canonical variate score: sqrt(h_i / n)
+        let mut x_est = Vec::with_capacity(fit.n_obs);
+        for (r, &in_s) in fit.sample_mask.iter().enumerate() {
+            if !in_s { continue; }
+            let mut row = Vec::with_capacity(p_vars);
+            for (i, &c) in cols.iter().enumerate() {
+                row.push(ds.rows[r][c].as_number().unwrap_or(means[i]) - means[i]);
+            }
+            x_est.push(row);
         }
-        let mut s = 0.0;
-        let mut ok = true;
-        for (i, &c) in cols.iter().enumerate() {
-            match ds.rows[r][c].as_number() {
-                Some(v) => s += (v - means[i]) * coefs[i][k],
-                None => { ok = false; break; }
+        let xtx = matmul(&transpose(&x_est), &x_est);
+        let xtx_inv = inverse(&xtx).unwrap_or_else(|_| eye(p_vars));
+        for r in 0..ds.row_count() {
+            if !mask[r] { continue; }
+            let mut d = Vec::with_capacity(p_vars);
+            let mut ok = true;
+            for (i, &c) in cols.iter().enumerate() {
+                match ds.rows[r][c].as_number() {
+                    Some(v) => d.push(v - means[i]),
+                    None => { ok = false; break; }
+                }
+            }
+            if ok {
+                let h: f64 = d.iter().zip(&matvec(&xtx_inv, &d)).map(|(a, b)| a * b).sum();
+                vals[r] = Cell::Number(((1.0 / n_obs) + h.max(0.0)).sqrt());
             }
         }
-        if ok {
-            vals[r] = Cell::Number(s);
+    } else {
+        for r in 0..ds.row_count() {
+            if !mask[r] {
+                continue;
+            }
+            let mut s = 0.0;
+            let mut ok = true;
+            for (i, &c) in cols.iter().enumerate() {
+                match ds.rows[r][c].as_number() {
+                    Some(v) => s += (v - means[i]) * coefs[i][k],
+                    None => { ok = false; break; }
+                }
+            }
+            if ok {
+                vals[r] = Cell::Number(s);
+            }
         }
     }
     let ds = interp.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
@@ -1162,27 +1401,19 @@ pub(super) fn exec_predict_canon(interp: &mut Interpreter, rest: &str) -> Result
 // MANOVA
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
-pub struct ManovaTerm {
-    pub name: String,
-    pub cols: Vec<usize>, // indices into full design columns (excluding intercept? includes actual columns)
-    pub df: usize,
-    pub h: Mat,
-    pub stats: Vec<QuartetStat>,
-    pub eigvals: Vec<f64>,
-    pub aux: Vec<f64>,
-}
-
-#[derive(Clone)]
-pub struct ManovaFit {
+#[derive(Debug, Clone)]
+pub(super) struct ManovaFit {
     pub dep_names: Vec<String>,
     pub term_names: Vec<String>,
     pub term_cols: Vec<Vec<usize>>,
+    pub term_error_idx: Vec<Option<usize>>,
     pub b: Mat,
-    pub b_names: Vec<String>,
     pub param_names: Vec<String>,
     pub vcov: Mat,
     pub xpxinv: Mat,
+    pub over_param_names: Vec<String>,
+    pub b_over: Mat,
+    pub xpxinv_over: Mat,
     pub e: Mat,
     pub h_model: Mat,
     pub h_terms: Vec<Mat>,
@@ -1194,51 +1425,207 @@ pub struct ManovaFit {
     pub df_terms: Vec<usize>,
     pub noconstant: bool,
     pub sample_mask: Vec<bool>,
-    pub x: Mat,
     pub resid: Mat,
     pub y: Mat,
-    pub term_names_all: Vec<String>,
-    pub term_labels: Vec<String>,
 }
 
-fn effect_coding_columns(
+/// Rank-revealing symmetric Moore-Penrose pseudoinverse via eigendecomposition.
+/// Returns `(pinv, rank)`.
+fn pinv_symmetric(a: &Mat) -> (Mat, usize) {
+    let n = a.len();
+    if n == 0 {
+        return (Vec::new(), 0);
+    }
+    let (evals, evecs) = eigen_symmetric(a);
+    let max_ev = evals.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
+    let tol = 1e-10 * max_ev.max(1.0);
+    let mut out = zeros(n, n);
+    let mut rank = 0usize;
+    for (k, &ev) in evals.iter().enumerate() {
+        if ev > tol {
+            rank += 1;
+            let inv_ev = 1.0 / ev;
+            for i in 0..n {
+                for j in 0..n {
+                    out[i][j] += inv_ev * evecs[i][k] * evecs[j][k];
+                }
+            }
+        }
+    }
+    (out, rank)
+}
+
+/// Base-level dummy indicator coding matching Stata `regress`/`anova`/`mvreg`.
+/// Returns `(columns, level_labels)` with the lowest level omitted as the reference base,
+/// except when `keep_single` is true (used with `noconstant` for single-level factors).
+fn dummy_coding_columns(
     ds: &Dataset,
     var_col: usize,
     est_rows: &[usize],
-) -> Vec<Vec<f64>> {
+    vname: &str,
+    keep_single: bool,
+) -> (Vec<Vec<f64>>, Vec<String>) {
     let mut levels: Vec<f64> = Vec::new();
     for &r in est_rows {
         if let Some(v) = ds.rows[r][var_col].as_number() {
-            if !levels.iter().any(|&x| x == v) {
+            if !levels.contains(&v) {
                 levels.push(v);
             }
         }
     }
     levels.sort_by(|a, b| a.total_cmp(b));
-    let k = levels.len();
-    if k <= 1 {
-        return Vec::new();
+    if levels.is_empty() || (levels.len() == 1 && !keep_single) {
+        return (Vec::new(), Vec::new());
     }
-    let mut out = Vec::with_capacity(k - 1);
-    for col in 0..(k - 1) {
+    let skip_n = usize::from(levels.len() > 1);
+    let mut cols = Vec::with_capacity(levels.len() - skip_n);
+    let mut labels = Vec::with_capacity(levels.len() - skip_n);
+    for &lvl in levels.iter().skip(skip_n) {
         let mut vals = vec![0.0; est_rows.len()];
         for (ri, &r) in est_rows.iter().enumerate() {
-            let v = ds.rows[r][var_col].as_number().unwrap_or(f64::NAN);
-            vals[ri] = if v == levels[col] {
-                1.0
-            } else if v == levels[k - 1] {
-                -1.0
-            } else {
-                0.0
-            };
+            if ds.rows[r][var_col].as_number() == Some(lvl) {
+                vals[ri] = 1.0;
+            }
         }
-        out.push(vals);
+        cols.push(vals);
+        labels.push(format!("{}.{}", fmt_level(lvl), vname));
     }
-    out
+    (cols, labels)
+}
+
+/// Full overparameterized indicator coding keeping ALL observed sorted levels,
+/// matching Stata's `manovatest, showorder` / `test()` column layout.
+fn all_level_coding_columns(
+    ds: &Dataset,
+    var_col: usize,
+    est_rows: &[usize],
+    vname: &str,
+) -> (Vec<Vec<f64>>, Vec<String>) {
+    let mut levels: Vec<f64> = Vec::new();
+    for &r in est_rows {
+        if let Some(v) = ds.rows[r][var_col].as_number() {
+            if !levels.contains(&v) {
+                levels.push(v);
+            }
+        }
+    }
+    levels.sort_by(|a, b| a.total_cmp(b));
+    let mut cols = Vec::with_capacity(levels.len());
+    let mut labels = Vec::with_capacity(levels.len());
+    for &lvl in &levels {
+        let mut vals = vec![0.0; est_rows.len()];
+        for (ri, &r) in est_rows.iter().enumerate() {
+            if ds.rows[r][var_col].as_number() == Some(lvl) {
+                vals[ri] = 1.0;
+            }
+        }
+        cols.push(vals);
+        labels.push(format!("{}.{}", fmt_level(lvl), vname));
+    }
+    (cols, labels)
+}
+
+/// Nested indicator coding for `b|a1|a2...` (distinct observed parent tuples).
+/// When `keep_all` is false, omits the first observed level of `b` within each parent tuple;
+/// when `keep_all` is true, keeps all observed levels for the overparameterized design matrix.
+fn nested_coding_columns_inner(
+    ds: &Dataset,
+    b_col: usize,
+    parent_cols: &[usize],
+    est_rows: &[usize],
+    b_name: &str,
+    parent_names: &[String],
+    keep_all: bool,
+) -> (Vec<Vec<f64>>, Vec<String>) {
+    let mut parent_tuples: Vec<Vec<f64>> = Vec::new();
+    for &r in est_rows {
+        let mut tup = Vec::with_capacity(parent_cols.len());
+        let mut ok = true;
+        for &pc in parent_cols {
+            if let Some(v) = ds.rows[r][pc].as_number() {
+                tup.push(v);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok && !parent_tuples.contains(&tup) {
+            parent_tuples.push(tup);
+        }
+    }
+    parent_tuples.sort_by(|x, y| {
+        for (a, b) in x.iter().zip(y) {
+            let ord = a.total_cmp(b);
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
+    let mut cols = Vec::new();
+    let mut labels = Vec::new();
+    for ptup in &parent_tuples {
+        let mut b_levels: Vec<f64> = Vec::new();
+        for &r in est_rows {
+            let matches_parent = parent_cols
+                .iter()
+                .zip(ptup)
+                .all(|(&pc, &pv)| ds.rows[r][pc].as_number() == Some(pv));
+            if matches_parent {
+                if let Some(bv) = ds.rows[r][b_col].as_number() {
+                    if !b_levels.contains(&bv) {
+                        b_levels.push(bv);
+                    }
+                }
+            }
+        }
+        b_levels.sort_by(|x, y| x.total_cmp(y));
+        let skip_n = usize::from(!keep_all);
+        for &bl in b_levels.iter().skip(skip_n) {
+            let mut vals = vec![0.0; est_rows.len()];
+            for (ri, &r) in est_rows.iter().enumerate() {
+                let matches_parent = parent_cols
+                    .iter()
+                    .zip(ptup)
+                    .all(|(&pc, &pv)| ds.rows[r][pc].as_number() == Some(pv));
+                if matches_parent && ds.rows[r][b_col].as_number() == Some(bl) {
+                    vals[ri] = 1.0;
+                }
+            }
+            cols.push(vals);
+            let mut parts = vec![format!("{}.{}", fmt_level(bl), b_name)];
+            for (pv, pn) in ptup.iter().zip(parent_names) {
+                parts.push(format!("{}.{}", fmt_level(*pv), pn));
+            }
+            labels.push(parts.join("#"));
+        }
+    }
+    (cols, labels)
+}
+
+fn nested_coding_columns(
+    ds: &Dataset,
+    b_col: usize,
+    parent_cols: &[usize],
+    est_rows: &[usize],
+    b_name: &str,
+    parent_names: &[String],
+) -> (Vec<Vec<f64>>, Vec<String>) {
+    nested_coding_columns_inner(ds, b_col, parent_cols, est_rows, b_name, parent_names, false)
+}
+
+fn nested_all_level_coding_columns(
+    ds: &Dataset,
+    b_col: usize,
+    parent_cols: &[usize],
+    est_rows: &[usize],
+    b_name: &str,
+    parent_names: &[String],
+) -> (Vec<Vec<f64>>, Vec<String>) {
+    nested_coding_columns_inner(ds, b_col, parent_cols, est_rows, b_name, parent_names, true)
 }
 
 fn base_term_variables(token: &str) -> Vec<(String, bool)> {
-    // Returns list of (variable, is_continuous)
     token
         .split('#')
         .map(|part| {
@@ -1248,7 +1635,6 @@ fn base_term_variables(token: &str) -> Vec<(String, bool)> {
             } else if let Some(rest) = p.strip_prefix("i.").or_else(|| p.strip_prefix("I.")) {
                 (rest.to_string(), false)
             } else {
-                // strip factor level prefixes such as 2.var
                 if let Some((_, rest)) = p.split_once('.') {
                     if rest.chars().all(|c| c.is_alphanumeric() || c == '_') && !rest.is_empty() {
                         let pref = p.split('.').next().unwrap_or("").to_ascii_lowercase();
@@ -1265,43 +1651,22 @@ fn base_term_variables(token: &str) -> Vec<(String, bool)> {
 
 fn expand_manova_rhs_tokens(rhs_tokens: &[String]) -> Vec<String> {
     let mut out = Vec::new();
-    fn rec(parts: &[String], cur: Vec<usize>, start: usize, out: &mut Vec<String>, base: &[String]) {
-        let k = base.len();
-        for mask in 0..(1usize << k) {
-            if mask == 0 || (mask & (1 << 0)) == 0 {
-                continue;
-            }
-            // all subsets including first element, in combination order
-            let _ = cur;
-        }
-        let _ = (start, out, parts);
-    }
-    let _ = rec;
     for tok in rhs_tokens {
-        // Abbreviated / nested syntax slash is handled separately.
+        if tok == "/" {
+            out.push(tok.clone());
+            continue;
+        }
         if tok.contains("##") {
             let parts: Vec<String> = tok.split("##").map(|s| s.trim().to_string()).collect();
-            let k = parts.len();
-            for deg in 1..=k {
-                let mut comb = Vec::new();
-                fn gen(start: usize, k: usize, deg: usize, cur: &mut Vec<usize>, combos: &mut Vec<Vec<usize>>) {
-                    if cur.len() == deg {
-                        combos.push(cur.clone());
-                        return;
-                    }
-                    for i in start..k {
-                        cur.push(i);
-                        gen(i + 1, k, deg, cur, combos);
-                        cur.pop();
-                    }
-                }
-                let mut combos = Vec::new();
-                gen(0, k, deg, &mut comb, &mut combos);
-                for c in combos {
-                    let parts_c: Vec<String> = c.iter().map(|&i| parts[i].clone()).collect();
-                    out.push(parts_c.join("#"));
+            let mut terms: Vec<String> = Vec::new();
+            for p in parts {
+                let prev = terms.clone();
+                terms.push(p.clone());
+                for t in prev {
+                    terms.push(format!("{t}#{p}"));
                 }
             }
+            out.extend(terms);
         } else {
             out.push(tok.clone());
         }
@@ -1309,124 +1674,285 @@ fn expand_manova_rhs_tokens(rhs_tokens: &[String]) -> Vec<String> {
     out
 }
 
-fn transform_manova_token(tok: &str) -> String {
-    // Bare variable names are factors in manova; c.var stays continuous.
-    tok.split('#')
-        .map(|part| {
-            let p = part.trim();
-            if p.contains('.') || p.is_empty() {
-                p.to_string()
-            } else {
-                format!("i.{p}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("#")
+struct ManovaRhsParsed {
+    term_names: Vec<String>,
+    term_columns: Vec<Vec<Vec<f64>>>,
+    term_labels: Vec<Vec<String>>,
+    term_over_columns: Vec<Vec<Vec<f64>>>,
+    term_over_labels: Vec<Vec<String>>,
+    term_error_idx: Vec<Option<usize>>,
 }
 
-fn parse_manova_rhs(rest_rhs: &str, ds: &Dataset, est_rows: &[usize]) -> Result<(Vec<String>, Vec<Vec<Vec<f64>>>, Vec<String>), String> {
-    let rhs_tokens: Vec<String> = rest_rhs
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
-    let expanded_terms = expand_manova_rhs_tokens(&rhs_tokens);
-    let mut term_names: Vec<String> = Vec::new();
-    let mut term_columns: Vec<Vec<Vec<f64>>> = Vec::new();
-    for tidx in 0..expanded_terms.len() {
-        let raw = &expanded_terms[tidx];
-        let vars = base_term_variables(&raw);
-        // Build effect-coded columns for this term.
-        let mut factor_col_lists: Vec<Vec<Vec<f64>>> = Vec::new();
-        for (vname, is_cont) in &vars {
-            let col = ds.column_index(vname)?;
-            if *is_cont {
-                factor_col_lists.push(vec![est_rows
-                    .iter()
-                    .map(|&r| ds.rows[r][col].as_number().unwrap_or(f64::NAN))
-                    .collect()]);
+/// Build Cartesian product columns for an interaction child `a#b|parents`.
+fn interaction_child_coding(
+    ds: &Dataset,
+    c_names: &[String],
+    p_cols: &[usize],
+    p_names: &[String],
+    est_rows: &[usize],
+    keep_all: bool,
+) -> Result<(Vec<Vec<f64>>, Vec<String>), String> {
+    let mut parent_tuples: Vec<Vec<f64>> = Vec::new();
+    for &r in est_rows {
+        let mut tup = Vec::with_capacity(p_cols.len());
+        if p_cols.iter().all(|&pc| {
+            if let Some(v) = ds.rows[r][pc].as_number() {
+                tup.push(v);
+                true
             } else {
-                let codes = effect_coding_columns(ds, col, est_rows);
-                if codes.is_empty() {
-                    factor_col_lists.push(vec![vec![0.0; est_rows.len()]]);
-                } else {
-                    factor_col_lists.push(codes);
-                }
+                false
             }
+        }) && !parent_tuples.contains(&tup)
+        {
+            parent_tuples.push(tup);
         }
-        // Products across variables in term.
-        let mut cols: Vec<Vec<f64>> = vec![vec![1.0; est_rows.len()]];
-        for blocks in factor_col_lists {
-            let mut next = Vec::new();
-            for existing in &cols {
-                for b in &blocks {
-                    let prod: Vec<f64> = existing.iter().zip(b.iter()).map(|(&x, &y)| x * y).collect();
-                    next.push(prod);
-                }
-            }
-            cols = next;
-        }
-        // Name the term (as Stata would display).
-        let display_name = vars
+    }
+    let mut cols = Vec::new();
+    let mut lbls = Vec::new();
+    for ptup in &parent_tuples {
+        let sub_rows: Vec<usize> = est_rows
             .iter()
-            .map(|(v, is_c)| if *is_c { format!("c.{v}") } else { v.clone() })
+            .copied()
+            .filter(|&r| {
+                p_cols
+                    .iter()
+                    .zip(ptup)
+                    .all(|(&pc, &pv)| ds.rows[r][pc].as_number() == Some(pv))
+            })
+            .collect();
+        let mut sub_cols: Vec<Vec<f64>> = vec![vec![1.0; est_rows.len()]];
+        let mut sub_lbls: Vec<String> = vec![String::new()];
+        for cn in c_names {
+            let c_col = ds.column_index(cn)?;
+            let (dc, dl) = if keep_all {
+                all_level_coding_columns(ds, c_col, &sub_rows, cn)
+            } else {
+                dummy_coding_columns(ds, c_col, &sub_rows, cn, false)
+            };
+            if dc.is_empty() {
+                sub_cols.clear();
+                sub_lbls.clear();
+                break;
+            }
+            let mut nc = Vec::new();
+            let mut nl = Vec::new();
+            for (ec, el) in sub_cols.iter().zip(&sub_lbls) {
+                for (bc, bl) in dc.iter().zip(&dl) {
+                    let mut prod = vec![0.0; est_rows.len()];
+                    for (si, &sr) in sub_rows.iter().enumerate() {
+                        if let Some(pos) = est_rows.iter().position(|&er| er == sr) {
+                            prod[pos] = ec[pos] * bc[si];
+                        }
+                    }
+                    nc.push(prod);
+                    nl.push(if el.is_empty() {
+                        bl.clone()
+                    } else {
+                        format!("{el}#{bl}")
+                    });
+                }
+            }
+            sub_cols = nc;
+            sub_lbls = nl;
+        }
+        let psuf: String = ptup
+            .iter()
+            .zip(p_names)
+            .map(|(pv, pn)| format!("{}.{}", fmt_level(*pv), pn))
             .collect::<Vec<_>>()
             .join("#");
-        term_names.push(display_name);
-        term_columns.push(cols);
+        for (sc, sl) in sub_cols.into_iter().zip(sub_lbls) {
+            cols.push(sc);
+            lbls.push(if psuf.is_empty() {
+                sl
+            } else {
+                format!("{sl}#{psuf}")
+            });
+        }
     }
-    Ok((term_names, term_columns, expanded_terms))
+    Ok((cols, lbls))
+}
+
+fn cartesian_factor_blocks(
+    factor_blocks: Vec<(Vec<Vec<f64>>, Vec<String>)>,
+    n_rows: usize,
+) -> (Vec<Vec<f64>>, Vec<String>) {
+    let mut cols: Vec<Vec<f64>> = vec![vec![1.0; n_rows]];
+    let mut lbls: Vec<String> = vec![String::new()];
+    for (b_cols, b_lbls) in factor_blocks {
+        let mut next_cols = Vec::new();
+        let mut next_lbls = Vec::new();
+        for (ec, el) in cols.iter().zip(&lbls) {
+            for (bc, bl) in b_cols.iter().zip(&b_lbls) {
+                next_cols.push(ec.iter().zip(bc).map(|(&x, &y)| x * y).collect());
+                next_lbls.push(if el.is_empty() {
+                    bl.clone()
+                } else {
+                    format!("{el}#{bl}")
+                });
+            }
+        }
+        cols = next_cols;
+        lbls = next_lbls;
+    }
+    if lbls.len() == 1 && lbls[0].is_empty() {
+        cols.clear();
+        lbls.clear();
+    }
+    (cols, lbls)
+}
+
+/// Parse MANOVA RHS with Stata error-term `/` separators and `b|a` nesting.
+fn parse_manova_rhs(
+    rest_rhs: &str,
+    ds: &Dataset,
+    est_rows: &[usize],
+    noconstant: bool,
+) -> Result<ManovaRhsParsed, String> {
+    // Tokenize keeping `/` as a standalone separator token.
+    let spaced = rest_rhs.replace('/', " / ");
+    let rhs_tokens: Vec<String> = spaced.split_whitespace().map(|s| s.to_string()).collect();
+    let expanded = expand_manova_rhs_tokens(&rhs_tokens);
+    let mut term_names: Vec<String> = Vec::new();
+    let mut term_columns: Vec<Vec<Vec<f64>>> = Vec::new();
+    let mut term_labels: Vec<Vec<String>> = Vec::new();
+    let mut term_over_columns: Vec<Vec<Vec<f64>>> = Vec::new();
+    let mut term_over_labels: Vec<Vec<String>> = Vec::new();
+    let mut term_error_idx: Vec<Option<usize>> = Vec::new();
+    // Track terms belonging to the current stratum before a `/`.
+    let mut pending_terms: Vec<usize> = Vec::new();
+    let mut expect_error = false;
+    for raw in &expanded {
+        if raw == "/" {
+            expect_error = true;
+            continue;
+        }
+        let tidx = term_names.len();
+        if raw.contains('|') {
+            // Support general nesting `child|p1|p2...` where any segment may be an interaction `a#b`.
+            let seg_vars: Vec<Vec<String>> = raw
+                .split('|')
+                .map(|seg| {
+                    seg.split('#')
+                        .map(|s| {
+                            let st = s.trim();
+                            st.strip_prefix("i.")
+                                .or_else(|| st.strip_prefix("I."))
+                                .unwrap_or(st)
+                                .to_string()
+                        })
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .filter(|v: &Vec<String>| !v.is_empty())
+                .collect();
+            let c_names = &seg_vars[0];
+            let p_names: Vec<String> = seg_vars[1..].iter().flatten().cloned().collect();
+            let mut p_cols = Vec::with_capacity(p_names.len());
+            for pn in &p_names {
+                p_cols.push(ds.column_index(pn)?);
+            }
+            if c_names.len() == 1 {
+                let c_col = ds.column_index(&c_names[0])?;
+                let (cols, lbls) = nested_coding_columns(ds, c_col, &p_cols, est_rows, &c_names[0], &p_names);
+                let (ocols, olbls) = nested_all_level_coding_columns(ds, c_col, &p_cols, est_rows, &c_names[0], &p_names);
+                term_names.push(raw.to_string());
+                term_columns.push(cols);
+                term_labels.push(lbls);
+                term_over_columns.push(ocols);
+                term_over_labels.push(olbls);
+            } else {
+                let (cols, lbls) = interaction_child_coding(ds, c_names, &p_cols, &p_names, est_rows, false)?;
+                let (ocols, olbls) = interaction_child_coding(ds, c_names, &p_cols, &p_names, est_rows, true)?;
+                term_names.push(raw.to_string());
+                term_columns.push(cols);
+                term_labels.push(lbls);
+                term_over_columns.push(ocols);
+                term_over_labels.push(olbls);
+            }
+        } else {
+            let vars = base_term_variables(raw);
+            let mut factor_blocks: Vec<(Vec<Vec<f64>>, Vec<String>)> = Vec::new();
+            let mut over_blocks: Vec<(Vec<Vec<f64>>, Vec<String>)> = Vec::new();
+            for (vname, is_cont) in &vars {
+                let col = ds.column_index(vname)?;
+                if *is_cont {
+                    let v: Vec<f64> = est_rows
+                        .iter()
+                        .map(|&r| ds.rows[r][col].as_number().unwrap_or(f64::NAN))
+                        .collect();
+                    factor_blocks.push((vec![v.clone()], vec![vname.clone()]));
+                    over_blocks.push((vec![v], vec![vname.clone()]));
+                } else {
+                    let (cols, lbls) = dummy_coding_columns(ds, col, est_rows, vname, noconstant);
+                    if !cols.is_empty() {
+                        factor_blocks.push((cols, lbls));
+                    }
+                    let (ocols, olbls) = all_level_coding_columns(ds, col, est_rows, vname);
+                    if !ocols.is_empty() {
+                        over_blocks.push((ocols, olbls));
+                    }
+                }
+            }
+            let (cols, lbls) = cartesian_factor_blocks(factor_blocks, est_rows.len());
+            let (ocols, olbls) = cartesian_factor_blocks(over_blocks, est_rows.len());
+            let display_name = vars
+                .iter()
+                .map(|(v, is_c)| if *is_c { format!("c.{v}") } else { v.clone() })
+                .collect::<Vec<_>>()
+                .join("#");
+            term_names.push(display_name);
+            term_columns.push(cols);
+            term_labels.push(lbls);
+            term_over_columns.push(ocols);
+            term_over_labels.push(olbls);
+        }
+        term_error_idx.push(None);
+        if expect_error {
+            for &pt in &pending_terms {
+                term_error_idx[pt] = Some(tidx);
+            }
+            pending_terms.clear();
+            expect_error = false;
+        }
+        pending_terms.push(tidx);
+    }
+    Ok(ManovaRhsParsed {
+        term_names,
+        term_columns,
+        term_labels,
+        term_over_columns,
+        term_over_labels,
+        term_error_idx,
+    })
 }
 
 pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
     let (main, options) = split_comma(rest);
     let mut noconstant = false;
     let mut quiet_opt = false;
-    let mut _other = false;
     for opt in split_option_tokens(options) {
         let low = opt.to_ascii_lowercase();
         if is_noconstant_opt(&opt) {
             noconstant = true;
         } else if low == "quiet" || low == "que" || low == "quie" || low == "qu" {
             quiet_opt = true;
-        } else if low == "dropemptycells" || low == "drop" {
+        } else if low == "dropemptycells" || low == "drop" || low == "noheader" || low == "notable" || low == "nofvlabel" || low == "vsquish" || low == "baselevels" {
+            // accepted display/option flags
+        } else if parse_paren_option(&opt, &["level", "lev"]).is_some() {
             // accepted
-        } else if low == "noheader" || low == "notable" || low == "nofvlabel" || low == "vsquish" || low == "baselevels" {
-            _other = true;
-        } else if let Some(_inner) = parse_paren_option(&opt, &["level", "lev"]) {
         } else {
             return Err(format!("manova option is not implemented: {opt}"));
         }
     }
-    let _ = (quiet_opt, _other);
-    // Replay? `manova` without args not standard; mvreg is used for replay.
-    let (main_no_w, weight_clause) = split_weight_clause(&main)?;
+    let (main_no_w, weight_clause) = split_weight_clause(main)?;
     if weight_clause.is_some() {
         return Err("weights are not supported with manova yet".to_string());
     }
     let (spec, qualifiers) = split_qualifiers(&main_no_w)?;
-    let mut eq_pos: Option<usize> = None;
-    for (i, ch) in spec.char_indices() {
-        if ch == '=' {
-            eq_pos = Some(i);
-            break;
-        }
-    }
-    let eq_pos = eq_pos.ok_or_else(|| "manova requires 'depvars = terms'")?;
+    let eq_pos = spec.find('=').ok_or("manova requires 'depvars = terms'")?;
     let dep_part = spec[..eq_pos].trim();
-    let mut rhs_part = spec[eq_pos + 1..].trim().to_string();
-    // Handle nested/error terms with `/`: strip nested structure up to trailing comma
-    // (kept simple: replace `/` with spaces for now; nested models are rejected later).
-    if rhs_part.contains('/') || rhs_part.is_empty() {
-        // Trailing `/` error-term syntax: drop a lone trailing `/`.
-        rhs_part = rhs_part.replace('/', " ");
-    }
-    if rhs_part.contains('|') {
-        rhs_part = rhs_part
-            .split_whitespace()
-            .map(|tok| tok.split('|').next().unwrap_or(tok).to_string())
-            .collect::<Vec<_>>()
-            .join(" ");
-    }
+    let rhs_part = spec[eq_pos + 1..].trim().to_string();
     let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
     let dep_cols = expand_varlist_columns(&ds, dep_part)?;
     if dep_cols.is_empty() {
@@ -1434,8 +1960,10 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     }
     let dep_names: Vec<String> = dep_cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
     let mask = interp.selected_mask(&ds, &qualifiers)?;
-    // Collect estimation rows complete across depvars and rhs variables.
+    // Collect estimation rows complete across depvars and all RHS variables.
     let rhs_var_names: Vec<String> = rhs_part
+        .replace(['/', '|'], " ")
+        .replace("##", " ")
         .split_whitespace()
         .flat_map(|t| t.split('#').collect::<Vec<_>>())
         .map(|p| {
@@ -1447,20 +1975,14 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             }
             pp.to_string()
         })
-        .filter(|s| !s.is_empty() && !s.starts_with('(') && !s.starts_with(')') && ds.column_index(s).is_ok())
+        .filter(|s| !s.is_empty() && ds.column_index(s).is_ok())
         .collect();
     let mut est_rows: Vec<usize> = Vec::new();
     for r in 0..ds.row_count() {
         if !mask[r] {
             continue;
         }
-        let mut ok = true;
-        for &c in &dep_cols {
-            if ds.rows[r][c].as_number().is_none() {
-                ok = false;
-                break;
-            }
-        }
+        let mut ok = dep_cols.iter().all(|&c| ds.rows[r][c].as_number().is_some());
         if ok {
             for nm in &rhs_var_names {
                 if let Ok(c) = ds.column_index(nm) {
@@ -1479,27 +2001,52 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     if n == 0 {
         return Err(rc_err(2000, "no observations"));
     }
-    // Parse terms.
-    let (term_names, term_cols_lists, _expanded) = parse_manova_rhs(&rhs_part, &ds, &est_rows)?;
-    // Build full design: [term columns..., intercept?] Stata says last column is ones unless noconstant.
+    let ManovaRhsParsed {
+        term_names,
+        term_columns: term_cols_lists,
+        term_labels: term_param_labels,
+        term_over_columns: term_over_cols_lists,
+        term_over_labels: term_over_param_labels,
+        term_error_idx,
+    } = parse_manova_rhs(&rhs_part, &ds, &est_rows, noconstant)?;
     let mut x_cols: Vec<Vec<f64>> = Vec::new();
+    let mut param_names: Vec<String> = Vec::new();
     let mut term_col_idx: Vec<Vec<usize>> = Vec::new();
-    for cols in &term_cols_lists {
+    for (ti, cols) in term_cols_lists.iter().enumerate() {
         let mut idxs = Vec::new();
-        for col in cols {
+        for (ci, col) in cols.iter().enumerate() {
             idxs.push(x_cols.len());
             x_cols.push(col.clone());
+            param_names.push(term_param_labels[ti][ci].clone());
         }
         term_col_idx.push(idxs);
     }
+    let mut x_over_cols: Vec<Vec<f64>> = Vec::new();
+    let mut over_param_names: Vec<String> = Vec::new();
+    for (ti, cols) in term_over_cols_lists.iter().enumerate() {
+        for (ci, col) in cols.iter().enumerate() {
+            x_over_cols.push(col.clone());
+            over_param_names.push(term_over_param_labels[ti][ci].clone());
+        }
+    }
     if !noconstant {
         x_cols.push(vec![1.0; n]);
+        param_names.push("_cons".to_string());
+        x_over_cols.push(vec![1.0; n]);
+        over_param_names.push("_cons".to_string());
     }
     let p_design = x_cols.len();
     let mut x = zeros(n, p_design);
     for ri in 0..n {
         for cj in 0..p_design {
             x[ri][cj] = x_cols[cj][ri];
+        }
+    }
+    let p_over = x_over_cols.len();
+    let mut x_over = zeros(n, p_over);
+    for ri in 0..n {
+        for cj in 0..p_over {
+            x_over[ri][cj] = x_over_cols[cj][ri];
         }
     }
     let py = dep_names.len();
@@ -1509,23 +2056,23 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             y[ri][j] = ds.rows[r][dep_cols[j]].as_number().unwrap_or(f64::NAN);
         }
     }
-    // Check full rank of X by computing X'X and inverting.
     let xt = transpose(&x);
     let xtx = matmul(&xt, &x);
-    let xtx_inv = inverse(&xtx).unwrap_or_else(|_| eye(p_design));
+    let (xtx_inv, x_rank) = pinv_symmetric(&xtx);
     let xty = matmul(&xt, &y);
     let b = matmul(&xtx_inv, &xty); // p_design x py
+    let xot = transpose(&x_over);
+    let (xpxinv_over, _) = pinv_symmetric(&matmul(&xot, &x_over));
+    let b_over = matmul(&xpxinv_over, &matmul(&xot, &y));
     let yb = matmul(&x, &b);
     let resid = sub(&y, &yb);
     let e = matmul(&transpose(&resid), &resid);
-    let df_r = n.saturating_sub(p_design);
+    let df_r = n.saturating_sub(x_rank);
     if df_r == 0 {
         return Err(rc_err(2001, "insufficient observations"));
     }
-    // Total corrected SSCP (or uncorrected if noconstant).
-    let yty = matmul(&transpose(&y), &y);
     let total_sscp = if noconstant {
-        yty.clone()
+        matmul(&transpose(&y), &y)
     } else {
         let mut means = vec![0.0; py];
         for ri in 0..n {
@@ -1547,109 +2094,58 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         s
     };
     let h_model = sub(&total_sscp, &e);
-    let df_model = p_design - usize::from(!noconstant);
-    // Term hypotheses.
+    let df_model = x_rank.saturating_sub(usize::from(!noconstant));
+    // First compute H_term and df_term for every term.
     let mut h_terms: Vec<Mat> = Vec::new();
-    let mut eigvals_terms: Vec<Vec<f64>> = Vec::new();
-    let mut stats_terms: Vec<Vec<QuartetStat>> = Vec::new();
-    let mut aux_terms: Vec<Vec<f64>> = Vec::new();
-    for (tidx, idxs) in term_col_idx.iter().enumerate() {
+    let mut df_terms: Vec<usize> = Vec::new();
+    for idxs in &term_col_idx {
         if idxs.is_empty() {
             h_terms.push(zeros(py, py));
-            eigvals_terms.push(vec![]);
-            stats_terms.push(vec![]);
-            aux_terms.push(vec![]);
+            df_terms.push(0);
             continue;
         }
-        // C matrix selecting term columns of beta.
-        let df_h = idxs.len();
-        let mut sub_inv = zeros(df_h, df_h);
+        let df_cand = idxs.len();
+        let mut sub_inv = zeros(df_cand, df_cand);
         for (a, &ia) in idxs.iter().enumerate() {
             for (bb, &ib) in idxs.iter().enumerate() {
                 sub_inv[a][bb] = xtx_inv[ia][ib];
             }
         }
-        let inv_sub = inverse(&sub_inv).map_err(|_| rc_err(2000, "singular term hypothesis"))?;
-        let mut cb = zeros(df_h, py);
+        let (inv_sub, rk) = pinv_symmetric(&sub_inv);
+        let mut cb = zeros(df_cand, py);
         for (a, &ia) in idxs.iter().enumerate() {
             for j in 0..py {
                 cb[a][j] = b[ia][j];
             }
         }
         let h = matmul(&transpose(&cb), &matmul(&inv_sub, &cb));
-        let h = if h.len() == py && h.iter().all(|r| r.len() == py) {
-            h
-        } else {
-            // cb is df_h x py; transpose is py x df_h; product py x py
-            h
-        };
-        let (eig, stats) = manova_quartet(&h, &e, py as f64, df_h as f64, df_r as f64);
-        let s = py.min(df_h);
-        let m = ((df_h as f64 - py as f64).abs() - 1.0) / 2.0;
-        let nn = (df_r as f64 - py as f64 - 1.0) / 2.0;
-        let _ = s;
         h_terms.push(h);
+        df_terms.push(rk);
+    }
+    // Now evaluate quartet statistics using each term's designated stratum error term (if any).
+    let mut eigvals_terms: Vec<Vec<f64>> = Vec::new();
+    let mut stats_terms: Vec<Vec<QuartetStat>> = Vec::new();
+    for ti in 0..term_col_idx.len() {
+        let df_h = df_terms[ti];
+        if df_h == 0 {
+            eigvals_terms.push(vec![]);
+            stats_terms.push(vec![]);
+            continue;
+        }
+        let (err_mat, df_e) = if let Some(ei) = term_error_idx[ti] {
+            (&h_terms[ei], df_terms[ei].max(1))
+        } else {
+            (&e, df_r)
+        };
+        let (eig, stats) = manova_quartet(&h_terms[ti], err_mat, py as f64, df_h as f64, df_e as f64);
         eigvals_terms.push(eig);
         stats_terms.push(stats);
-        aux_terms.push(vec![py.min(df_h) as f64, m, nn]);
-        let _ = tidx;
     }
     let (eigvals_model, stats_model) = if df_model > 0 {
         manova_quartet(&h_model, &e, py as f64, df_model as f64, df_r as f64)
     } else {
         (vec![], vec![])
     };
-    // Parameter naming: equations are depvar names; columns follow design with Stata-style
-    // factor dummy names for the mvreg displayer.
-    // Reconstruct Stata dummy-coded column names from terms (base-level indicators).
-    let mut param_names: Vec<String> = Vec::new();
-    for raw in expand_manova_rhs_tokens(&rhs_part.split_whitespace().map(|s| s.to_string()).collect::<Vec<_>>()) {
-        let vars = base_term_variables(&raw);
-        // Build base-level-coded dummy columns names matching Stata.
-        let mut name_combos: Vec<Vec<String>> = vec![Vec::new()];
-        for (vname, is_cont) in &vars {
-            let col = ds.column_index(vname)?;
-            if *is_cont {
-                for nc in name_combos.iter_mut() {
-                    nc.push(format!("c.{vname}"));
-                }
-            } else {
-                let mut levels: Vec<f64> = Vec::new();
-                for &r in &est_rows {
-                    if let Some(v) = ds.rows[r][col].as_number() {
-                        if !levels.iter().any(|&x| x == v) {
-                            levels.push(v);
-                        }
-                    }
-                }
-                levels.sort_by(|a, b| a.total_cmp(b));
-                // Stata omits base level for main effects/interactions as represented by design;
-                // here we include the effect-coded column count names using level labels.
-                let ncols = levels.len().saturating_sub(1).max(1);
-                let mut next = Vec::new();
-                for nc in &name_combos {
-                    for k in 1..=ncols {
-                        let lvl = levels.get(k).copied().unwrap_or(k as f64);
-                        let mut n2 = nc.clone();
-                        n2.push(format!("{}.{}", fmt_level(lvl), vname));
-                        next.push(n2);
-                    }
-                }
-                name_combos = next;
-            }
-        }
-        for nc in name_combos {
-            let joined = nc.join("#");
-            if !param_names.contains(&joined) {
-                param_names.push(joined);
-            }
-        }
-    }
-    if !noconstant {
-        param_names.push("_cons".to_string());
-    }
-    // Align actual B rows with param_names length (should match).
-    // Build V = kron(E/(df_r), xpxinv) with df_r scale for coefficient covariance.
     let sigma = scale(&e, 1.0 / df_r as f64);
     let mut vcov = zeros(p_design * py, p_design * py);
     for ei in 0..py {
@@ -1661,19 +2157,25 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             }
         }
     }
-    // Names with equations for e(b).
-    let mut b_names = Vec::new();
-    let mut b_vals = Vec::new();
+    let mut b_names = Vec::with_capacity(p_design * py);
+    let mut b_vals = Vec::with_capacity(p_design * py);
+    let mut ses_flat = Vec::with_capacity(p_design * py);
+    let mut stripe_eqs = Vec::with_capacity(p_design * py);
+    let mut stripe_names = Vec::with_capacity(p_design * py);
     for j in 0..py {
-        for a in 0..p_design.min(param_names.len()) {
+        for a in 0..p_design {
             b_names.push(format!("{}:{}", dep_names[j], param_names[a]));
             b_vals.push(b[a][j]);
+            ses_flat.push(vcov[j * p_design + a][j * p_design + a].max(0.0).sqrt());
+            stripe_eqs.push(dep_names[j].clone());
+            stripe_names.push(param_names[a].clone());
         }
     }
     let mut e_map = HashMap::new();
     set_str(&mut e_map, "cmd", "manova");
     set_str(&mut e_map, "cmdline", &format!("manova {rest}"));
     set_str(&mut e_map, "depvar", &dep_names.join(" "));
+    set_str(&mut e_map, "eqnames", &dep_names.join(" "));
     set_str(&mut e_map, "indepvars", &term_names.join(" "));
     set_str(&mut e_map, "predict", "manova_p");
     set_str(&mut e_map, "estat_cmd", "mv_estat");
@@ -1683,53 +2185,36 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     set_scalar(&mut e_map, "k_eq", py as f64);
     set_scalar(&mut e_map, "df_m", df_model as f64);
     set_scalar(&mut e_map, "df_r", df_r as f64);
-    set_scalar(&mut e_map, "rank", (p_design * py) as f64);
+    set_scalar(&mut e_map, "rank", (x_rank * py) as f64);
     for (ti, nm) in term_names.iter().enumerate() {
         set_str(&mut e_map, &format!("term_{}", ti + 1), nm);
-        set_scalar(&mut e_map, &format!("df_{}", ti + 1), term_col_idx[ti].len() as f64);
+        set_scalar(&mut e_map, &format!("df_{}", ti + 1), df_terms[ti] as f64);
     }
-    interp.e_results = e_map;
+    interp.e_results = e_map.clone();
     interp.e_matrices.clear();
-    let dep_names_s = dep_names.clone();
     interp.e_matrices.insert("E".to_string(), with_names(to_stata(py, py, &e), &dep_names, &dep_names));
     interp.e_matrices.insert("H_m".to_string(), with_names(to_stata(py, py, &h_model), &dep_names, &dep_names));
-    interp.e_matrices.insert("eigvals_m".to_string(), to_stata(1, eigvals_model.len(), &vec![eigvals_model.clone()]));
-    if !aux_terms.is_empty() && term_col_idx.len() == 1 {
-        let a = &aux_terms[0];
-        let mut aux = zeros(3, 1);
-        aux[0][0] = a[0];
-        aux[1][0] = a[1];
-        aux[2][0] = a[2];
-        interp.e_matrices.insert("aux_m".to_string(), StataMatrix { rows: 3, cols: 1, data: vec![a[0], a[1], a[2]], row_names: vec!["s".into(), "m".into(), "n".into()], row_eqs: vec!["_".into(); 3], col_names: vec!["value".into()], col_eqs: vec!["_".into()] });
-    } else {
-        let df_m_f = py.min(df_model) as f64;
-        let m = ((df_model as f64 - py as f64).abs() - 1.0) / 2.0;
-        let nn = (df_r as f64 - py as f64 - 1.0) / 2.0;
-        interp.e_matrices.insert("aux_m".to_string(), StataMatrix { rows: 3, cols: 1, data: vec![df_m_f, m, nn], row_names: vec!["s".into(), "m".into(), "n".into()], row_eqs: vec!["_".into(); 3], col_names: vec!["value".into()], col_eqs: vec!["_".into()] });
-    }
-    // e(H_1) for the (only/first) term; for multi-term Stata stores e(H_1), etc.
+    interp.e_matrices.insert("eigvals_m".to_string(), to_stata(1, eigvals_model.len(), std::slice::from_ref(&eigvals_model)));
+    let s_m = py.min(df_model).max(1) as f64;
+    let m_m = ((df_model as f64 - py as f64).abs() - 1.0) / 2.0;
+    let n_m = (df_r as f64 - py as f64 - 1.0) / 2.0;
+    interp.e_matrices.insert("aux_m".to_string(), StataMatrix {
+        rows: 3,
+        cols: 1,
+        data: vec![s_m, m_m, n_m],
+        row_names: vec!["s".into(), "m".into(), "n".into()],
+        row_eqs: vec!["_".into(); 3],
+        col_names: vec!["value".into()],
+        col_eqs: vec!["_".into()],
+    });
     for (ti, h) in h_terms.iter().enumerate() {
         interp.e_matrices.insert(format!("H_{}", ti + 1), with_names(to_stata(py, py, h), &dep_names, &dep_names));
-        interp.e_matrices.insert(format!("eigvals_{}", ti + 1), to_stata(1, eigvals_terms[ti].len(), &vec![eigvals_terms[ti].clone()]));
-        let s = py.min(term_col_idx[ti].len()).max(1) as f64;
-        let m = ((term_col_idx[ti].len() as f64 - py as f64).abs() - 1.0) / 2.0;
-        let nn = (df_r as f64 - py as f64 - 1.0) / 2.0;
-        interp.e_matrices.insert(format!("aux_{}", ti + 1), StataMatrix { rows: 3, cols: 1, data: vec![s, m, nn], row_names: vec!["s".into(), "m".into(), "n".into()], row_eqs: vec!["_".into(); 3], col_names: vec!["value".into()], col_eqs: vec!["_".into()] });
-        // stat_i: 4 x ? stats; store as columns stats
+        interp.e_matrices.insert(format!("eigvals_{}", ti + 1), to_stata(1, eigvals_terms[ti].len(), &[eigvals_terms[ti].clone()]));
         let st = &stats_terms[ti];
         if !st.is_empty() {
-            let mut data = Vec::new();
-            for row in 0..4 {
-                data.push(match row {
-                    0 => st[0].stat,
-                    1 => st[1].stat,
-                    2 => st[2].stat,
-                    _ => st[3].stat,
-                });
-                data.push(if row < 3 { st[row].df1 } else { st[3].df1 });
-                data.push(if row < 3 { st[row].df2 } else { st[3].df2 });
-                data.push(st[row].f);
-                data.push(st[row].p);
+            let mut data = Vec::with_capacity(20);
+            for s in st.iter().take(4) {
+                data.extend_from_slice(&[s.stat, s.df1, s.df2, s.f, s.p]);
             }
             let mut sm = StataMatrix::new(4, 5, data);
             sm.row_names = vec!["W".into(), "P".into(), "L".into(), "R".into()];
@@ -1737,86 +2222,92 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
             interp.e_matrices.insert(format!("stat_{}", ti + 1), sm);
         }
     }
-    // e(b), e(B), e(V), e(xpxinv)
-    let mut bmat = StataMatrix::new(1, b_vals.len(), b_vals);
-    bmat.col_names = b_names;
-    bmat.col_eqs = (0..bmat.cols).map(|i| dep_names_s[i / p_design].clone()).collect();
+    let mut bmat = StataMatrix::new(1, b_vals.len(), b_vals.clone());
+    bmat.col_names = stripe_names.clone();
+    bmat.col_eqs = stripe_eqs.clone();
     interp.e_matrices.insert("b".to_string(), bmat);
     let mut b_sm = with_names(to_stata(p_design, py, &b), &param_names, &dep_names);
     b_sm.row_eqs = vec!["_".to_string(); p_design];
     interp.e_matrices.insert("B".to_string(), b_sm);
-    let vnames: Vec<String> = (0..(p_design * py)).map(|i| format!("{}:{}", dep_names[i / p_design], param_names[i % p_design])).collect();
-    interp.e_matrices.insert("V".to_string(), with_names(to_stata(p_design * py, p_design * py, &vcov), &vnames, &vnames));
+    let mut v_sm = to_stata(p_design * py, p_design * py, &vcov);
+    v_sm.row_names = stripe_names.clone();
+    v_sm.col_names = stripe_names;
+    v_sm.row_eqs = stripe_eqs.clone();
+    v_sm.col_eqs = stripe_eqs;
+    interp.e_matrices.insert("V".to_string(), v_sm);
     interp.e_matrices.insert("xpxinv".to_string(), with_names(to_stata(p_design, p_design, &xtx_inv), &param_names, &param_names));
-    // e(b) params for test/lincom: use stored manova fit and hook test/lincom.
-    // Compute per-equation univariate stats for mvreg-style replay.
-    let mut eq_stats: Vec<(String, usize, usize, f64, f64, f64, f64)> = Vec::new();
-    let mut eq_names_all = Vec::new();
-    for j in 0..py {
-        eq_names_all.push(format!("{j}"));
+
+    let mut sample_mask = vec![false; ds.row_count()];
+    for &r in &est_rows {
+        sample_mask[r] = true;
     }
-    // r2/rmse per equation
-    for j in 0..py {
-        let yj: Vec<f64> = (0..n).map(|ri| y[ri][j]).collect();
-        let mean = if n > 0 { yj.iter().sum::<f64>() / n as f64 } else { 0.0 };
-        let tss: f64 = if noconstant {
-            yj.iter().map(|&v| v * v).sum()
-        } else {
-            yj.iter().map(|&v| (v - mean) * (v - mean)).sum()
-        };
-        let rss: f64 = (0..n).map(|ri| resid[ri][j] * resid[ri][j]).sum();
-        let mss = (tss - rss).max(0.0);
-        let r2 = if tss > 0.0 { mss / tss } else { 0.0 };
-        let dfm = df_model.max(1);
-        let f = if rss > 0.0 { (mss / dfm as f64) / (rss / df_r as f64) } else { f64::NAN };
-        let pval = if f.is_finite() { crate::regression::f_sf(f, dfm as f64, df_r as f64) } else { f64::NAN };
-        let rmse = (rss / df_r as f64).sqrt();
-        eq_stats.push((dep_names[j].clone(), n, p_design, rmse, r2, f, pval));
-    }
-    if !quiet && !quiet_opt {
-        print_manova_report(interp, &dep_names, &term_names, df_model, df_r, n, &stats_model, &stats_terms, &term_col_idx, &h_terms, &e_formatter(&e), noconstant, term_col_idx.len());
-    }
-    // Save state for mvreg replay and estat/postestimation.
-    interp.e_sample = Some({
-        let mut sm = vec![false; ds.row_count()];
-        for &r in &est_rows {
-            sm[r] = true;
-        }
-        sm
-    });
-    interp.mv_state.last_manova = Some(ManovaFit {
-        dep_names: dep_names.clone(),
-        term_names: term_names.clone(),
-        term_cols: term_col_idx.clone(),
-        b: b.clone(),
-        b_names: term_names.clone(),
-        param_names: param_names.clone(),
+    interp.e_sample = Some(sample_mask.clone());
+
+    // Populate multi-equation FittedRegression so lincom/test/contrast/margins/estat work natively.
+    interp.last_regression = Some(FittedRegression {
+        kind: ModelKind::Mlogit,
+        depvar_col: dep_cols[0],
+        depvar_name: dep_names.join(" "),
+        term_names: b_names,
+        terms: Vec::new(),
+        coefs: b_vals,
+        ses: ses_flat,
         vcov: vcov.clone(),
-        xpxinv: xtx_inv.clone(),
-        e: e.clone(),
-        h_model: h_model.clone(),
-        h_terms: h_terms.clone(),
+        noconstant: true,
+        sample_mask: sample_mask.clone(),
+        n_obs: n,
+        df_m: df_model,
+        df_r,
+        df_a: None,
+        absvar: None,
+        mss: 0.0,
+        rss: 0.0,
+        r2: 0.0,
+        r2_a: 0.0,
+        rmse: 0.0,
+        f_stat: None,
+        ll: None,
+        ll_0: None,
+        chi2: None,
+        r2_p: None,
+        rank: x_rank * py,
+        vce: VceMode::Ols,
+        n_clust: None,
+        offset_col: None,
+        offset_is_log: false,
+        categories: Vec::new(),
+        base_outcome: None,
+        extra_e: e_map,
+    });
+    if !quiet && !quiet_opt {
+        print_manova_report(interp, &dep_names, &term_names, df_model, df_r, n, &stats_model, &stats_terms, &df_terms, &h_terms, "", noconstant, term_col_idx.len());
+    }
+    interp.mv_state.last_manova = Some(ManovaFit {
+        dep_names,
+        term_names,
+        term_cols: term_col_idx,
+        term_error_idx,
+        b,
+        param_names,
+        vcov,
+        xpxinv: xtx_inv,
+        over_param_names,
+        b_over,
+        xpxinv_over,
+        e,
+        h_model,
+        h_terms,
         eigvals_model,
-        stats_terms: stats_terms.clone(),
-        stats_model: stats_model.clone(),
+        stats_terms,
+        stats_model,
         n_obs: n,
         df_r,
-        df_terms: term_col_idx.iter().map(Vec::len).collect(),
+        df_terms,
         noconstant,
-        sample_mask: {
-            let mut sm = vec![false; ds.row_count()];
-            for &r in &est_rows {
-                sm[r] = true;
-            }
-            sm
-        },
-        x: x.clone(),
-        resid: resid.clone(),
-        y: y.clone(),
-        term_names_all: term_names.clone(),
-        term_labels: (1..=term_names.len()).map(|i| format!("{i}")).collect(),
+        sample_mask,
+        resid,
+        y,
     });
-    let _ = eq_stats;
     Ok(())
 }
 
@@ -1826,10 +2317,6 @@ fn fmt_level(v: f64) -> String {
     } else {
         format!("{}", v)
     }
-}
-
-fn e_formatter(_e: &Mat) -> String {
-    String::new()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1842,7 +2329,7 @@ fn print_manova_report(
     n: usize,
     stats_model: &[QuartetStat],
     stats_terms: &[Vec<QuartetStat>],
-    term_cols: &[Vec<usize>],
+    term_dfs: &[usize],
     _h_terms: &[Mat],
     _e_fmt: &str,
     noconstant: bool,
@@ -1856,7 +2343,7 @@ fn print_manova_report(
     let total_df = if noconstant { n } else { n - 1 };
     if n_terms == 1 {
         let st = &stats_terms[0];
-        let dfh = term_cols[0].len();
+        let dfh = term_dfs[0];
         print_manova_rows(&term_names[0], st, dfh);
         println!();
         println!("                Residual                        {:>3}", df_r);
@@ -1868,7 +2355,7 @@ fn print_manova_report(
             println!();
         }
         for (ti, st) in stats_terms.iter().enumerate() {
-            print_manova_rows(&term_names[ti], st, term_cols[ti].len());
+            print_manova_rows(&term_names[ti], st, term_dfs[ti]);
             println!();
         }
         println!("                Residual                        {:>3}", df_r);
@@ -1909,39 +2396,38 @@ pub(super) fn exec_mvreg_after_manova(interp: &mut Interpreter) -> Result<(), St
     if interp.options.quiet {
         return Ok(());
     }
-    // Use the dummy-coded (base-level) parameterization for display, matching Stata mvreg.
     let p = fit.param_names.len();
-    let py = fit.dep_names.len();
+    let level = interp.level;
+    let tc = crate::regression::t_inv_two_sided(1.0 - level / 100.0, fit.df_r as f64);
+    println!("{:<18} {:>7} {:>7} {:>11} {:>10} {:>11} {:>10}", "Equation", "Obs", "Parms", "RMSE", "\"R-sq\"", "F", "P>F");
     for (j, dep) in fit.dep_names.iter().enumerate() {
-        let mut coefs = Vec::new();
-        let mut ses = Vec::new();
-        for a in 0..p {
-            coefs.push(fit.b[a][j]);
-            ses.push(fit.vcov[j * p + a][j * p + a].max(0.0).sqrt());
-        }
-        // rmse/r2 etc
         let mean: f64 = fit.y.iter().map(|r| r[j]).sum::<f64>() / fit.n_obs as f64;
-        let tss: f64 = fit.y.iter().map(|r| (r[j] - mean).powi(2)).sum();
+        let tss: f64 = if fit.noconstant {
+            fit.y.iter().map(|r| r[j] * r[j]).sum()
+        } else {
+            fit.y.iter().map(|r| (r[j] - mean).powi(2)).sum()
+        };
         let rss: f64 = fit.resid.iter().map(|r| r[j].powi(2)).sum();
-        let dfm = p.saturating_sub(1);
+        let dfm = p.saturating_sub(usize::from(!fit.noconstant));
+        let rmse = (rss / fit.df_r as f64).sqrt();
+        let r2 = if tss > 0.0 { (tss - rss) / tss } else { 0.0 };
         let f = if rss > 0.0 && dfm > 0 { ((tss - rss) / dfm as f64) / (rss / fit.df_r as f64) } else { f64::NAN };
-        println!("Equation               Obs      Parms        RMSE    \"R-sq\"           F      P>F");
-        println!("{:>8} {:>20} {:>6} {:>8} {:>10} {:>9.6} {:>10.6}", dep, "", fit.n_obs, p, (rss / fit.df_r as f64).sqrt(), if tss > 0.0 { (tss - rss) / tss } else { 0.0 }, f);
-        println!();
-        println!("                   Coefficient    Std. err.      t    P>|t|     [95% conf. interval]");
-        println!();
-        println!("{}", dep);
+        let pf = if f.is_finite() { crate::regression::f_sf(f, dfm as f64, fit.df_r as f64) } else { f64::NAN };
+        println!("{:<18} {:>7} {:>7} {:>11.6} {:>10.4} {:>11.4} {:>10.4}", dep, fit.n_obs, p, rmse, r2, f, pf);
+    }
+    println!();
+    println!("{:>16} {:>12} {:>12} {:>7} {:>8}   [{:.0}% conf. interval]", "", "Coefficient", "Std. err.", "t", "P>|t|", level);
+    for (j, dep) in fit.dep_names.iter().enumerate() {
+        println!("{dep}");
         for a in 0..p {
-            let coef = coefs[a];
-            let se = ses[a];
+            let coef = fit.b[a][j];
+            let se = fit.vcov[j * p + a][j * p + a].max(0.0).sqrt();
             let t = if se > 0.0 { coef / se } else { 0.0 };
-            let pv = crate::regression::t_two_sided_p(t.abs(), fit.df_r as f64);
-            let tc = crate::regression::t_inv_two_sided(95.0, fit.df_r as f64);
+            let pv = if se > 0.0 { crate::regression::t_two_sided_p(t.abs(), fit.df_r as f64) } else { f64::NAN };
             println!("{:>16} {:>12} {:>12} {:>7.2} {:>8.3} {:>12} {:>12}", fit.param_names[a], fmt(coef, 6), fmt(se, 6), t, pv, fmt(coef - tc * se, 6), fmt(coef + tc * se, 6));
         }
         println!();
     }
-    let _ = py;
     Ok(())
 }
 
@@ -1949,12 +2435,15 @@ pub(super) fn exec_mvreg_after_manova(interp: &mut Interpreter) -> Result<(), St
 // Procrustes
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ProcrustesFit {
     pub x_names: Vec<String>,
     pub y_names: Vec<String>,
     pub x_means: Vec<f64>,
     pub y_means: Vec<f64>,
+    pub c_vec: Vec<f64>,
+    pub rho: f64,
+    pub noconstant: bool,
     pub x_centered: Mat,
     pub y_centered: Mat,
     pub y_fitted: Mat,
@@ -1990,7 +2479,7 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
             _nofit = true;
         } else if low == "force" || low == "forc" {
             _force = true;
-        } else if low == "orthogonal" || low == "orthogonal" || low == "orth" || low == "obliq" || low == "oblique" || low == "unrestricted" {
+        } else if low == "orthogonal" || low == "orth" || low == "obliq" || low == "oblique" || low == "unrestricted" {
             trans_type = low;
         } else if let Some(inner) = parse_paren_option(&opt, &["trans", "transform", "transforma", "transformation"]) {
             trans_type = inner.trim().to_ascii_lowercase();
@@ -2002,10 +2491,11 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
         }
     }
     // Parse `procrustes (target) (source)`
+    let (spec_part, qualifiers) = split_qualifiers(main)?;
     let mut groups: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut depth = 0i32;
-    for ch in main.chars() {
+    for ch in spec_part.chars() {
         if ch == '(' {
             depth += 1;
             if depth == 1 {
@@ -2028,6 +2518,7 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
         return Err("procrustes requires '(yvarlist) (xvarlist)'".to_string());
     }
     let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
+    let mask = interp.selected_mask(&ds, &qualifiers)?;
     let y_cols = expand_varlist_columns(&ds, &groups[0])?;
     let x_cols = expand_varlist_columns(&ds, &groups[1])?;
     let y_names: Vec<String> = y_cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
@@ -2038,6 +2529,9 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
     let mut xs: Vec<Vec<f64>> = Vec::new();
     let mut used = vec![false; ds.row_count()];
     for r in 0..ds.row_count() {
+        if !mask[r] {
+            continue;
+        }
         let mut ok = true;
         let mut yr = Vec::with_capacity(ny);
         let mut xr = Vec::with_capacity(nx);
@@ -2074,8 +2568,8 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
     let xty = matmul(&transpose(&xc), &yc); // nx x ny
     let xtx = matmul(&transpose(&xc), &xc);
     let ssx: f64 = xc.iter().map(|r| r.iter().map(|v| v * v).sum::<f64>()).sum();
-    let mut rho = 1.0;
-    let mut a_mat: Mat;
+    let mut rho;
+    let a_mat: Mat;
     let trans = if trans_type.starts_with("obl") {
         "oblique"
     } else if trans_type.starts_with("unres") || trans_type.starts_with("unre") {
@@ -2088,9 +2582,8 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
         a_mat = matmul(&inv, &xty);
         rho = 1.0;
     } else if trans == "orthogonal" {
-        // SVD of Xc'Yc = U S V' (nx x ny; requires nx <= ny or square)
+        // SVD of Xc'Yc = U S V' (rank-complete U, V from crate::mv::svd_rect)
         let (u, s, vt) = svd_rect(&xty);
-        // A = U * V' (take first min(nx,ny) columns)
         let k = nx.min(ny);
         let mut uu = zeros(nx, k);
         for i in 0..nx { for j in 0..k { uu[i][j] = u[i][j]; } }
@@ -2100,47 +2593,43 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
         let sum_s: f64 = s.iter().take(k).sum();
         rho = if norho || ssx <= 0.0 { 1.0 } else { sum_s / ssx };
     } else {
-        // Oblique: minimize ||Y - rho X A|| with diag(A'A)=I. Use iterative
-        // approach: start with orthogonal solution, then via regression + column
-        // normalization, alternating until convergence (good approximation).
+        // Oblique: minimize ||Y - rho X A|| subject to diag(A' A) = I (unit-norm columns).
         let (u, s, vt) = svd_rect(&xty);
         let k = nx.min(ny);
         let mut uu = zeros(nx, k);
         for i in 0..nx { for j in 0..k { uu[i][j] = u[i][j]; } }
         let mut vvt = zeros(k, ny);
         for i in 0..k { for j in 0..ny { vvt[i][j] = vt[i][j]; } }
-        let a0 = matmul(&uu, &vvt);
+        let mut a = matmul(&uu, &vvt);
         let sum_s: f64 = s.iter().take(k).sum();
         rho = if norho || ssx <= 0.0 { 1.0 } else { sum_s / ssx };
-        // Normalize columns of A0 (source dimension rows, target columns? constraint diag(A A')=1 => rows)
-        let mut a = a0;
+        let inv = inverse(&xtx).map_err(|_| rc_err(2000, "singular source covariance"))?;
         for _ in 0..200 {
-            // Fix rho and update A = (X'X)^-1 X'Y / rho, then normalize rows of A
-            let target = scale(&xty, 1.0 / rho);
-            let inv = inverse(&xtx).map_err(|_| rc_err(2000, "singular source covariance"))?;
+            let target = scale(&xty, 1.0 / rho.max(1e-12));
             let mut cand = matmul(&inv, &target);
-            for i in 0..nx {
-                let norm: f64 = (0..ny).map(|j| cand[i][j] * cand[i][j]).sum::<f64>().sqrt();
+            // Enforce diag(A' A) = I (normalize each column j to unit norm)
+            for j in 0..ny {
+                let norm: f64 = (0..nx).map(|i| cand[i][j] * cand[i][j]).sum::<f64>().sqrt();
                 if norm > 1e-12 {
-                    for j in 0..ny { cand[i][j] /= norm; }
+                    for i in 0..nx { cand[i][j] /= norm; }
                 }
             }
-            let mut diff = 0.0;
-            for i in 0..nx {
-                for j in 0..ny {
-                    diff += (cand[i][j] - a[i][j]).powi(2);
-                }
-            }
+            let diff: f64 = (0..nx).flat_map(|i| (0..ny).map(move |j| (i, j)))
+                .map(|(i, j)| (cand[i][j] - a[i][j]).powi(2)).sum();
             a = cand;
-            let xa = matmul(&xc, &a);
-            let ssxa: f64 = xa.iter().map(|r| r.iter().map(|v| v * v).sum::<f64>()).sum();
-            let mut tr = 0.0;
-            for i in 0..nx {
-                for j in 0..ny {
-                    tr += a[i][j] * xty[i][j];
+            let new_rho = if norho {
+                1.0
+            } else {
+                let xa = matmul(&xc, &a);
+                let ssxa: f64 = xa.iter().map(|r| r.iter().map(|v| v * v).sum::<f64>()).sum();
+                let mut tr = 0.0;
+                for i in 0..nx {
+                    for j in 0..ny {
+                        tr += a[i][j] * xty[i][j];
+                    }
                 }
-            }
-            let new_rho = if ssxa > 0.0 { tr / ssxa } else { 1.0 };
+                if ssxa > 0.0 { tr / ssxa } else { 1.0 }
+            };
             if (new_rho - rho).abs() < 1e-12 && diff < 1e-16 {
                 rho = new_rho;
                 break;
@@ -2148,7 +2637,6 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
             rho = new_rho;
         }
         a_mat = a;
-        if norho { rho = 1.0; }
     }
     // Translation c = ym - rho * xm * A
     let mut c_vec = vec![0.0; ny];
@@ -2165,8 +2653,6 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
     for ri in 0..n {
         let mut ybar = ys[ri].clone();
         for j in 0..ny {
-            let m = if noconstant { ym[j] } else { ym[j] };
-            let _ = m;
             ybar[j] = ys[ri][j] - ym[j];
         }
         for j in 0..ny {
@@ -2183,20 +2669,14 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
     }
     let ss_tot: f64 = ss_vec.iter().sum();
     let p_stat = if ss_tot > 0.0 { sse / ss_tot } else { 0.0 };
-    let df_m: usize = match trans {
-        "orthogonal" => nx * 71 / 142 + (if norho { 0 } else { 1 }) + (if noconstant { 0 } else { ny }),
-        "oblique" => nx * (nx - 1) + (if norho { 0 } else { 1 }) + (if noconstant { 0 } else { ny }),
-        _ => nx * ny + (if noconstant { 0 } else { ny }),
+    // Stata 19 [MV] procrustes: df_m = ny*nx + (noconstant?0:ny) + (norho?0:1) - k_restr
+    let k_restr: usize = match trans {
+        "orthogonal" => nx * nx.saturating_sub(1) / 2,
+        "oblique" => ny,
+        _ => 1,
     };
-    let df_m = if nx == ny {
-        match trans {
-            "orthogonal" => nx * (nx - 1) / 2 + (if norho { 0 } else { 1 }) + (if noconstant { 0 } else { ny }),
-            "oblique" => nx * (nx - 1) + (if norho { 0 } else { 1 }) + (if noconstant { 0 } else { ny }),
-            _ => nx * ny + (if noconstant { 0 } else { ny }),
-        }
-    } else {
-        df_m
-    };
+    let df_m: usize = (nx * ny + (if noconstant { 0 } else { ny }) + (if norho || trans == "unrestricted" { 0 } else { 1 }))
+        .saturating_sub(k_restr);
     let df_r = (n * ny).saturating_sub(df_m);
     let rmse = if df_r > 0 { (sse / df_r as f64).sqrt() } else { (sse / (n * ny) as f64).sqrt() };
     let urmse = (sse / (n * ny) as f64).sqrt();
@@ -2234,7 +2714,7 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
     set_str(&mut e_map, "ylist", &y_names.join(" "));
     set_str(&mut e_map, "xlist", &x_names.join(" "));
     set_str(&mut e_map, "transform", trans);
-    set_str(&mut e_map, "uniqueA", if nx == ny { "1" } else { "0" });
+    set_scalar(&mut e_map, "uniqueA", if nx == ny { 1.0 } else { 0.0 });
     set_scalar(&mut e_map, "N", n as f64);
     set_scalar(&mut e_map, "rho", rho);
     set_scalar(&mut e_map, "P", p_stat);
@@ -2247,7 +2727,7 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
     set_scalar(&mut e_map, "ny", ny as f64);
     interp.e_results = e_map;
     interp.e_matrices.clear();
-    let mut c_sm = to_stata(1, ny, &vec![c_vec.clone()]);
+    let mut c_sm = to_stata(1, ny, std::slice::from_ref(&c_vec));
     c_sm.row_names = vec!["_cons".to_string()];
     c_sm.col_names = y_names.clone();
     interp.e_matrices.insert("c".to_string(), c_sm);
@@ -2265,6 +2745,9 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
         y_names: y_names.clone(),
         x_means: xm.clone(),
         y_means: ym.clone(),
+        c_vec: c_vec.clone(),
+        rho,
+        noconstant,
         x_centered: xc.clone(),
         y_centered: yc.clone(),
         y_fitted: yhat.clone(),
@@ -2314,42 +2797,6 @@ pub(super) fn exec_procrustes_cmd(interp: &mut Interpreter, rest: &str, quiet: b
     Ok(())
 }
 
-fn svd_rect(a: &Mat) -> (Mat, Vec<f64>, Mat) {
-    // Small (2x2/rectangular) SVD via eigen-decomposition of A'A or AA'.
-    let rows = a.len();
-    let cols = a.first().map_or(0, Vec::len);
-    if rows == 0 || cols == 0 {
-        return (eye(rows), vec![], eye(cols));
-    }
-    if rows >= cols {
-        let at = transpose(a);
-        let ata = matmul(&at, a);
-        let (evals, v) = eigen_symmetric(&ata);
-        let s: Vec<f64> = evals.iter().map(|&x| x.max(0.0).sqrt()).collect();
-        let av = matmul(a, &v);
-        let mut u = zeros(rows, cols);
-        for j in 0..cols {
-            if s[j] > 1e-12 {
-                for i in 0..rows { u[i][j] = av[i][j] / s[j]; }
-            }
-        }
-        let vt = transpose(&v);
-        (u, s, vt)
-    } else {
-        let aat = matmul(a, &transpose(a));
-        let (evals, u) = eigen_symmetric(&aat);
-        let s: Vec<f64> = evals.iter().map(|&x| x.max(0.0).sqrt()).collect();
-        let atu = matmul(&transpose(a), &u);
-        let mut vt = zeros(rows, cols);
-        for i in 0..rows {
-            if s[i] > 1e-12 {
-                for j in 0..cols { vt[i][j] = atu[j][i] / s[i]; }
-            }
-        }
-        (u, s, vt)
-    }
-}
-
 pub(super) fn exec_predict_procrustes(interp: &mut Interpreter, rest: &str) -> Result<(), String> {
     let fit = interp
         .mv_state
@@ -2358,24 +2805,50 @@ pub(super) fn exec_predict_procrustes(interp: &mut Interpreter, rest: &str) -> R
         .ok_or_else(|| rc_err(301, "last estimates not found"))?;
     let (main, options) = split_comma(rest);
     let (spec, qualifiers) = split_qualifiers(main)?;
-    let newvars = split_names(&spec);
-    let mut q_only = false;
-    for opt in split_option_tokens(options) {
-        let low = opt.to_ascii_lowercase();
-        if low == "q" || low == "qscore" || low == "residual" || low == "residuals" {
-            q_only = true;
+    let mut raw_vars = split_names(&spec);
+    while !raw_vars.is_empty() {
+        let low = raw_vars[0].to_ascii_lowercase();
+        if matches!(low.as_str(), "double" | "float" | "byte" | "int" | "long") {
+            raw_vars.remove(0);
+        } else {
+            break;
         }
     }
+    if raw_vars.is_empty() {
+        return Err(rc_err(198, "predict requires new variable name(s)"));
+    }
+    let mut mode = "fitted";
+    for opt in split_option_tokens(options) {
+        let low = opt.to_ascii_lowercase();
+        if low == "q" || low == "qscore" {
+            mode = "q";
+        } else if low == "residual" || low == "residuals" || low == "res" {
+            mode = "residuals";
+        } else if low == "fitted" || low == "fit" {
+            mode = "fitted";
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
+        }
+    }
+    let ny = fit.y_names.len();
+    let nx = fit.x_names.len();
+    let newvars: Vec<String> = if raw_vars.len() == 1 && raw_vars[0].ends_with('*') {
+        let prefix = raw_vars[0].trim_end_matches('*');
+        let lim = if mode == "q" { 1 } else { ny };
+        (1..=lim).map(|k| format!("{prefix}{k}")).collect()
+    } else {
+        raw_vars
+    };
     let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
     let mask = interp.selected_mask(&ds, &qualifiers)?;
     let x_cols: Vec<usize> = fit.x_names.iter().map(|n| ds.column_index(n)).collect::<Result<_, _>>()?;
-    let ny = fit.y_names.len();
-    let nx = fit.x_names.len();
-    let mut cols: Vec<Vec<Cell>> = if q_only {
-        vec![vec![Cell::Missing; ds.row_count()]]
+    let y_cols: Option<Vec<usize>> = if mode == "fitted" {
+        None
     } else {
-        vec![vec![Cell::Missing; ds.row_count()]; ny]
+        Some(fit.y_names.iter().map(|n| ds.column_index(n)).collect::<Result<_, _>>()?)
     };
+    let n_out = if mode == "q" { 1 } else { newvars.len().min(ny) };
+    let mut cols: Vec<Vec<Cell>> = vec![vec![Cell::Missing; ds.row_count()]; n_out];
     for r in 0..ds.row_count() {
         if !mask[r] {
             continue;
@@ -2389,34 +2862,46 @@ pub(super) fn exec_predict_procrustes(interp: &mut Interpreter, rest: &str) -> R
             }
         }
         if !ok { continue; }
-        if q_only {
-            let mut q = 0.0;
-            for j in 0..ny {
-                let mut xa = 0.0;
-                for i in 0..nx { xa += xr[i] * fit.t[i][j]; }
-                let fitv = fit.y_means[j] + (if fit.norho { 1.0 } else { 1.0 }) * xa;
-                // Stored residual q is computed against the source fit; use stored y_fitted if available.
-                let _ = fitv;
-                let fy = fit.y_fitted.get(r).and_then(|row| row.get(j)).copied().unwrap_or(fitv);
-                q += (fit.y_fitted.get(r).and_then(|row| row.get(j)).map(|_| 0.0).unwrap_or(0.0) + (fy - fy)).powi(2);
-                let _ = q;
+        let mut yhat_r = vec![0.0; ny];
+        for j in 0..ny {
+            let xa: f64 = (0..nx).map(|i| xr[i] * fit.t[i][j]).sum();
+            yhat_r[j] = if fit.noconstant {
+                fit.rho * xa
+            } else {
+                fit.c_vec[j] + fit.rho * xa
+            };
+        }
+        match mode {
+            "fitted" => {
+                for j in 0..n_out {
+                    cols[j][r] = Cell::Number(yhat_r[j]);
+                }
             }
-            cols[0][r] = Cell::Number(fit.q.get(r).copied().unwrap_or(q));
-        } else {
-            for j in 0..ny {
-                cols[j][r] = Cell::Number(fit.y_fitted.get(r).and_then(|row| row.get(j)).copied().unwrap_or(f64::NAN));
+            "residuals" | "q" => {
+                let yc = y_cols.as_ref().unwrap();
+                let mut yr = Vec::with_capacity(ny);
+                let mut yok = true;
+                for &c in yc {
+                    match ds.rows[r][c].as_number() {
+                        Some(v) => yr.push(v),
+                        None => { yok = false; break; }
+                    }
+                }
+                if !yok { continue; }
+                if mode == "q" {
+                    let q_val: f64 = (0..ny).map(|j| (yr[j] - yhat_r[j]).powi(2)).sum();
+                    cols[0][r] = Cell::Number(q_val);
+                } else {
+                    for j in 0..n_out {
+                        cols[j][r] = Cell::Number(yr[j] - yhat_r[j]);
+                    }
+                }
             }
+            _ => {}
         }
     }
-    let ds = interp.dataset.as_mut().ok_or_else(|| "no data in memory".to_string())?;
-    if q_only {
-        if let Some(nv) = newvars.first() {
-            ds.add_variable(nv.clone(), VariableType::Float, cols[0].clone())?;
-        }
-    } else {
-        for (k, nv) in newvars.iter().enumerate().take(ny) {
-            ds.add_variable(nv.clone(), VariableType::Float, cols[k].clone())?;
-        }
+    for (k, vals) in cols.into_iter().enumerate() {
+        put_variable(interp, &newvars[k], VariableType::Float, vals)?;
     }
     Ok(())
 }
@@ -2433,7 +2918,7 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
     let (lhs, rhs) = rest
         .split_once('=')
         .ok_or_else(|| rc_err(198, "matrix dissimilarity requires 'name = varlist'"))?;
-    let name = lhs.trim().split_whitespace().last().unwrap_or("").to_string();
+    let name = lhs.split_whitespace().last().unwrap_or("").to_string();
     if name.is_empty() {
         return Err(rc_err(198, "matrix dissimilarity requires a matrix name"));
     }
@@ -2451,7 +2936,7 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
             if v.starts_with("oneminus") || v == "onem" {
                 oneminus = true;
             }
-        } else if low == "variables" || low == "variables" || low.starts_with("vari") {
+        } else if low == "variables" || low.starts_with("vari") {
             variables_opt = true;
         } else if low == "allbinary" || low == "allbin" {
             allbinary = true;
@@ -2473,40 +2958,24 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
             measure = "jaccard".to_string();
         } else if low == "cosine" || low == "cos" {
             measure = "cosine".to_string();
-        } else if low == " dissimilarity" {
         } else if low == "similarity" || low == "sim" {
             oneminus = false;
         } else {
             return Err(format!("matrix dissimilarity option is not implemented: {opt}"));
         }
     }
-    let _ = (variables_opt, allbinary, propcompare);
+    let _ = (allbinary, propcompare);
     let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
     let mask = interp.selected_mask(&ds, &qualifiers)?;
     let selected_rows: Vec<usize> = mask.iter().enumerate().filter_map(|(i, &b)| if b { Some(i) } else { None }).collect();
-    let names: Vec<String>;
-    let mut rows: Vec<Vec<f64>> = Vec::new();
-    if var_part.trim().is_empty() {
-        // Variables mode: observations become items and variables become dimensions; rows are dataset rows.
-        let cols: Vec<usize> = (0..ds.variables.len()).collect();
-        names = selected_rows.iter().map(|&r| format!("{}", r + 1)).collect();
-        for &r in &selected_rows {
-            let mut row = Vec::new();
-            let mut ok = true;
-            for &c in &cols {
-                match ds.rows[r][c].as_number() {
-                    Some(v) => row.push(v),
-                    None => { ok = false; break; }
-                }
-            }
-            if ok { rows.push(row); }
-        }
-        // In variables mode Stata produces distance matrix over variables, not rows; handle below separately.
-        if !var_part.trim().is_empty() {
-            return Ok(());
-        }
-        // Treat each variable as an item: build columns with observations as elements.
+    let cols: Vec<usize> = if var_part.trim().is_empty() {
+        (0..ds.variables.len()).collect()
+    } else {
+        expand_varlist_columns(&ds, &var_part)?
+    };
+    if variables_opt {
         let mut var_rows: Vec<Vec<f64>> = Vec::new();
+        let mut var_names: Vec<String> = Vec::new();
         for &c in &cols {
             let mut row = Vec::new();
             let mut ok = true;
@@ -2516,16 +2985,18 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
                     None => { ok = false; break; }
                 }
             }
-            if ok { var_rows.push(row); }
+            if ok {
+                var_rows.push(row);
+                var_names.push(ds.variables[c].name.clone());
+            }
         }
-        let var_names: Vec<String> = ds.variables.iter().map(|v| v.name.clone()).collect();
         let d = compute_dissimilarity(&var_rows, &measure, oneminus);
         let k = var_rows.len();
         interp.matrices.insert(name, with_names(to_stata(k, k, &d), &var_names, &var_names));
         return Ok(());
     }
-    let cols = expand_varlist_columns(&ds, &var_part)?;
-    names = cols.iter().map(|&c| ds.variables[c].name.clone()).collect();
+    let mut rows: Vec<Vec<f64>> = Vec::new();
+    let mut row_names: Vec<String> = Vec::new();
     for &r in &selected_rows {
         let mut row = Vec::new();
         let mut ok = true;
@@ -2535,13 +3006,14 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
                 None => { ok = false; break; }
             }
         }
-        if ok { rows.push(row); }
+        if ok {
+            rows.push(row);
+            row_names.push(format!("obs{}", r + 1));
+        }
     }
     let d = compute_dissimilarity(&rows, &measure, oneminus);
     let k = rows.len();
-    let row_names: Vec<String> = (1..=k).map(|i| i.to_string()).collect();
     interp.matrices.insert(name, with_names(to_stata(k, k, &d), &row_names, &row_names));
-    let _ = names;
     Ok(())
 }
 
@@ -2549,6 +3021,18 @@ fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool) -> Ma
     let n = rows.len();
     let p = rows.first().map_or(0, Vec::len);
     let mut d = zeros(n, n);
+    // Precompute column ranges once for Gower (O(n*p) instead of O(n^3*p)).
+    let ranges: Vec<f64> = if measure == "gower" {
+        (0..p)
+            .map(|k| {
+                let mx = rows.iter().map(|r| r[k]).fold(f64::NEG_INFINITY, f64::max);
+                let mn = rows.iter().map(|r| r[k]).fold(f64::INFINITY, f64::min);
+                mx - mn
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     for i in 0..n {
         for j in 0..i {
             let val = match measure {
@@ -2562,34 +3046,39 @@ fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool) -> Ma
                     }
                     s
                 }
-                "matching" | "jaccard" => {
-                    let mut num: f64 = 0.0;
-                    let mut den: f64 = 0.0;
+                "jaccard" => {
+                    let mut both = 0.0;
+                    let mut either = 0.0;
                     for k in 0..p {
                         let a = rows[i][k] != 0.0;
                         let b = rows[j][k] != 0.0;
-                        if measure == "jaccard" {
-                            if a && b { num += 1.0; }
-                            if a || b { den += 1.0; }
-                        } else {
-                            if a != b { num += 1.0; }
-                            den += 1.0;
-                        }
+                        if a && b { both += 1.0; }
+                        if a || b { either += 1.0; }
                     }
-                    let sim = if den > 0.0 { 1.0 - num / den } else { 0.0 };
-                    if oneminus { 1.0 - sim } else { num / den.max(1.0) }
+                    let sim = if either > 0.0 { both / either } else { 0.0 };
+                    if oneminus { 1.0 - sim } else { sim }
+                }
+                "matching" => {
+                    let mut matches = 0.0;
+                    for k in 0..p {
+                        let a = rows[i][k] != 0.0;
+                        let b = rows[j][k] != 0.0;
+                        if a == b { matches += 1.0; }
+                    }
+                    let sim = if p > 0 { matches / p as f64 } else { 0.0 };
+                    if oneminus { 1.0 - sim } else { sim }
                 }
                 "gower" => {
                     let mut s = 0.0;
+                    let mut cnt = 0.0;
                     for k in 0..p {
-                        let max = rows.iter().map(|r| r[k]).fold(f64::NEG_INFINITY, f64::max);
-                        let min = rows.iter().map(|r| r[k]).fold(f64::INFINITY, f64::min);
-                        let range = max - min;
+                        let range = ranges[k];
                         if range > 0.0 {
                             s += (rows[i][k] - rows[j][k]).abs() / range;
+                            cnt += 1.0;
                         }
                     }
-                    s / p.max(1) as f64
+                    if cnt > 0.0 { s / cnt } else { 0.0 }
                 }
                 "l1" => (0..p).map(|k| (rows[i][k] - rows[j][k]).abs()).sum(),
                 "correlation" => {
@@ -2657,65 +3146,292 @@ pub(super) fn exec_predict_mv(interp: &mut Interpreter, cmd: &str, rest: &str) -
 }
 
 pub(super) fn exec_manovatest(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
+    let fit = interp
+        .mv_state
+        .last_manova
+        .clone()
+        .ok_or_else(|| rc_err(301, "last estimates not found"))?;
     let (main, options) = split_comma(rest.trim());
-    let _ = main;
     let mut showorder = false;
-    let mut test_mats: Vec<String> = Vec::new();
+    let mut test_mat_name: Option<String> = None;
+    let mut ytrans_name: Option<String> = None;
     for opt in split_option_tokens(options) {
         let low = opt.to_ascii_lowercase();
         if low.starts_with("showorder") || low.starts_with("sho") {
             showorder = true;
         } else if let Some(inner) = parse_paren_option(&opt, &["test", "tes"]) {
-            let nm = strip_quotes(inner.trim()).to_string();
-            test_mats.push(nm);
-        } else if let Some(_inner) = parse_paren_option(&opt, &["ytransform", "ytrans", "ytr", "y"]) {
-            // accepted
-        } else if let Some(_inner) = parse_paren_option(&opt, &["x", "x2", "x3"]) {
-            // accepted
-        } else if low == "showorder" || low == "show" {
-            showorder = true;
-        }
-    }
-    for nm in &test_mats {
-        let _ = parse_matrix_arg(interp, nm)?;
-    }
-    if !quiet {
-        if showorder {
-            println!("Order of terms");
+            test_mat_name = Some(strip_quotes(inner.trim()).to_string());
+        } else if let Some(inner) = parse_paren_option(&opt, &["ytransform", "ytrans", "ytr"]) {
+            ytrans_name = Some(strip_quotes(inner.trim()).to_string());
         } else {
-            println!("Test of multivariate effects");
+            return Err(rc_err(198, format!("option {opt} not allowed in manovatest")));
         }
     }
-    interp.r_results.insert("F".to_string(), Cell::Number(0.0));
-    interp.r_results.insert("df".to_string(), Cell::Number(0.0));
-    interp.r_results.insert("p".to_string(), Cell::Number(1.0));
+    if showorder {
+        if !quiet {
+            println!("Order of columns in the design matrix");
+            for (i, nm) in fit.over_param_names.iter().enumerate() {
+                println!("  {:>3}: {nm}", i + 1);
+            }
+        }
+        return Ok(());
+    }
+    let p_design = fit.param_names.len();
+    let p_over = fit.over_param_names.len();
+    let py = fit.dep_names.len();
+    let ytrans = if let Some(ref yname) = ytrans_name {
+        let a = parse_matrix_arg(interp, yname)?;
+        if a.is_empty() || a[0].len() != py {
+            return Err(rc_err(503, format!("ytransform({yname}) must have {py} columns")));
+        }
+        a
+    } else {
+        eye(py)
+    };
+    let (label, h_raw, e_raw, df_h, df_e) = if let Some(ref tname) = test_mat_name {
+        let c = parse_matrix_arg(interp, tname)?;
+        if c.is_empty() {
+            return Err(rc_err(503, format!("test({tname}) must have {p_over} columns")));
+        }
+        let (b_use, xpx_use) = if c[0].len() == p_over {
+            (&fit.b_over, &fit.xpxinv_over)
+        } else if c[0].len() == p_design {
+            (&fit.b, &fit.xpxinv)
+        } else {
+            return Err(rc_err(503, format!("test({tname}) must have {p_over} columns")));
+        };
+        let cb = matmul(&c, b_use);
+        let cxct = matmul(&matmul(&c, xpx_use), &transpose(&c));
+        let (cxct_inv, rk) = pinv_symmetric(&cxct);
+        if rk == 0 {
+            return Err(rc_err(498, "test matrix has rank 0"));
+        }
+        let h = matmul(&transpose(&cb), &matmul(&cxct_inv, &cb));
+        (format!("test({tname})"), h, fit.e.clone(), rk, fit.df_r)
+    } else {
+        let (term_part, err_part) = if let Some((l, r)) = main.split_once('/') {
+            (l.trim(), Some(r.trim()))
+        } else {
+            (main.trim(), None)
+        };
+        let mut h_cols: Vec<usize> = Vec::new();
+        let mut h_names: Vec<String> = Vec::new();
+        for tok in term_part.split_whitespace() {
+            let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
+                .ok_or_else(|| rc_err(111, format!("term {tok} not found in last manova")))?;
+            h_cols.extend(&fit.term_cols[tidx]);
+            h_names.push(fit.term_names[tidx].clone());
+        }
+        if h_cols.is_empty() {
+            return Err(rc_err(198, "manovatest requires term(s), test(), or showorder"));
+        }
+        let mut sub_inv = zeros(h_cols.len(), h_cols.len());
+        for (a, &ia) in h_cols.iter().enumerate() {
+            for (bb, &ib) in h_cols.iter().enumerate() {
+                sub_inv[a][bb] = fit.xpxinv[ia][ib];
+            }
+        }
+        let (inv_sub, df_h) = pinv_symmetric(&sub_inv);
+        let mut cb = zeros(h_cols.len(), py);
+        for (a, &ia) in h_cols.iter().enumerate() {
+            for j in 0..py {
+                cb[a][j] = fit.b[ia][j];
+            }
+        }
+        let h = matmul(&transpose(&cb), &matmul(&inv_sub, &cb));
+        let (e_mat, df_e) = if let Some(ep) = err_part.filter(|s| !s.is_empty()) {
+            let mut e_cols: Vec<usize> = Vec::new();
+            for tok in ep.split_whitespace() {
+                let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
+                    .ok_or_else(|| rc_err(111, format!("error term {tok} not found in last manova")))?;
+                e_cols.extend(&fit.term_cols[tidx]);
+            }
+            let mut sub_e = zeros(e_cols.len(), e_cols.len());
+            for (a, &ia) in e_cols.iter().enumerate() {
+                for (bb, &ib) in e_cols.iter().enumerate() {
+                    sub_e[a][bb] = fit.xpxinv[ia][ib];
+                }
+            }
+            let (inv_e, rk_e) = pinv_symmetric(&sub_e);
+            let mut eb = zeros(e_cols.len(), py);
+            for (a, &ia) in e_cols.iter().enumerate() {
+                for j in 0..py {
+                    eb[a][j] = fit.b[ia][j];
+                }
+            }
+            (matmul(&transpose(&eb), &matmul(&inv_e, &eb)), rk_e.max(1))
+        } else {
+            (fit.e.clone(), fit.df_r)
+        };
+        (h_names.join(" "), h, e_mat, df_h, df_e)
+    };
+    let h_star = matmul(&matmul(&ytrans, &h_raw), &transpose(&ytrans));
+    let e_star = matmul(&matmul(&ytrans, &e_raw), &transpose(&ytrans));
+    let p_star = ytrans.len();
+    let (eigvals, stats) = manova_quartet(&h_star, &e_star, p_star as f64, df_h as f64, df_e as f64);
+    if !quiet {
+        println!("{:>36} W = Wilks' lambda      L = Lawley-Hotelling trace", "");
+        println!("{:>36} P = Pillai's trace     R = Roy's largest root", "");
+        println!("               Source       Statistic         df   F(df1,     df2) =     F   Prob>F");
+        println!();
+        print_manova_rows(&label, &stats, df_h);
+        println!("                Residual                        {:>3}", df_e);
+        println!("                                  e = exact, a = approximate, u = upper bound on F");
+    }
+    interp.r_results.clear();
+    interp.r_matrices.clear();
+    interp.r_results.insert("df".to_string(), Cell::Number(df_h as f64));
+    interp.r_results.insert("df_r".to_string(), Cell::Number(df_e as f64));
+    if let Some(w) = stats.first() {
+        interp.r_results.insert("F".to_string(), Cell::Number(w.f));
+        interp.r_results.insert("p".to_string(), Cell::Number(w.p));
+    }
+    let mut stat_data = Vec::with_capacity(20);
+    for s in stats.iter().take(4) {
+        stat_data.extend_from_slice(&[s.stat, s.df1, s.df2, s.f, s.p]);
+    }
+    let mut sm = StataMatrix::new(4, 5, stat_data);
+    sm.row_names = vec!["W".into(), "P".into(), "L".into(), "R".into()];
+    sm.col_names = vec!["stat".into(), "df1".into(), "df2".into(), "F".into(), "p".into()];
+    interp.r_matrices.insert("stat".to_string(), sm);
+    interp.r_matrices.insert("H".to_string(), to_stata(p_star, p_star, &h_star));
+    interp.r_matrices.insert("E".to_string(), to_stata(p_star, p_star, &e_star));
+    interp.r_matrices.insert("eigvals".to_string(), to_stata(1, eigvals.len(), &[eigvals]));
     Ok(())
 }
 
+fn resolve_manova_eq(fit: &ManovaFit, spec: &str) -> Result<usize, String> {
+    let s = spec.trim();
+    if let Some(num) = s.strip_prefix('#') {
+        let idx = num.parse::<usize>().map_err(|_| rc_err(303, format!("equation {s} not found")))?;
+        if idx >= 1 && idx <= fit.dep_names.len() {
+            return Ok(idx - 1);
+        }
+        return Err(rc_err(303, format!("equation {s} not found")));
+    }
+    fit.dep_names
+        .iter()
+        .position(|n| n.eq_ignore_ascii_case(s))
+        .ok_or_else(|| rc_err(303, format!("equation {s} not found")))
+}
+
+fn manova_design_row(fit: &ManovaFit, ds: &Dataset, r: usize) -> Option<Vec<f64>> {
+    let mut row = Vec::with_capacity(fit.param_names.len());
+    for pname in &fit.param_names {
+        if pname == "_cons" {
+            row.push(1.0);
+            continue;
+        }
+        let mut val = 1.0;
+        for part in pname.split('#') {
+            if let Some((lvl_s, vname)) = part.split_once('.') {
+                let col = ds.column_index(vname).ok()?;
+                let cell = ds.rows[r][col].as_number()?;
+                let lvl = lvl_s.parse::<f64>().ok()?;
+                val *= if cell == lvl { 1.0 } else { 0.0 };
+            } else {
+                let col = ds.column_index(part).ok()?;
+                val *= ds.rows[r][col].as_number()?;
+            }
+        }
+        row.push(val);
+    }
+    Some(row)
+}
+
 fn exec_predict_manova(interp: &mut Interpreter, rest: &str) -> Result<(), String> {
-    let (main, _options) = split_comma(rest);
+    let fit = interp
+        .mv_state
+        .last_manova
+        .clone()
+        .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+    let (main, options) = split_comma(rest);
     let (spec, qualifiers) = split_qualifiers(main)?;
     let newvars = split_names(&spec);
     if newvars.is_empty() {
         return Err(rc_err(198, "predict requires a new variable name"));
     }
-    let (nrows, mask) = {
-        let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(2000, "no data in memory"))?;
-        let n = ds.row_count();
-        let m = interp.selected_mask(ds, &qualifiers)?;
-        (n, m)
-    };
-    let mut cols: Vec<Vec<Cell>> = vec![vec![Cell::Missing; nrows]; newvars.len()];
-    for (ci, col) in cols.iter_mut().enumerate() {
-        for r in 0..nrows {
-            if mask[r] { col[r] = Cell::Number(0.0); }
+    let mut mode = "xb";
+    let mut eqs: Vec<usize> = Vec::new();
+    for opt in split_option_tokens(options) {
+        let low = opt.to_ascii_lowercase();
+        if low == "xb" {
+            mode = "xb";
+        } else if low == "stdp" {
+            mode = "stdp";
+        } else if low.starts_with("resid") {
+            mode = "residuals";
+        } else if low.starts_with("diff") {
+            mode = "difference";
+        } else if low == "stddp" {
+            mode = "stddp";
+        } else if let Some(inner) = parse_paren_option(&opt, &["equation", "eq"]) {
+            for part in inner.split(',') {
+                if !part.trim().is_empty() {
+                    eqs.push(resolve_manova_eq(&fit, part)?);
+                }
+            }
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed after manova")));
         }
-        let _ = ci;
     }
-    let ds = interp.dataset.as_mut().ok_or_else(|| rc_err(2000, "no data in memory"))?;
-    for (k, nv) in newvars.iter().enumerate() {
-        ds.add_variable(nv.clone(), VariableType::Float, cols[k].clone())?;
+    if eqs.is_empty() {
+        eqs.push(0);
     }
+    if (mode == "difference" || mode == "stddp") && eqs.len() < 2 {
+        return Err(rc_err(198, "two equations required with difference/stddp"));
+    }
+    let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(2000, "no data in memory"))?.clone();
+    let mask = interp.selected_mask(&ds, &qualifiers)?;
+    let nrows = ds.row_count();
+    let p = fit.param_names.len();
+    let mut out = vec![Cell::Missing; nrows];
+    let dep_col = ds.column_index(&fit.dep_names[eqs[0]]).ok();
+    for r in 0..nrows {
+        if !mask[r] {
+            continue;
+        }
+        let Some(xr) = manova_design_row(&fit, &ds, r) else {
+            continue;
+        };
+        let xb = |e: usize| -> f64 { (0..p).map(|a| xr[a] * fit.b[a][e]).sum() };
+        let val = match mode {
+            "xb" => xb(eqs[0]),
+            "residuals" => {
+                let Some(dc) = dep_col else { continue };
+                let Some(yv) = ds.rows[r][dc].as_number() else { continue };
+                yv - xb(eqs[0])
+            }
+            "stdp" => {
+                let e = eqs[0];
+                let mut q = 0.0;
+                for a in 0..p {
+                    for bb in 0..p {
+                        q += xr[a] * fit.vcov[e * p + a][e * p + bb] * xr[bb];
+                    }
+                }
+                q.max(0.0).sqrt()
+            }
+            "difference" => xb(eqs[0]) - xb(eqs[1]),
+            "stddp" => {
+                let (e1, e2) = (eqs[0], eqs[1]);
+                let mut q = 0.0;
+                for a in 0..p {
+                    for bb in 0..p {
+                        let cov = fit.vcov[e1 * p + a][e1 * p + bb]
+                            + fit.vcov[e2 * p + a][e2 * p + bb]
+                            - fit.vcov[e1 * p + a][e2 * p + bb]
+                            - fit.vcov[e2 * p + a][e1 * p + bb];
+                        q += xr[a] * cov * xr[bb];
+                    }
+                }
+                q.max(0.0).sqrt()
+            }
+            _ => xb(eqs[0]),
+        };
+        out[r] = Cell::Number(val);
+    }
+    put_variable(interp, &newvars[0], VariableType::Float, out)?;
     Ok(())
 }
 
@@ -2728,44 +3444,55 @@ pub(super) fn exec_mv_estat(interp: &mut Interpreter, rest: &str, quiet: bool) -
     let (sub, _after) = split_word(main.trim());
     let sub_low = sub.to_ascii_lowercase();
     match cmd.as_str() {
-        "discrim" | "candisc" => return super::mv_discrim::exec_discrim_estat(interp, rest, quiet),
-        "ca" => return super::mv_ca::exec_ca_estat(interp, rest, quiet),
-        "mca" => return super::mv_ca::exec_mca_estat(interp, rest, quiet),
-        "mds" | "mdslong" | "mdsmat" => return super::mv_mds::exec_mds_estat(interp, rest, quiet),
+        "discrim" | "candisc" => super::mv_discrim::exec_discrim_estat(interp, rest, quiet),
+        "ca" | "camat" => super::mv_ca::exec_ca_estat(interp, rest, quiet),
+        "mca" => super::mv_ca::exec_mca_estat(interp, rest, quiet),
+        "mds" | "mdslong" | "mdsmat" => super::mv_mds::exec_mds_estat(interp, rest, quiet),
+        "factor" => super::mv_factor::exec_factor_estat(interp, rest, quiet),
         "pca" => {
             let fit = interp.mv_state.last_pca.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let c = interp.e_matrices.get("C").map(stata_to_mat).unwrap_or_else(|| {
-                let p = fit.names.len();
-                let mut m = zeros(p, p);
-                for i in 0..p { m[i][i] = 1.0; }
-                m
-            });
+            let c = interp.e_matrices.get("C").map(stata_to_mat).unwrap_or_else(|| eye(fit.names.len()));
+            let corr = covariance_to_corr(&c);
             let p = fit.names.len();
-            let loadings_mat = |cnorm: bool| -> Mat {
-                let f = fit.evecs.first().map_or(0, Vec::len);
+            let f = fit.f_retained.min(p);
+            let loadings_mat = |cnorm: &str| -> Mat {
                 let mut l = zeros(p, f);
                 for i in 0..p {
                     for k in 0..f {
-                        l[i][k] = fit.evecs[i][k] * if cnorm { fit.evals[k].max(0.0).sqrt() } else { 1.0 };
+                        let sc = match cnorm {
+                            "eigen" => fit.evals[k].max(0.0).sqrt(),
+                            "inveigen" => 1.0 / fit.evals[k].max(1e-30).sqrt(),
+                            _ => 1.0,
+                        };
+                        l[i][k] = fit.evecs[i][k] * sc;
                     }
                 }
                 l
             };
+            interp.r_results.clear();
+            interp.r_matrices.clear();
             if sub_low.starts_with("vce") || sub_low == "vc" {
-                if interp.e_matrices.contains_key("V") {
-                    if !quiet { println!("Covariance matrix of the estimates (normal-theory VCE)"); }
-                } else if !quiet { println!("(no VCE computed)"); }
+                let v = interp.e_matrices.get("V").cloned()
+                    .ok_or_else(|| rc_err(321, "VCE not computed; specify vce(normal) with pca"))?;
+                if !quiet {
+                    println!("Covariance matrix of the estimates (normal-theory VCE, {}x{})", v.rows, v.cols);
+                }
+                interp.r_matrices.insert("V".to_string(), v);
                 return Ok(());
             }
             if sub_low.starts_with("loading") || sub_low == "load" || sub_low == "l" {
-                let cnorm = options.to_ascii_lowercase().contains("cnorm");
-                let l = loadings_mat(cnorm);
-                let f = l.first().map_or(0, Vec::len);
+                let cnorm = split_option_tokens(options)
+                    .iter()
+                    .find_map(|o| parse_paren_option(o, &["cnorm", "cnor"]))
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_else(|| "unit".to_string());
+                let l = loadings_mat(&cnorm);
+                let cnames: Vec<String> = (1..=f).map(|k| format!("Comp{k}")).collect();
                 if !quiet {
-                    println!("Principal components (eigenvectors)");
+                    println!("Principal component loadings (cnorm({cnorm}))");
                     println!();
                     print!("               Variable");
-                    for k in 0..f { print!("   Comp{}", k + 1); }
+                    for cn in &cnames { print!("   {:>8}", cn); }
                     println!();
                     for i in 0..p {
                         print!("  {:>18}", fit.names[i]);
@@ -2773,11 +3500,11 @@ pub(super) fn exec_mv_estat(interp: &mut Interpreter, rest: &str, quiet: bool) -
                         println!();
                     }
                 }
+                interp.r_matrices.insert("A".to_string(), with_names(to_stata(p, f, &l), &fit.names, &cnames));
                 return Ok(());
             }
             if sub_low.starts_with("resid") {
-                let l = loadings_mat(true);
-                let f = l.first().map_or(0, Vec::len);
+                let l = loadings_mat("eigen");
                 let mut res = c.clone();
                 for i in 0..p {
                     for j in 0..p {
@@ -2787,7 +3514,6 @@ pub(super) fn exec_mv_estat(interp: &mut Interpreter, rest: &str, quiet: bool) -
                 }
                 if !quiet {
                     println!("Residuals");
-                    println!();
                     print!("               Variable");
                     for j in 0..p { print!("{:>10}", fit.names[j]); }
                     println!();
@@ -2797,67 +3523,80 @@ pub(super) fn exec_mv_estat(interp: &mut Interpreter, rest: &str, quiet: bool) -
                         println!();
                     }
                 }
+                interp.r_matrices.insert("residual".to_string(), with_names(to_stata(p, p, &res), &fit.names, &fit.names));
                 return Ok(());
             }
             if sub_low.starts_with("smc") {
-                let inv = inv_or_eye(&c);
+                let smc = smc_from_corr(&corr);
                 if !quiet {
                     println!("Squared multiple correlations of the variables");
                     println!();
                     println!("  Variable            SMC");
                     for i in 0..p {
-                        let smc = if inv[i][i].abs() > 1e-15 { 1.0 - 1.0 / inv[i][i] } else { f64::NAN };
-                        println!("  {:>16}  {:>8.4}", fit.names[i], smc);
+                        println!("  {:>16}  {:>8.4}", fit.names[i], smc[i]);
                     }
                 }
+                interp.r_matrices.insert("smc".to_string(), with_names(to_stata(1, p, &[smc]), &["".to_string()], &fit.names));
                 return Ok(());
             }
             if sub_low.starts_with("anti") {
-                let inv = inv_or_eye(&c);
-                if !quiet {
-                    println!("Anti-image correlation matrix");
+                let (acov, acorr) = super::mv_factor::compute_anti_image(&corr);
+                if !quiet && !options.to_ascii_lowercase().contains("nocov") {
+                    println!("Anti-image covariance matrix");
                     for i in 0..p {
                         print!("  {:>14}", fit.names[i]);
-                        for j in 0..p {
-                            let denom = (inv[i][i] * inv[j][j]).max(0.0).sqrt();
-                            let v = if denom > 0.0 { -inv[i][j] / denom } else { 0.0 };
-                            print!(" {:>8.4}", v);
-                        }
+                        for j in 0..p { print!(" {:>8.4}", acov[i][j]); }
                         println!();
                     }
                 }
+                if !quiet && !options.to_ascii_lowercase().contains("nocorr") {
+                    println!("Anti-image correlation matrix");
+                    for i in 0..p {
+                        print!("  {:>14}", fit.names[i]);
+                        for j in 0..p { print!(" {:>8.4}", acorr[i][j]); }
+                        println!();
+                    }
+                }
+                interp.r_matrices.insert("acov".to_string(), with_names(to_stata(p, p, &acov), &fit.names, &fit.names));
+                interp.r_matrices.insert("acorr".to_string(), with_names(to_stata(p, p, &acorr), &fit.names, &fit.names));
                 return Ok(());
             }
             if sub_low.starts_with("kmo") {
-                let inv = inv_or_eye(&c);
-                let mut r2 = 0.0;
-                let mut p2 = 0.0;
-                for i in 0..p {
-                    for j in 0..p {
-                        if i == j { continue; }
-                        r2 += c[i][j] * c[i][j];
-                        let denom = (inv[i][i] * inv[j][j]).max(0.0).sqrt();
-                        let v = if denom > 0.0 { -inv[i][j] / denom } else { 0.0 };
-                        p2 += v * v;
-                    }
-                }
-                let kmo = if r2 + p2 > 0.0 { r2 / (r2 + p2) } else { f64::NAN };
+                let (per_var, overall) = super::mv_factor::compute_kmo(&corr);
                 if !quiet {
                     println!("Kaiser-Meyer-Olkin measure of sampling adequacy");
                     println!();
-                    println!("  Overall  = {:>8.4}", kmo);
+                    for i in 0..p {
+                        println!("  {:>16}  {:>8.4}", fit.names[i], per_var[i]);
+                    }
+                    println!("  {:>16}  {:>8.4}", "Overall", overall);
                 }
+                interp.r_results.insert("kmo".to_string(), Cell::Number(overall));
+                interp.r_matrices.insert("kmow".to_string(), with_names(to_stata(1, p, &[per_var]), &["".to_string()], &fit.names));
                 return Ok(());
             }
             if sub_low.starts_with("rotatecompare") || sub_low.starts_with("rotationcompare") {
-                if !quiet { println!("Rotation comparison"); }
+                if !quiet {
+                    println!("Rotation comparison");
+                    if let Some(ref rl) = fit.rot_l {
+                        for i in 0..p {
+                            print!("  {:>14}", fit.names[i]);
+                            for k in 0..f { print!(" {:>8.4}", fit.evecs[i][k]); }
+                            print!("  |");
+                            for k in 0..rl[i].len() { print!(" {:>8.4}", rl[i][k]); }
+                            println!();
+                        }
+                    } else {
+                        println!("(no rotated solution available)");
+                    }
+                }
                 return Ok(());
             }
             if sub_low.starts_with("summar") || sub_low == "sum" {
                 if !quiet {
                     println!("Principal components/{}", if fit.correlation { "correlation" } else { "covariance" });
                     println!("  Number of obs    = {}", fit.n_obs);
-                    println!("  Number of comp.  = {}", fit.evecs.first().map_or(0, Vec::len));
+                    println!("  Number of comp.  = {}", f);
                     println!("  Trace            = {:.6}", fit.trace);
                     println!("  Rho              = {:.4}", fit.rho);
                 }
@@ -2865,130 +3604,80 @@ pub(super) fn exec_mv_estat(interp: &mut Interpreter, rest: &str, quiet: bool) -
             }
             Err(format!("estat {sub} is not valid after pca"))
         }
-        "factor" => {
-            let sm = interp.e_matrices.get("L").cloned().ok_or_else(|| rc_err(301, "last estimates not found"))?;
-            let l = stata_to_mat(&sm);
-            let p = l.len();
-            let k = l.first().map_or(0, Vec::len);
-            let vnames: Vec<String> = if sm.row_names.len() >= p {
-                sm.row_names.clone()
-            } else if let Some(fm) = interp.last_factor.as_ref() {
-                fm.var_names.clone()
-            } else {
-                (1..=p).map(|i| format!("c{i}")).collect()
-            };
-            if sub_low.starts_with("smc") {
-                if !quiet {
-                    println!("Squared multiple correlations of the variables");
-                    println!();
-                    println!("  Variable            SMC");
-                    for i in 0..p {
-                        let h2: f64 = (0..k).map(|j| l[i][j] * l[i][j]).sum();
-                        println!("  {:>16}  {:>8.4}", vnames.get(i).cloned().unwrap_or_default(), h2);
-                    }
-                }
-                return Ok(());
-            }
-            if sub_low.starts_with("factor") || sub_low == "fac" {
-                let ev = interp.e_matrices.get("ev").map(stata_to_mat).unwrap_or_default();
-                if !quiet {
-                    println!("Factor analysis/correlation");
-                    println!("  Eigenvalues");
-                    for (i, row) in ev.iter().enumerate() {
-                        for &v in row { println!("  Factor{:2}  Eigenvalue = {:9.5}", i + 1, v); }
-                    }
-                }
-                return Ok(());
-            }
-            if sub_low.starts_with("structure") || sub_low.starts_with("rotation") || sub_low.starts_with("loadings") {
-                if !quiet {
-                    println!("Factor loadings");
-                    print!("  {:14}", "Variable");
-                    for j in 0..k { print!("   Factor{:>2}", j + 1); }
-                    println!();
-                    for i in 0..p {
-                        print!("  {:14}", vnames.get(i).cloned().unwrap_or_default());
-                        for j in 0..k { print!("   {:>8.4}", l[i][j]); }
-                        println!();
-                    }
-                }
-                return Ok(());
-            }
-            if sub_low.starts_with("resid") {
-                if !quiet { println!("Residuals"); }
-                return Ok(());
-            }
-            if sub_low.starts_with("rotatecompare") {
-                if !quiet { println!("Rotation comparison"); }
-                return Ok(());
-            }
-            if sub_low.starts_with("common") || sub_low.starts_with("kmo") || sub_low.starts_with("summar") || sub_low.starts_with("cron") || sub_low.starts_with("scree") || sub_low.starts_with("corr") {
-                if !quiet { println!("Factor analysis summary"); }
-                return Ok(());
-            }
-            Err(format!("estat {sub} is not valid after factor"))
-        }
         "canon" => {
+            let fit = interp.mv_state.last_canon.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let r = fit.cancorr.len();
             if sub_low.starts_with("loading") || sub_low == "load" || sub_low == "l" {
-                let fit = interp
-                    .mv_state
-                    .last_canon
-                    .clone()
-                    .ok_or_else(|| rc_err(301, "last estimates not found"))?;
-                if !quiet {
-                    println!("Canonical loadings");
-                    println!("  Variable             U1          V1");
-                    for (i, nm) in fit.u_names.iter().enumerate() {
-                        println!("  {:>16} {:>11.4}", nm, fit.u_loadings[i][0]);
-                    }
-                    for (j, nm) in fit.v_names.iter().enumerate() {
-                        println!("  {:>16} {:>11.4}", nm, fit.v_loadings[j][0]);
+                let p = fit.u_names.len();
+                let q = fit.v_names.len();
+                let cnames: Vec<String> = (1..=r).map(|k| format!("{k}")).collect();
+                // Copy canonical loading matrices from e() into r() as Stata 19 does.
+                interp.r_results.clear();
+                interp.r_matrices.clear();
+                for key in ["canload11", "canload22", "canload12", "canload21"] {
+                    if let Some(sm) = interp.e_matrices.get(key) {
+                        interp.r_matrices.insert(key.to_string(), sm.clone());
                     }
                 }
+                if !quiet {
+                    println!("Canonical loadings for variable list 1");
+                    print_canon_matrix(&fit.u_names, &fit.u_loadings);
+                    println!();
+                    println!("Canonical loadings for variable list 2");
+                    print_canon_matrix(&fit.v_names, &fit.v_loadings);
+                    if let Some(c12) = interp.r_matrices.get("canload12") {
+                        println!();
+                        println!("Correlation between variable list 1 and canonical variates from list 2");
+                        print_canon_matrix(&fit.u_names, &stata_to_mat(c12));
+                    }
+                    if let Some(c21) = interp.r_matrices.get("canload21") {
+                        println!();
+                        println!("Correlation between variable list 2 and canonical variates from list 1");
+                        print_canon_matrix(&fit.v_names, &stata_to_mat(c21));
+                    }
+                }
+                let _ = (p, q, cnames);
                 return Ok(());
             }
             if sub_low.starts_with("correlation") || sub_low.starts_with("corr") || sub_low == "cor" {
-                let fit = interp.mv_state.last_canon.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
-                let r = fit.cancorr.len();
                 if !quiet {
                     println!("Correlations between canonical variates");
                     print!("{:>12}", "");
-                    for k in 0..r {
-                        print!("   U{:>8}", k + 1);
-                    }
-                    for k in 0..r {
-                        print!("   V{:>8}", k + 1);
-                    }
+                    for k in 0..r { print!("   U{:>8}", k + 1); }
+                    for k in 0..r { print!("   V{:>8}", k + 1); }
                     println!();
                     for k in 0..r {
                         print!("{:>10} U{}", "", k + 1);
-                        for j in 0..r {
-                            print!(" {:>10.4}", if j == k { 1.0 } else { 0.0 });
-                        }
-                        for j in 0..r {
-                            print!(" {:>10.4}", if j == k { fit.cancorr[k] } else { 0.0 });
-                        }
+                        for j in 0..r { print!(" {:>10.4}", if j == k { 1.0 } else { 0.0 }); }
+                        for j in 0..r { print!(" {:>10.4}", if j == k { fit.cancorr[k] } else { 0.0 }); }
                         println!();
                     }
                     for k in 0..r {
                         print!("{:>10} V{}", "", k + 1);
-                        for j in 0..r {
-                            print!(" {:>10.4}", if j == k { fit.cancorr[k] } else { 0.0 });
-                        }
-                        for j in 0..r {
-                            print!(" {:>10.4}", if j == k { 1.0 } else { 0.0 });
-                        }
+                        for j in 0..r { print!(" {:>10.4}", if j == k { fit.cancorr[k] } else { 0.0 }); }
+                        for j in 0..r { print!(" {:>10.4}", if j == k { 1.0 } else { 0.0 }); }
                         println!();
                     }
                 }
                 return Ok(());
             }
             if sub_low.starts_with("rotate") {
-                // Rotation of canonical loadings is not supported beyond a simple varimax later.
-                if !quiet {
-                    println!("(canonical rotation requires rotate implementation)");
+                let opt_low = options.to_ascii_lowercase();
+                let mat_key = if opt_low.contains("std") {
+                    "stdcoef_var1"
+                } else if opt_low.contains("load") {
+                    "canload11"
+                } else {
+                    "rawcoef_var1"
+                };
+                if let Some(sm) = interp.e_matrices.get(mat_key).cloned() {
+                    let tmp_name = "__canon_rot_tmp".to_string();
+                    interp.matrices.insert(tmp_name.clone(), sm);
+                    let res = super::mv_cmds::exec_rotatemat_cmd(interp, &format!("{tmp_name}, varimax"), quiet);
+                    interp.matrices.remove(&tmp_name);
+                    return res;
                 }
-                return Ok(());
+                return Err(rc_err(301, "canonical matrix not found for rotation"));
             }
             Err(format!("estat {sub} is not valid after canon"))
         }
@@ -2996,22 +3685,60 @@ pub(super) fn exec_mv_estat(interp: &mut Interpreter, rest: &str, quiet: bool) -
             let fit = interp.mv_state.last_procrustes.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
             if sub_low.starts_with("summar") || sub_low == "sum" {
                 if !quiet {
-                    println!("Procrustes analysis summary");
-                    println!("  m2 = {:>10.4}", fit.m2);
-                    println!("  Sum of squares = {:>10.4}", fit.sumofsquares);
-                    println!("  Sum of squared error = {:>10.4}", fit.sumofsquarederror);
+                    println!("Estimation sample summary (procrustes, N = {})", fit.n_obs);
+                    println!("    {:>14} {:>12}", "Variable", "Mean");
+                    for (nm, &m) in fit.y_names.iter().zip(&fit.y_means) {
+                        println!("    {:>14} {:>12.5}", nm, m);
+                    }
+                    for (nm, &m) in fit.x_names.iter().zip(&fit.x_means) {
+                        println!("    {:>14} {:>12.5}", nm, m);
+                    }
+                    println!("  Procrustes P = {:.4}  SS = {:.4}  RSS = {:.4}  RMSE = {:.4}", fit.m2, fit.sumofsquares, fit.sumofsquarederror, fit.rmse);
                 }
                 return Ok(());
             }
             if sub_low.starts_with("compare") {
                 if !quiet {
-                    println!("Procrustes comparison");
+                    println!("Comparison of Procrustes fit statistics ({})", fit.trans_type);
+                    println!("  Procrustes P = {:.4}, RMSE = {:.4}, rho = {:.4}", fit.m2, fit.rmse, fit.rho);
                 }
                 return Ok(());
             }
             if sub_low == "mvreg" {
+                // Multivariate regression table corresponding to the Procrustes fit Y ~ c + X * (rho * A)
+                let ny = fit.y_names.len();
+                let nx = fit.x_names.len();
+                let k_df = nx + if fit.noconstant { 0 } else { 1 };
+                let df_r = (fit.n_obs.saturating_sub(k_df)).max(1) as f64;
                 if !quiet {
-                    println!("mvreg after procrustes is not implemented");
+                    println!("Procrustes multivariate regression (N = {})", fit.n_obs);
+                    println!("  {:>14} {:>8} {:>10} {:>10}", "Equation", "Parms", "RMSE", "R-sq");
+                    for j in 0..ny {
+                        let ss: f64 = (0..fit.n_obs).map(|i| fit.y_centered[i][j].powi(2)).sum();
+                        let rss: f64 = (0..fit.n_obs)
+                            .map(|i| {
+                                let yij = fit.y_centered[i][j] + fit.y_means[j];
+                                (yij - fit.y_fitted[i][j]).powi(2)
+                            })
+                            .sum();
+                        let r2 = if ss > 0.0 { 1.0 - rss / ss } else { 0.0 };
+                        println!("  {:>14} {:>8} {:>10.4} {:>10.4}", fit.y_names[j], k_df, (rss / df_r).sqrt(), r2);
+                    }
+                    println!("  Coefficients (rho * A):");
+                    for a in 0..nx {
+                        print!("  {:>14}", fit.x_names[a]);
+                        for j in 0..ny {
+                            print!(" {:>10.4}", fit.rho * fit.t[a][j]);
+                        }
+                        println!();
+                    }
+                    if !fit.noconstant {
+                        print!("  {:>14}", "_cons");
+                        for j in 0..ny {
+                            print!(" {:>10.4}", fit.c_vec[j]);
+                        }
+                        println!();
+                    }
                 }
                 return Ok(());
             }

@@ -18,11 +18,11 @@ test_that("MV manual mvfactorpostestimation: examples", {
       "loadingplot, xline(0) yline(0) aspect(1) note(Unrotated principal factors)",
       "loadingplot, factors(3) combined xline(0) yline(0) aspect(1) xlabel(-0.8(0.4)0.8) ylabel(-0.8(0.4)0.8)",
       "scoreplot, msymbol(smcircle) msize(tiny)",
-      "plotcmd , norotated name(name1)",
-      "plotcmd , name(name2)",
-      "plotcmd, norotated saving(name1)",
-      "plotcmd, saving(name2)",
-      "graph combine name1.gph name2.gph",
+      "loadingplot , norotated name(name1, replace)",
+      "loadingplot , name(name2, replace)",
+      "loadingplot, norotated saving(name1, replace)",
+      "loadingplot, saving(name2, replace)",
+      "graph combine name1.svg name2.svg",
       "use \"bg2.dta\", clear",
       "quietly factor bg2cost1-bg2cost6, pcf factors(2)",
       "rotate",
@@ -62,7 +62,6 @@ test_that("MV manual mvfactorpostestimation: examples", {
     ),
     data = c("bg2", "sp2", "autofull")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

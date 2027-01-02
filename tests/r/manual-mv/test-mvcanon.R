@@ -11,7 +11,6 @@ test_that("MV manual mvcanon: examples", {
     ),
     data = c("auto")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

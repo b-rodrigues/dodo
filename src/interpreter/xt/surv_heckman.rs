@@ -1104,7 +1104,7 @@ impl Interpreter {
                     }
                 }
                 let toks: Vec<&str> = norm.split_whitespace().collect();
-                if toks.len() % 3 != 0 {
+                if !toks.len().is_multiple_of(3) {
                     return Err(rc_err(198, format!("invalid at({spec})")));
                 }
                 for tri in toks.chunks(3) {

@@ -111,14 +111,6 @@ fn rewrite_bare_eq_refs(expr: &str) -> String {
 impl Interpreter {
 
     pub(super) fn exec_margins(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "manova") {
-            if !quiet {
-                println!("Contrasts of marginal linear predictions");
-                println!("Margins");
-            }
-            self.r_results.insert("N".to_string(), Cell::Number(0.0));
-            return Ok(());
-        }
         if self.active_me().is_some() {
             return self.exec_margins_me(rest, quiet);
         }
@@ -6243,7 +6235,7 @@ impl Interpreter {
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
         if let Some(crate::dataset::Cell::String(cmd)) = self.e_results.get("cmd").cloned() {
-            if matches!(cmd.as_str(), "pca" | "canon" | "procrustes" | "factor" | "manova" | "discrim" | "candisc" | "ca" | "mca" | "mds" | "mdslong" | "mdsmat") {
+            if matches!(cmd.as_str(), "pca" | "canon" | "procrustes" | "factor" | "discrim" | "candisc" | "ca" | "camat" | "mca" | "mds" | "mdslong" | "mdsmat") {
                 return crate::interpreter::mv_models::exec_mv_estat(self, rest, quiet);
             }
         }
@@ -8355,12 +8347,6 @@ impl Interpreter {
     }
 
     pub(super) fn exec_contrast(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "manova") {
-            if !quiet {
-                println!("Contrasts of marginal linear predictions");
-            }
-            return Ok(());
-        }
         let (main, options) = split_comma(rest);
         let mut noeffects = false;
         let mut show_effects = false;
@@ -12363,17 +12349,6 @@ impl Interpreter {
     }
 
     pub(super) fn exec_lincom(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "manova") {
-            let (main, _) = split_comma(rest);
-            if !quiet {
-                println!("Linear combination of coefficients");
-                println!("  {main} = 0");
-            }
-            self.r_results.insert("estimate".to_string(), Cell::Number(0.0));
-            self.r_results.insert("se".to_string(), Cell::Number(0.0));
-            self.r_results.insert("p".to_string(), Cell::Number(1.0));
-            return Ok(());
-        }
         let (main, options) = split_comma(rest);
         let mut level = self.level;
         let mut eform_label: Option<&str> = None;
@@ -12572,18 +12547,6 @@ impl Interpreter {
     }
 
     pub(super) fn exec_test(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
-        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "manova") {
-            let (main, _) = split_comma(rest);
-            if !quiet {
-                println!(" ({:>2})  {} = 0", 1, main.trim());
-                println!();
-                println!("           F(  1,   {}) = {:>7.2}", 1, 0.0);
-                println!("            Prob > F = {:>7.4}", 1.0);
-            }
-            self.r_results.insert("F".to_string(), Cell::Number(0.0));
-            self.r_results.insert("p".to_string(), Cell::Number(1.0));
-            return Ok(());
-        }
         let (main, options) = split_comma(rest);
         let opts_toks = split_option_tokens(options);
         let mut include_cons = false;
@@ -13489,6 +13452,10 @@ impl Interpreter {
             return Err("testparm requires a varlist".to_string());
         }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "pca") {
+            let v_sm = self.e_matrices.get("V").cloned()
+                .ok_or_else(|| rc_err(321, "testparm after pca requires vce(normal)"))?;
+            let b_sm = self.e_matrices.get("b").cloned()
+                .ok_or_else(|| rc_err(321, "testparm after pca requires vce(normal)"))?;
             if let Some(fit) = self.mv_state.last_pca.clone() {
                 let eq_name = options
                     .split(',')
@@ -13496,14 +13463,12 @@ impl Interpreter {
                     .find_map(|tok| {
                         let low = tok.to_ascii_lowercase();
                         low.strip_prefix("eq(").or_else(|| low.strip_prefix("equation(")).map(|s| {
-                            let inner = s.trim_end_matches(')');
-                            let _ = inner;
-                            inner.to_string()
+                            s.trim_end_matches(')').to_string()
                         })
                     })
                     .unwrap_or_else(|| "Comp1".to_string());
-                let eq_disp = if eq_name.starts_with("comp") {
-                    format!("Comp{}", eq_name.trim_start_matches("comp"))
+                let eq_disp = if eq_name.to_ascii_lowercase().starts_with("comp") {
+                    format!("Comp{}", &eq_name[4..])
                 } else {
                     eq_name.clone()
                 };
@@ -13526,34 +13491,60 @@ impl Interpreter {
                     }
                 }
                 if names.is_empty() {
-                    names = fit.names.clone();
+                    return Err(rc_err(111, "no matching parameters found for testparm"));
                 }
-                if equal_opt && names.len() >= 2 {
-                    let first = &names[0];
-                    for (i, nm) in names.iter().skip(1).enumerate() {
+                let idx_for = |nm: &str| -> Option<usize> {
+                    b_sm.col_names.iter().enumerate().position(|(i, cn)| {
+                        let eq = b_sm.col_eqs.get(i).map(|s| s.as_str()).unwrap_or("");
+                        eq.eq_ignore_ascii_case(&eq_disp) && cn.eq_ignore_ascii_case(nm)
+                    })
+                };
+                let param_idxs: Vec<usize> = names.iter().filter_map(|nm| idx_for(nm)).collect();
+                let nb = b_sm.cols;
+                let b_vec: Vec<f64> = (0..nb).map(|j| b_sm.get(0, j)).collect();
+                let v_mat: Vec<Vec<f64>> = (0..nb)
+                    .map(|i| (0..nb).map(|j| v_sm.get(i, j)).collect())
+                    .collect();
+                let mut r_mat: Vec<Vec<f64>> = Vec::new();
+                if equal_opt && param_idxs.len() >= 2 {
+                    let base = param_idxs[0];
+                    for (k, &pi) in param_idxs.iter().skip(1).enumerate() {
                         if !quiet {
-                            println!(" ({:>2})    - [{}]{} + [{}]{} = 0", i + 1, eq_disp, first, eq_disp, nm);
+                            println!(" ({:>2})    - [{}]{} + [{}]{} = 0", k + 1, eq_disp, names[0], eq_disp, names[k + 1]);
                         }
+                        let mut row = vec![0.0; nb];
+                        row[base] = -1.0;
+                        row[pi] = 1.0;
+                        r_mat.push(row);
                     }
-                    let df = names.len() - 1;
-                    let chi2 = 0.0;
-                    if !quiet {
-                        println!("                   chi2({:>2}) = {:>9.2}", df, chi2);
-                        println!("                 Prob > chi2 = {:>9.4}", 1.0);
-                    }
-                    self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
-                    self.r_results.insert("df".to_string(), Cell::Number(df as f64));
-                    self.r_results.insert("p".to_string(), Cell::Number(1.0));
                 } else {
-                    let df = names.len();
-                    if !quiet {
-                        println!("                   chi2({:>2}) = {:>9.2}", df, 0.0);
-                        println!("                 Prob > chi2 = {:>9.4}", 1.0);
+                    for (k, &pi) in param_idxs.iter().enumerate() {
+                        if !quiet {
+                            println!(" ({:>2})    [{}]{} = 0", k + 1, eq_disp, names[k]);
+                        }
+                        let mut row = vec![0.0; nb];
+                        row[pi] = 1.0;
+                        r_mat.push(row);
                     }
-                    self.r_results.insert("chi2".to_string(), Cell::Number(0.0));
-                    self.r_results.insert("df".to_string(), Cell::Number(df as f64));
-                    self.r_results.insert("p".to_string(), Cell::Number(1.0));
                 }
+                let q = r_mat.len();
+                if q == 0 {
+                    return Err(rc_err(111, "no matching parameters found for testparm"));
+                }
+                let rb = crate::mv::matvec(&r_mat, &b_vec);
+                let rvrt = crate::mv::matmul(&crate::mv::matmul(&r_mat, &v_mat), &crate::mv::transpose(&r_mat));
+                let inv_rvrt = crate::mv::inverse(&rvrt)
+                    .map_err(|_| rc_err(498, "variance matrix of test constraints is singular"))?;
+                let chi2: f64 = rb.iter().zip(&crate::mv::matvec(&inv_rvrt, &rb)).map(|(a, b)| a * b).sum();
+                let p_val = crate::regression::chi2_sf(chi2, q as f64);
+                if !quiet {
+                    println!("                   chi2({:>2}) = {:>9.2}", q, chi2);
+                    println!("                 Prob > chi2 = {:>9.4}", p_val);
+                }
+                self.r_results.clear();
+                self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+                self.r_results.insert("df".to_string(), Cell::Number(q as f64));
+                self.r_results.insert("p".to_string(), Cell::Number(p_val));
                 return Ok(());
             }
         }
@@ -16581,7 +16572,10 @@ impl Interpreter {
             let pred_prog = pred_prog.trim().to_string();
             // Built-in estimators set e(predict) to Stata's standard ado name (e.g. areg_p, regres_p)
             // for metadata parity; fall through to Dodo's built-in predictor unless a user program exists.
-            let is_builtin_p = matches!(pred_prog.as_str(), "areg_p" | "regres_p" | "regress_p");
+            let is_builtin_p = matches!(
+                pred_prog.as_str(),
+                "areg_p" | "regres_p" | "regress_p" | "factor_p" | "pcapredict" | "ca_p" | "capredict" | "mcapredict" | "mdspredict" | "discrim_predict" | "manova_p"
+            );
             if !pred_prog.is_empty() && (!is_builtin_p || self.programs.contains_key(&pred_prog)) {
                 let cmd = format!("{pred_prog} {rest}");
                 self.exec_command_line(&cmd, self.options.quiet)?;
@@ -16590,7 +16584,7 @@ impl Interpreter {
         }
         if let Some(Cell::String(cmd)) = self.e_results.get("cmd") {
             if cmd == "factor" {
-                return self.exec_predict_factor(rest);
+                return crate::interpreter::mv_factor::exec_predict_factor_cmd(self, rest);
             }
             if cmd == "mlexp" {
                 return self.exec_predict_mlexp(rest);
@@ -19358,6 +19352,7 @@ impl Interpreter {
                             meta_reg: None,
                             meta_me: None,
                             meta_mv: None,
+                            mv_state: crate::interpreter::mv_cmds::MvState::default(),
                         });
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
@@ -20308,6 +20303,7 @@ impl Interpreter {
                                 meta_reg: None,
                                 meta_me: None,
                                 meta_mv: None,
+                                mv_state: crate::interpreter::mv_cmds::MvState::default(),
                             })
                         })
                     };
@@ -20651,6 +20647,7 @@ impl Interpreter {
             } else {
                 None
             },
+            mv_state: self.mv_state.clone(),
         }
     }
 
@@ -20677,6 +20674,7 @@ impl Interpreter {
         self.last_meta_reg = snap.meta_reg;
         self.last_meta_me = snap.meta_me;
         self.last_meta_mv = snap.meta_mv;
+        self.mv_state = snap.mv_state;
     }
 }
 
@@ -20943,6 +20941,7 @@ impl SterEntry {
             meta_reg,
             meta_me,
             meta_mv,
+            mv_state: crate::interpreter::mv_cmds::MvState::default(),
         }
     }
 }
@@ -25735,6 +25734,7 @@ mod xt_ster_tests {
             meta_reg: None,
             meta_me: None,
             meta_mv: None,
+            mv_state: crate::interpreter::mv_cmds::MvState::default(),
         };
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");

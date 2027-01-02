@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop, clippy::too_many_arguments, clippy::type_complexity)]
 //! Stata `[MV]` multivariate statistics command adapters.
 //!
 //! Each command parses Stata syntax, delegates the numerical work to
@@ -8,36 +9,18 @@ use crate::output::{print, println};
 use crate::mv::*;
 use crate::matrix::StataMatrix;
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct MvState {
-    pub last_alpha: Option<AlphaState>,
-    pub last_pca: Option<super::mv_models::PcaFit>,
-    pub last_canon: Option<super::mv_models::CanonFit>,
-    pub last_manova: Option<super::mv_models::ManovaFit>,
-    pub last_procrustes: Option<super::mv_models::ProcrustesFit>,
-    pub cluster: super::mv_cluster::ClusterStore,
-    pub last_ca: Option<super::mv_ca::CaFit>,
-    pub last_mca: Option<super::mv_ca::McaFit>,
-    pub last_mds: Option<super::mv_mds::MdsFit>,
-    pub last_discrim: Option<super::mv_discrim::DiscrimFit>,
-}
-
-#[derive(Clone)]
-pub(super) struct AlphaState {
-    pub names: Vec<String>,
-    pub labels: Vec<String>,
-    pub signs: Vec<f64>,
-    pub std: bool,
-    pub corr: Mat,
-    pub cov: Mat,
-    pub n_ij: Mat,
-    pub mean_ij: Mat,
-    pub avg: f64,
-    pub alpha: f64,
-    pub item_test: Vec<f64>,
-    pub item_rest: Vec<f64>,
-    pub avg_item: Vec<f64>,
-    pub alpha_item: Vec<f64>,
+    pub(super) last_factor_fit: Option<super::mv_factor::FactorFit>,
+    pub(super) last_pca: Option<super::mv_models::PcaFit>,
+    pub(super) last_canon: Option<super::mv_models::CanonFit>,
+    pub(super) last_manova: Option<super::mv_models::ManovaFit>,
+    pub(super) last_procrustes: Option<super::mv_models::ProcrustesFit>,
+    pub(super) cluster: super::mv_cluster::ClusterStore,
+    pub(super) last_ca: Option<super::mv_ca::CaFit>,
+    pub(super) last_mca: Option<super::mv_ca::McaFit>,
+    pub(super) last_mds: Option<super::mv_mds::MdsFit>,
+    pub(super) last_discrim: Option<super::mv_discrim::DiscrimFit>,
 }
 
 // ---------------------------------------------------------------------------
@@ -138,17 +121,6 @@ pub(super) fn parse_matrix_arg(interp: &Interpreter, inner: &str) -> Result<Mat,
     Ok(stata_to_mat(&sm))
 }
 
-pub(super) fn row_key(cells: &[Cell], cols: &[usize]) -> Option<String> {
-    let mut parts = Vec::with_capacity(cols.len());
-    for &c in cols {
-        match cells.get(c) {
-            Some(Cell::Missing) | Some(Cell::ExtendedMissing(_)) | None => return None,
-            Some(cell) => parts.push(crate::regression::cell_key_string(cell)),
-        }
-    }
-    Some(parts.join("\u{1f}"))
-}
-
 fn corr_between(
     a: &[Option<f64>],
     b: &[f64],
@@ -227,7 +199,14 @@ impl Interpreter {
             } else if let Some(inner) = parse_paren_option(&opt, &["reverse", "rev", "re", "r"]) {
                 reverse_names = split_names(inner.trim());
             } else if let Some(inner) = parse_paren_option(&opt, &["min", "mi", "m"]) {
-                min_obs = inner.trim().parse::<usize>().ok();
+                let mv = inner
+                    .trim()
+                    .parse::<usize>()
+                    .map_err(|_| rc_err(198, format!("invalid min() option: {inner}")))?;
+                if mv == 0 {
+                    return Err(rc_err(198, "min() must be a positive integer"));
+                }
+                min_obs = Some(mv);
             } else {
                 return Err(format!("alpha option is not implemented: {opt}"));
             }
@@ -406,7 +385,7 @@ impl Interpreter {
         let mut scale_all = vec![0.0; n_rows];
         let mut scale_valid = vec![false; n_rows];
         for r in 0..n_rows {
-            if !mask[r] {
+            if !valid[r] {
                 continue;
             }
             let mut s = 0.0;
@@ -422,13 +401,17 @@ impl Interpreter {
                     cnt += 1;
                 }
             }
-            if cnt > 0 {
+            if cnt >= min_needed && cnt > 0 {
                 scale_all[r] = s / cnt as f64;
                 scale_valid[r] = true;
             }
         }
         let item_test: Vec<f64> = (0..k)
-            .map(|j| corr_between(&cols_data[j], &scale_all, &scale_valid).unwrap_or(f64::NAN))
+            .map(|j| {
+                let signed_col: Vec<Option<f64>> =
+                    cols_data[j].iter().map(|v| v.map(|x| signs[j] * x)).collect();
+                corr_between(&signed_col, &scale_all, &scale_valid).unwrap_or(f64::NAN)
+            })
             .collect();
         let mut item_rest = vec![f64::NAN; k];
         let mut avg_item = vec![f64::NAN; k];
@@ -436,20 +419,22 @@ impl Interpreter {
         for j in 0..k {
             let others: Vec<usize> = (0..k).filter(|&x| x != j).collect();
             let (rb_j, cb_j, vb_j) = avg_for_subset(&others);
-            if std_items {
-                avg_item[j] = rb_j;
-                alpha_item[j] = (others.len() as f64) * rb_j
-                    / (1.0 + ((others.len() - 1) as f64) * rb_j);
-            } else {
-                avg_item[j] = cb_j;
-                alpha_item[j] = (others.len() as f64) * cb_j
-                    / (vb_j + ((others.len() - 1) as f64) * cb_j);
+            if others.len() >= 2 {
+                if std_items {
+                    avg_item[j] = rb_j;
+                    alpha_item[j] = (others.len() as f64) * rb_j
+                        / (1.0 + ((others.len() - 1) as f64) * rb_j);
+                } else {
+                    avg_item[j] = cb_j;
+                    alpha_item[j] = (others.len() as f64) * cb_j
+                        / (vb_j + ((others.len() - 1) as f64) * cb_j);
+                }
             }
             // Item-rest scale excluding item j
             let mut rest_scale = vec![0.0; n_rows];
             let mut rest_valid = vec![false; n_rows];
             for r in 0..n_rows {
-                if !mask[r] {
+                if !valid[r] {
                     continue;
                 }
                 let mut s = 0.0;
@@ -470,8 +455,10 @@ impl Interpreter {
                     rest_valid[r] = true;
                 }
             }
+            let signed_col: Vec<Option<f64>> =
+                cols_data[j].iter().map(|v| v.map(|x| signs[j] * x)).collect();
             item_rest[j] =
-                corr_between(&cols_data[j], &rest_scale, &rest_valid).unwrap_or(f64::NAN);
+                corr_between(&signed_col, &rest_scale, &rest_valid).unwrap_or(f64::NAN);
         }
         if let Some(ref gname) = gen_var {
             let vals: Vec<Cell> = (0..n_rows)
@@ -541,7 +528,13 @@ impl Interpreter {
                     );
                     println!(
                         "{:>12} {:>7} {:>5} {:>14} {:>14} {:>14} {:>8}",
-                        "", "", "", "correlation", "correlation", "correlation", ""
+                        "",
+                        "",
+                        "",
+                        "correlation",
+                        "correlation",
+                        if std_items { "correlation" } else { "covariance" },
+                        ""
                     );
                     println!();
                     for j in 0..k {
@@ -605,11 +598,13 @@ impl Interpreter {
             Cell::Number(valid.iter().filter(|&&b| b).count() as f64),
         );
         if std_items {
+            r_map.insert("r".to_string(), Cell::Number(avg));
             r_map.insert("rho".to_string(), Cell::Number(avg));
         } else {
             r_map.insert("cov".to_string(), Cell::Number(avg));
         }
         self.r_results = r_map;
+        self.r_matrices.clear();
         let set_row = |m: &mut HashMap<String, StataMatrix>, name: &str, vals: &[f64]| {
             let sm = StataMatrix::new(1, vals.len(), vals.to_vec());
             m.insert(name.to_string(), sm);
@@ -619,22 +614,6 @@ impl Interpreter {
         set_row(&mut self.r_matrices, "ItemRestCorr", &item_rest);
         set_row(&mut self.r_matrices, "MeanInterItemCov", &[cbar]);
         set_row(&mut self.r_matrices, "MeanInterItemCorr", &[rbar]);
-        self.mv_state.last_alpha = Some(AlphaState {
-            names,
-            labels,
-            signs,
-            std: std_items,
-            corr,
-            cov,
-            n_ij,
-            mean_ij: zeros(k, k),
-            avg,
-            alpha: alpha_val,
-            item_test,
-            item_rest,
-            avg_item,
-            alpha_item,
-        });
         Ok(())
     }
 
@@ -669,7 +648,7 @@ impl Interpreter {
                 let mut groups: Vec<Vec<usize>> = Vec::new();
                 let mut map: HashMap<String, usize> = HashMap::new();
                 for r in 0..mask.len() {
-                    if !mask[r] {
+                    if !mask[r] || !(0..k).all(|j| data[j][r].is_some()) {
                         continue;
                     }
                     let key = match &ds.rows[r][bc] {
@@ -689,18 +668,18 @@ impl Interpreter {
             };
             let _ = by_col;
             if group_rows.len() != 2 {
-                return Err("hotelling by() requires exactly 2 groups".to_string());
+                return Err(rc_err(420, "hotelling by() requires exactly 2 groups"));
             }
             let mut stats = Vec::new();
             for g in &group_rows {
+                let n = g.len();
+                if n == 0 {
+                    return Err(rc_err(2000, "no observations in group"));
+                }
                 let mut means = vec![0.0; k];
-                let mut n = 0usize;
                 for &r in g {
-                    if data.iter().all(|c| c[r].is_some()) {
-                        n += 1;
-                        for j in 0..k {
-                            means[j] += data[j][r].unwrap();
-                        }
+                    for j in 0..k {
+                        means[j] += data[j][r].unwrap();
                     }
                 }
                 for m in &mut means {
@@ -710,13 +689,11 @@ impl Interpreter {
                 let mut mins = vec![f64::INFINITY; k];
                 let mut maxs = vec![f64::NEG_INFINITY; k];
                 for &r in g {
-                    if data.iter().all(|c| c[r].is_some()) {
-                        for j in 0..k {
-                            let v = data[j][r].unwrap();
-                            sds[j] += (v - means[j]).powi(2);
-                            mins[j] = mins[j].min(v);
-                            maxs[j] = maxs[j].max(v);
-                        }
+                    for j in 0..k {
+                        let v = data[j][r].unwrap();
+                        sds[j] += (v - means[j]).powi(2);
+                        mins[j] = mins[j].min(v);
+                        maxs[j] = maxs[j].max(v);
                     }
                 }
                 for j in 0..k {
@@ -724,7 +701,7 @@ impl Interpreter {
                 }
                 stats.push((n, means, sds, mins, maxs));
             }
-            if !notable {
+            if !notable && !quiet {
                 for (gi, gkey) in group_keys.iter().enumerate() {
                     println!("-> {byname} = {gkey}");
                     println!(
@@ -750,22 +727,22 @@ impl Interpreter {
             let (n2, m2, ..) = &stats[1];
             let n1f = *n1 as f64;
             let n2f = *n2 as f64;
+            if *n1 + *n2 <= k + 1 {
+                return Err(rc_err(2001, "insufficient observations for 2-group hotelling"));
+            }
             // Pooled covariance of means difference
             let mut s_pool = zeros(k, k);
             let rows1 = &group_rows[0];
             let rows2 = &group_rows[1];
             for (gi, rows_g) in [rows1, rows2].iter().enumerate() {
-                let n = if gi == 0 { n1f } else { n2f };
                 let means = if gi == 0 { m1 } else { m2 };
                 let mut s = zeros(k, k);
                 for &r in rows_g.iter() {
-                    if data.iter().all(|c| c[r].is_some()) {
-                        for a in 0..k {
-                            let da = data[a][r].unwrap() - means[a];
-                            for b in 0..k {
-                                let db = data[b][r].unwrap() - means[b];
-                                s[a][b] += da * db;
-                            }
+                    for a in 0..k {
+                        let da = data[a][r].unwrap() - means[a];
+                        for b in 0..k {
+                            let db = data[b][r].unwrap() - means[b];
+                            s[a][b] += da * db;
                         }
                     }
                 }
@@ -807,9 +784,12 @@ impl Interpreter {
             }
             self.r_results.clear();
             self.r_results.insert("N".to_string(), Cell::Number(n_total));
+            self.r_results.insert("N1".to_string(), Cell::Number(n1f));
+            self.r_results.insert("N2".to_string(), Cell::Number(n2f));
             self.r_results.insert("k".to_string(), Cell::Number(k as f64));
             self.r_results.insert("T2".to_string(), Cell::Number(t2));
-            self.r_results.insert("df".to_string(), Cell::Number(df_r));
+            self.r_results.insert("df".to_string(), Cell::Number(n_total - 2.0));
+            self.r_results.insert("df_r".to_string(), Cell::Number(df_r));
             self.r_results.insert("F".to_string(), Cell::Number(f));
             self.r_results.insert("p".to_string(), Cell::Number(p));
             return Ok(());
@@ -858,7 +838,7 @@ impl Interpreter {
                 cov[a][b] /= denom;
             }
         }
-        if !notable {
+        if !notable && !quiet {
             println!(
                 "       {:<12} {:>6} {:>12} {:>12} {:>12} {:>12}",
                 "Variable", "Obs", "Mean", "Std. dev.", "Min", "Max"
@@ -901,7 +881,8 @@ impl Interpreter {
         self.r_results.insert("N".to_string(), Cell::Number(n as f64));
         self.r_results.insert("k".to_string(), Cell::Number(k as f64));
         self.r_results.insert("T2".to_string(), Cell::Number(t2));
-        self.r_results.insert("df".to_string(), Cell::Number(df_r));
+        self.r_results.insert("df".to_string(), Cell::Number((n - 1) as f64));
+        self.r_results.insert("df_r".to_string(), Cell::Number(df_r));
         self.r_results.insert("F".to_string(), Cell::Number(f));
         self.r_results.insert("p".to_string(), Cell::Number(p));
         Ok(())
@@ -1036,45 +1017,22 @@ impl Interpreter {
             for v in &mut mean_all {
                 *v /= n_total as f64;
             }
-            for g in &groups {
-                let mut s = zeros(k, k);
-                let gi = gmeans.len();
-                let _ = gi;
-                // compute group covariance SSCP
-                let mut gm = vec![0.0; k];
-                for &r in g {
-                    for j in 0..k {
-                        gm[j] += data[j][r].unwrap();
-                    }
-                }
-                for v in &mut gm {
-                    *v /= g.len() as f64;
-                }
-                for &r in g {
-                    for a in 0..k {
-                        let da = data[a][r].unwrap() - gm[a];
-                        for b in 0..k {
-                            s[a][b] += da * data[b][r].unwrap() - da * gm[b];
-                        }
-                    }
-                }
-                // the expression above is da*(data[b]-gm[b]); recalc cleanly
+            for (gi, g) in groups.iter().enumerate() {
                 let mut s2 = zeros(k, k);
                 for &r in g {
                     for a in 0..k {
-                        let da = data[a][r].unwrap() - gm[a];
+                        let da = data[a][r].unwrap() - gmeans[gi][a];
                         for b in 0..k {
-                            let db = data[b][r].unwrap() - gm[b];
+                            let db = data[b][r].unwrap() - gmeans[gi][b];
                             s2[a][b] += da * db;
                         }
                     }
                 }
                 gcps.push(s2);
-                let _ = s;
             }
             let mut e = zeros(k, k);
             let mut h = zeros(k, k);
-            for (gi, g) in groups.iter().enumerate() {
+            for gi in 0..groups.len() {
                 for a in 0..k {
                     for b in 0..k {
                         e[a][b] += gcps[gi][a][b];
@@ -1117,14 +1075,13 @@ impl Interpreter {
         let (mean, cov) = moment_mean_cov(&rows);
         // Build constraint matrix A and target b and label
         let (test_label, a_mat, b_vec): (String, Mat, Vec<f64>) = if let Some((nm, m)) = equals_mat {
-            let m = if m.len() == 1 && m.first().map_or(0, Vec::len) == k {
-                m
-            } else if m.len() == k && m[0].len() == 1 {
-                m.iter().map(|r| vec![r[0]]).collect()
+            let b: Vec<f64> = if m.len() == 1 && m.first().map_or(0, Vec::len) == k {
+                m[0].clone()
+            } else if m.len() == k && m.first().map_or(0, Vec::len) == 1 {
+                m.iter().map(|r| r[0]).collect()
             } else {
-                m
+                return Err(rc_err(503, "equals() matrix must be 1xk or kx1"));
             };
-            let b: Vec<f64> = m.iter().map(|r| r[0]).collect();
             (
                 format!("Test that means equal vector {}", nm),
                 eye(k),
@@ -1133,11 +1090,7 @@ impl Interpreter {
         } else if zero {
             ("Test that means are zero".to_string(), eye(k), vec![0.0; k])
         } else if let Some((nm, m)) = linear_mat {
-            let kp1 = if m.first().map_or(0, Vec::len) == k + 1 {
-                true
-            } else {
-                false
-            };
+            let kp1 = m.first().map_or(0, Vec::len) == k + 1;
             let a: Mat = m
                 .iter()
                 .map(|r| r.iter().take(k).copied().collect())
@@ -1254,11 +1207,15 @@ impl Interpreter {
             gcov.push(cov);
         }
         if heterogeneous && m == 2 {
-            // Krishnamoorthy & Yu modification of Nel-Van der Merwe (KV)
+            // Krishnamoorthy & Yu (2004) modification of Nel-Van der Merwe (1986).
+            // gcov[j] is unbiased (divisor n_j - 1), so S_j / (n_j - 1) = gcov[j] / n_j.
             let n1 = groups[0].len() as f64;
             let n2 = groups[1].len() as f64;
-            let s1 = scale(&gcov[0], 1.0 / (n1 - 1.0));
-            let s2 = scale(&gcov[1], 1.0 / (n2 - 1.0));
+            if groups[0].len() <= k || groups[1].len() <= k {
+                return Err(rc_err(498, "singular covariance matrix"));
+            }
+            let s1 = scale(&gcov[0], 1.0 / n1);
+            let s2 = scale(&gcov[1], 1.0 / n2);
             let st = add(&s1, &s2);
             let st_inv = inverse(&st)?;
             let diff: Vec<f64> = (0..k).map(|j| gmean[0][j] - gmean[1][j]).collect();
@@ -1268,14 +1225,14 @@ impl Interpreter {
                 .map(|(x, y)| x * y)
                 .sum::<f64>();
             let a1 = {
-                let p = matmul(&matmul(&s1, &st_inv), &matmul(&s1, &st_inv));
-                let q = scale(&matmul(&s1, &st_inv), 1.0);
-                (trace(&p) + trace(&q).powi(2) - 2.0 * trace(&q)) / (n1 - 1.0)
+                let q = matmul(&s1, &st_inv);
+                let p = matmul(&q, &q);
+                (trace(&p) + trace(&q).powi(2)) / (n1 - 1.0)
             };
             let a2 = {
-                let p = matmul(&matmul(&s2, &st_inv), &matmul(&s2, &st_inv));
-                let q = scale(&matmul(&s2, &st_inv), 1.0);
-                (trace(&p) + trace(&q).powi(2) - 2.0 * trace(&q)) / (n2 - 1.0)
+                let q = matmul(&s2, &st_inv);
+                let p = matmul(&q, &q);
+                (trace(&p) + trace(&q).powi(2)) / (n2 - 1.0)
             };
             let v = k as f64 * (k as f64 + 1.0) / (a1 + a2);
             let f = (v - k as f64 + 1.0) / (v * k as f64) * t2;
@@ -1302,26 +1259,40 @@ impl Interpreter {
             return Ok(());
         }
         if lr {
-            // Fit common mean iteratively (Mardia-Kent-Bibby) and compute LR.
+            // Fit common mean iteratively (Mardia-Kent-Bibby 1979) using MLE covariances S_j (divisor n_j).
+            if groups.iter().any(|g| g.len() <= k) {
+                return Err(rc_err(498, "singular covariance matrix"));
+            }
             let njs: Vec<f64> = groups.iter().map(|g| g.len() as f64).collect();
-            let mut covs: Vec<Mat> = gcov.clone();
-            let mut mu: Vec<f64> = gmean[0].clone();
-            let mut chi2 = f64::NAN;
-            for _ in 0..200 {
-                let mut new_covs = Vec::new();
-                for (j, gc) in gcov.iter().enumerate() {
-                    let d: Vec<f64> = (0..k).map(|t| gmean[j][t] - mu[t]).collect();
-                    new_covs.push(add(gc, &outer(&d, &d)));
-                }
+            let gcov_n: Vec<Mat> = gcov
+                .iter()
+                .enumerate()
+                .map(|(j, gc)| scale(gc, (njs[j] - 1.0) / njs[j]))
+                .collect();
+            let mut mu: Vec<f64> = {
                 let mut num = vec![0.0; k];
                 let mut den = zeros(k, k);
-                for (j, cj) in new_covs.iter().enumerate() {
-                    let inv = inverse(cj)?;
-                    let w = scale(&inv, njs[j]);
+                for (j, sj) in gcov_n.iter().enumerate() {
+                    let w = scale(&inverse(sj)?, njs[j]);
                     den = add(&den, &w);
                     let t = matvec(&w, &gmean[j]);
-                    for t_i in 0..k {
-                        num[t_i] += t[t_i];
+                    for i in 0..k {
+                        num[i] += t[i];
+                    }
+                }
+                matvec(&inverse(&den)?, &num)
+            };
+            for _ in 0..500 {
+                let mut num = vec![0.0; k];
+                let mut den = zeros(k, k);
+                for (j, sj) in gcov_n.iter().enumerate() {
+                    let d: Vec<f64> = (0..k).map(|t| gmean[j][t] - mu[t]).collect();
+                    let sigma_j = add(sj, &outer(&d, &d));
+                    let w = scale(&inverse(&sigma_j)?, njs[j]);
+                    den = add(&den, &w);
+                    let t = matvec(&w, &gmean[j]);
+                    for i in 0..k {
+                        num[i] += t[i];
                     }
                 }
                 let new_mu = matvec(&inverse(&den)?, &num);
@@ -1331,20 +1302,20 @@ impl Interpreter {
                     .map(|(a, b)| (a - b).abs())
                     .fold(0.0, f64::max);
                 mu = new_mu;
-                covs = new_covs;
                 if delta < 1e-12 {
                     break;
                 }
             }
-            chi2 = 0.0;
-            for j in 0..m {
+            let mut chi2 = 0.0;
+            for (j, sj) in gcov_n.iter().enumerate() {
                 let d: Vec<f64> = (0..k).map(|t| gmean[j][t] - mu[t]).collect();
-                let inv = inverse(&covs[j])?;
-                let quad = d
+                let inv_sj = inverse(sj)?;
+                let quad: f64 = d
                     .iter()
-                    .zip(&matvec(&inv, &d))
+                    .zip(&matvec(&inv_sj, &d))
                     .map(|(a, b)| a * b)
-                    .sum::<f64>();
+                    .sum();
+                // |S_j + d d'| / |S_j| = 1 + d' S_j^{-1} d (matrix determinant lemma)
                 chi2 += njs[j] * (1.0 + quad).ln();
             }
             let df = (k * (m - 1)) as f64;
@@ -1362,18 +1333,19 @@ impl Interpreter {
             self.r_results.insert("df".to_string(), Cell::Number(df));
             self.r_results.insert("p_chi2".to_string(), Cell::Number(p));
             self.r_results.insert("chi2type".to_string(), Cell::String("LR".to_string()));
+            self.r_matrices.insert("M".to_string(), StataMatrix::new(1, k, mu));
             return Ok(());
         }
-        // More than 2 groups: Wald / James
+        // More than 2 groups: Wald / James (W_j = (S_j / (n_j - 1))^{-1} = n_j * gcov[j]^{-1})
         if groups.iter().any(|g| g.len() <= k) {
-            return Err("singular covariance matrix".to_string());
+            return Err(rc_err(498, "singular covariance matrix"));
         }
         let mut wsum = zeros(k, k);
         let mut wins: Vec<Mat> = Vec::new();
         for j in 0..m {
-            let inv = inverse(&gcov[j])?;
-            wins.push(inv.clone());
+            let inv = scale(&inverse(&gcov[j])?, njs[j]);
             wsum = add(&wsum, &inv);
+            wins.push(inv);
         }
         let winv = inverse(&wsum)?;
         let mut num = vec![0.0; k];
@@ -1406,15 +1378,11 @@ impl Interpreter {
             bterm += tr2 / nj + tr * tr / (2.0 * nj);
         }
         let b = bterm / (r * (r + 2.0));
-        // James upper quantile inversion: find c such that P(T > tstat) = p.
         let p_chi2 = chi2_sf(tstat, r);
-        // Solve tstat = chi2_r(p) * (a + b*chi2_r(p)) for p via bisection
         let mut lo = 1e-12_f64;
         let mut hi = 1.0 - 1e-12_f64;
         for _ in 0..100 {
             let mid = 0.5 * (lo + hi);
-            let q = chi2_sf(tstat / (a + b * tstat.min(1e9)), r).max(0.0);
-            // Instead compare tstat against adjusted critical value at p=mid.
             let crit0 = chi2_ppf(1.0 - mid, r);
             let crit = crit0 * (a + b * crit0);
             if crit < tstat {
@@ -1422,7 +1390,6 @@ impl Interpreter {
             } else {
                 lo = mid;
             }
-            let _ = q;
         }
         let p_james = 0.5 * (lo + hi);
         if !quiet {
@@ -1437,7 +1404,8 @@ impl Interpreter {
         self.r_results.clear();
         self.r_results.insert("chi2".to_string(), Cell::Number(tstat));
         self.r_results.insert("df".to_string(), Cell::Number(r));
-        self.r_results.insert("p_chi2".to_string(), Cell::Number(p_james));
+        self.r_results.insert("p_chi2".to_string(), Cell::Number(p_chi2));
+        self.r_results.insert("p_chi2_James".to_string(), Cell::Number(p_james));
         self.r_results.insert("chi2type".to_string(), Cell::String("Wald".to_string()));
         let _ = keys;
         Ok(())
@@ -1495,9 +1463,13 @@ impl Interpreter {
                 ("Test that covariance matrix is diagonal".to_string(), c, k * (k - 1) / 2)
             }
             "spherical" => {
+                if k < 2 {
+                    return Err(rc_err(102, "mvtest covariances requires at least 2 variables"));
+                }
                 let tr = trace(&cov);
+                let ld = log_det_pd(&cov).ok_or_else(|| rc_err(498, "covariance matrix is not positive definite"))?;
                 let b = (nf - 1.0) - (2.0 * k as f64 * k as f64 + k as f64 + 2.0) / (6.0 * k as f64);
-                let c = b * (k as f64 * (tr / k as f64).ln() - log_det(&cov) - k as f64 * (k as f64).ln());
+                let c = b * (k as f64 * (tr / k as f64).ln() - ld);
                 (
                     "Test that covariance matrix is spherical".to_string(),
                     c,
@@ -1574,6 +1546,9 @@ impl Interpreter {
                 }
                 let a2: f64 = k.pow(2) as f64
                     - blocks.iter().map(|b| b.len().pow(2) as f64).sum::<f64>();
+                if a2 <= 0.0 {
+                    return Err(rc_err(198, "block() must specify at least 2 nonempty blocks"));
+                }
                 let a3: f64 = k.pow(3) as f64
                     - blocks.iter().map(|b| b.len().pow(3) as f64).sum::<f64>();
                 let num = 2.0 * a3 + 3.0 * a2;
@@ -1584,9 +1559,12 @@ impl Interpreter {
                         .iter()
                         .map(|&i| b.iter().map(|&j| cov[i][j]).collect())
                         .collect();
-                    sum_log += log_det(&submat);
+                    sum_log += log_det_pd(&submat)
+                        .ok_or_else(|| rc_err(498, "block covariance matrix is not positive definite"))?;
                 }
-                let c = factor * (sum_log - log_det(&cov));
+                let ld_cov = log_det_pd(&cov)
+                    .ok_or_else(|| rc_err(498, "covariance matrix is not positive definite"))?;
+                let c = factor * (sum_log - ld_cov);
                 (
                     "Test that covariance matrix is block diagonal".to_string(),
                     c,
@@ -1644,9 +1622,14 @@ impl Interpreter {
             groups
         };
         let m = groups.len();
+        if m < 2 {
+            return Err(rc_err(420, "mvtest covariances, by() requires at least 2 groups"));
+        }
+        if groups.iter().any(|g| g.len() <= k) {
+            return Err(rc_err(498, "singular covariance matrix in one or more groups"));
+        }
         let njs: Vec<f64> = groups.iter().map(|g| g.len() as f64).collect();
         let n_total: f64 = njs.iter().sum();
-        let mut covs_n: Vec<Mat> = Vec::new();
         let mut covs_u: Vec<Mat> = Vec::new();
         for g in &groups {
             let rows: Vec<Vec<f64>> = g
@@ -1654,27 +1637,28 @@ impl Interpreter {
                 .map(|&r| (0..k).map(|j| data[j][r].unwrap()).collect())
                 .collect();
             let (_, cu) = moment_mean_cov(&rows);
-            let cn = scale(&cu, (g.len() - 1) as f64 / g.len() as f64);
             covs_u.push(cu);
-            covs_n.push(cn);
         }
+        // S_pool = sum((n_j - 1) * S_u_j) / (N - m)
         let mut spool = zeros(k, k);
         for j in 0..m {
-            let w = njs[j] / (n_total - m as f64);
+            let w = (njs[j] - 1.0) / (n_total - m as f64);
             for a in 0..k {
                 for b in 0..k {
-                    spool[a][b] += w * covs_n[j][a][b];
+                    spool[a][b] += w * covs_u[j][a][b];
                 }
             }
         }
-        let mut log_m = 0.0;
-        let mut neg2lm = -(n_total - m as f64) * log_det(&spool);
+        let ld_pool = log_det_pd(&spool)
+            .ok_or_else(|| rc_err(498, "pooled covariance matrix is not positive definite"))?;
+        let mut sum_ld_j = 0.0;
         for j in 0..m {
-            let sj_scaled = scale(&covs_u[j], njs[j] / (njs[j] - 1.0));
-            log_m += (njs[j] - 1.0) * log_det(&sj_scaled);
-            let _ = log_m;
-            neg2lm += (njs[j] - 1.0) * log_det(&sj_scaled);
+            let ld_j = log_det_pd(&covs_u[j])
+                .ok_or_else(|| rc_err(498, "group covariance matrix is not positive definite"))?;
+            sum_ld_j += (njs[j] - 1.0) * ld_j;
         }
+        // -2 ln(M) = (N - m) ln|S_pool| - sum (n_j - 1) ln|S_u_j| >= 0
+        let neg2lm = ((n_total - m as f64) * ld_pool - sum_ld_j).max(0.0);
         let mut c1_sum = 0.0;
         let mut c2_sum = 0.0;
         for j in 0..m {
@@ -1689,22 +1673,32 @@ impl Interpreter {
             / (6.0 * (m as f64 - 1.0));
         let chi2 = (1.0 - c1) * neg2lm;
         let a1 = ((m - 1) * k * (k + 1)) as f64 / 2.0;
-        let a2 = (a1 + 2.0) / (c2 - c1 * c1).abs();
-        let b1 = (1.0 - c1 - a1 / a2) / a1;
-        let b2 = (1.0 - c1 + 2.0 / a2) / a2;
-        let (f_box, df1, df2) = if c2 > c1 * c1 {
-            (-2.0 * b1 * log_m, a1, a2)
+        let diff_c = c2 - c1 * c1;
+        let (f_box, df1, df2) = if diff_c.abs() < 1e-15 {
+            (chi2 / a1, a1, f64::INFINITY)
         } else {
-            let d1 = a2;
-            let d2 = a1;
-            (
-                2.0 * d2 * b2 * log_m / (d1 * (1.0 + 2.0 * b2 * log_m)),
-                d1,
-                d2,
-            )
+            let a2 = (a1 + 2.0) / diff_c.abs();
+            let b1 = (1.0 - c1 - a1 / a2) / a1;
+            let b2 = (1.0 - c1 + 2.0 / a2) / a2;
+            if diff_c > 0.0 {
+                (b1 * neg2lm, a1, a2)
+            } else {
+                // Box (1949): F = a2 * b2 * (-2 ln M) / (a1 * (1 - b2 * (-2 ln M)))
+                let denom = a1 * (1.0 - b2 * neg2lm);
+                let f = if denom > 0.0 {
+                    (a2 * b2 * neg2lm) / denom
+                } else {
+                    f64::NAN
+                };
+                (f, a1, a2)
+            }
         };
         let p_chi2 = chi2_sf(chi2, a1);
-        let p_f = f_sf(f_box.abs(), df1, df2);
+        let p_f = if df2.is_infinite() {
+            chi2_sf(chi2, a1)
+        } else {
+            f_sf(f_box, df1, df2)
+        };
         if !quiet {
             println!(
                 "Test of equality of covariance matrices across {} samples",
@@ -1713,7 +1707,7 @@ impl Interpreter {
             println!("       Modified LR chi2 = {:>10.4}", neg2lm);
             println!(
                 "      Box F({},{}) = {:>10.2}         Prob > F = {:>10.4}",
-                df1, fmt(df2, 1), f_box.abs(), p_f
+                df1, fmt(df2, 1), f_box, p_f
             );
             println!(
                 "           Box chi2({}) = {:>10.2}      Prob > chi2 = {:>10.4}",
@@ -1724,7 +1718,7 @@ impl Interpreter {
         self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
         self.r_results.insert("df".to_string(), Cell::Number(a1));
         self.r_results.insert("p_chi2".to_string(), Cell::Number(p_chi2));
-        self.r_results.insert("F_Box".to_string(), Cell::Number(f_box.abs()));
+        self.r_results.insert("F_Box".to_string(), Cell::Number(f_box));
         self.r_results.insert("df_m_Box".to_string(), Cell::Number(df1));
         self.r_results.insert("df_r_Box".to_string(), Cell::Number(df2));
         self.r_results.insert("p_F_Box".to_string(), Cell::Number(p_f));
@@ -1797,7 +1791,7 @@ impl Interpreter {
                 .zip(&matvec(&mid, &zdiag))
                 .map(|(a, b)| a * b)
                 .sum::<f64>();
-            let c = 0.5 * (trace(&zz) - quad);
+            let c = 0.5 * trace(&zz) - quad;
             (
                 format!("Test that correlation matrix equals specified pattern {}", nm),
                 c,
@@ -1805,6 +1799,9 @@ impl Interpreter {
             )
         } else {
             let _ = compound;
+            if k < 3 {
+                return Err(rc_err(102, "mvtest correlations, compound requires at least 3 variables"));
+            }
             // Lawley (1963) test for compound symmetry
             let mut rbar = 0.0;
             let mut cnt = 0.0;
@@ -1815,6 +1812,9 @@ impl Interpreter {
                 }
             }
             rbar /= cnt;
+            if (1.0 - rbar).abs() < 1e-12 {
+                return Err(rc_err(498, "average correlation equals 1; Lawley test undefined"));
+            }
             let mut rh = vec![0.0; k];
             for h in 0..k {
                 let mut s = 0.0;
@@ -1930,7 +1930,7 @@ impl Interpreter {
                 .zip(&matvec(&mid, &zd))
                 .map(|(a, b)| a * b)
                 .sum::<f64>();
-            chi2 += 0.5 * (trace(&zz) - quad);
+            chi2 += 0.5 * trace(&zz) - quad;
         }
         let df = (m - 1) * k * (k - 1) / 2;
         let p = chi2_sf(chi2, df as f64);
@@ -1985,9 +1985,14 @@ impl Interpreter {
                 return Err(format!("mvtest normality option is not implemented: {opt}"));
             }
         }
-        let _ = (want_skew, want_kurt);
         if stats_all {
+            want_skew = true;
+            want_kurt = true;
             want_hz = true;
+            want_dh = true;
+        }
+        if !want_skew && !want_kurt && !want_hz && !want_dh {
+            // Stata 19 default: Doornik-Hansen omnibus test.
             want_dh = true;
         }
         let (names, rows, _u, _f) = complete_matrix(self, &var_part, &qualifiers)?;
@@ -2050,61 +2055,76 @@ impl Interpreter {
         let (mean, cov_u) = moment_mean_cov(&rows);
         let nf = n as f64;
         let cov_n = scale(&cov_u, (nf - 1.0) / nf);
-        let mskew = mardia_skewness(&rows, &mean, &cov_n);
-        let mkurt = mardia_kurtosis(&rows, &mean, &cov_n);
-        let df_skew = (k * (k + 1) * (k + 2)) / 6;
-        let z1 = (nf + 1.0) * (k as f64 + 1.0) * (nf + 3.0) / 6.0
-            / ((nf + 1.0) * (k as f64 + 1.0) - 6.0)
-            * mskew;
-        let p_skew = chi2_sf(z1, df_skew as f64);
-        let z2 = (mkurt - k as f64 * (k as f64 + 2.0)) / (8.0 * k as f64 * (k as f64 + 2.0) / nf).sqrt();
-        let chi2_kurt = z2 * z2;
-        let p_kurt = chi2_sf(chi2_kurt, 1.0);
-        let (hz, p_hz, e_hz, v_hz, z_hz) = henze_zirkler(&rows, &mean, &cov_n);
-        let (dh_chi2, df_dh, p_dh, u_dh) = doornik_hansen(&rows);
+        self.r_results.clear();
         if !quiet {
             println!();
             println!("Test for multivariate normality");
-            println!(
-                "     Mardia mSkewness = {:>11.6}      chi2({}) = {:>11.3}   Prob>chi2 = {:>7.4}",
-                mskew, df_skew, z1, p_skew
-            );
-            println!(
-                "     Mardia mKurtosis = {:>11.5}       chi2(1) = {:>11.3}   Prob>chi2 = {:>7.4}",
-                mkurt, chi2_kurt, p_kurt
-            );
-            println!(
-                "     Henze-Zirkler    = {:>11.7}       chi2(1) = {:>11.3}   Prob>chi2 = {:>7.4}",
-                hz, z_hz * z_hz, p_hz
-            );
-            println!(
-                "     Doornik-Hansen                       chi2({}) = {:>11.3}   Prob>chi2 = {:>7.4}",
-                df_dh, dh_chi2, p_dh
-            );
         }
-        self.r_results.clear();
-        for (k_, v) in [
-            ("mskew", mskew),
-            ("chi2_mskew", z1),
-            ("df_mskew", df_skew as f64),
-            ("p_mskew", p_skew),
-            ("mkurt", mkurt),
-            ("chi2_mkurt", chi2_kurt),
-            ("z_mkurt", z2),
-            ("p_mkurt", p_kurt),
-            ("hz", hz),
-            ("z_hz", z_hz),
-            ("E_hz", e_hz),
-            ("V_hz", v_hz),
-            ("p_hz", p_hz),
-            ("chi2_dh", dh_chi2),
-            ("df_dh", df_dh as f64),
-            ("p_dh", p_dh),
-        ] {
-            self.r_results.insert(k_.to_string(), Cell::Number(v));
+        if want_skew {
+            let mskew = mardia_skewness(&rows, &mean, &cov_n);
+            let df_skew = (k * (k + 1) * (k + 2)) / 6;
+            let z1 = (nf + 1.0) * (k as f64 + 1.0) * (nf + 3.0) / 6.0
+                / ((nf + 1.0) * (k as f64 + 1.0) - 6.0)
+                * mskew;
+            let p_skew = chi2_sf(z1, df_skew as f64);
+            if !quiet {
+                println!(
+                    "     Mardia mSkewness = {:>11.6}      chi2({}) = {:>11.3}   Prob>chi2 = {:>7.4}",
+                    mskew, df_skew, z1, p_skew
+                );
+            }
+            self.r_results.insert("mskew".to_string(), Cell::Number(mskew));
+            self.r_results.insert("chi2_mskew".to_string(), Cell::Number(z1));
+            self.r_results.insert("df_mskew".to_string(), Cell::Number(df_skew as f64));
+            self.r_results.insert("p_mskew".to_string(), Cell::Number(p_skew));
+            self.r_results.insert("rank_mskew".to_string(), Cell::Number(k as f64));
         }
-        self.r_matrices
-            .insert("U_dh".to_string(), to_stata_matrix(k, 4, &u_dh));
+        if want_kurt {
+            let mkurt = mardia_kurtosis(&rows, &mean, &cov_n);
+            let z2 = (mkurt - k as f64 * (k as f64 + 2.0)) / (8.0 * k as f64 * (k as f64 + 2.0) / nf).sqrt();
+            let chi2_kurt = z2 * z2;
+            let p_kurt = chi2_sf(chi2_kurt, 1.0);
+            if !quiet {
+                println!(
+                    "     Mardia mKurtosis = {:>11.5}       chi2(1) = {:>11.3}   Prob>chi2 = {:>7.4}",
+                    mkurt, chi2_kurt, p_kurt
+                );
+            }
+            self.r_results.insert("mkurt".to_string(), Cell::Number(mkurt));
+            self.r_results.insert("chi2_mkurt".to_string(), Cell::Number(chi2_kurt));
+            self.r_results.insert("z_mkurt".to_string(), Cell::Number(z2));
+            self.r_results.insert("p_mkurt".to_string(), Cell::Number(p_kurt));
+            self.r_results.insert("rank_mkurt".to_string(), Cell::Number(k as f64));
+        }
+        if want_hz {
+            let (hz, p_hz, e_hz, v_hz, z_hz) = henze_zirkler(&rows, &mean, &cov_n);
+            if !quiet {
+                println!(
+                    "     Henze-Zirkler    = {:>11.7}       chi2(1) = {:>11.3}   Prob>chi2 = {:>7.4}",
+                    hz, z_hz * z_hz, p_hz
+                );
+            }
+            self.r_results.insert("hz".to_string(), Cell::Number(hz));
+            self.r_results.insert("z_hz".to_string(), Cell::Number(z_hz));
+            self.r_results.insert("E_hz".to_string(), Cell::Number(e_hz));
+            self.r_results.insert("V_hz".to_string(), Cell::Number(v_hz));
+            self.r_results.insert("p_hz".to_string(), Cell::Number(p_hz));
+            self.r_results.insert("rank_hz".to_string(), Cell::Number(k as f64));
+        }
+        if want_dh {
+            let (dh_chi2, df_dh, p_dh, u_dh) = doornik_hansen(&rows);
+            if !quiet {
+                println!(
+                    "     Doornik-Hansen                       chi2({}) = {:>11.3}   Prob>chi2 = {:>7.4}",
+                    df_dh, dh_chi2, p_dh
+                );
+            }
+            self.r_results.insert("chi2_dh".to_string(), Cell::Number(dh_chi2));
+            self.r_results.insert("df_dh".to_string(), Cell::Number(df_dh as f64));
+            self.r_results.insert("p_dh".to_string(), Cell::Number(p_dh));
+            self.r_matrices
+                .insert("U_dh".to_string(), to_stata_matrix(k, 4, &u_dh));
+        }
         Ok(())
     }
 }
@@ -2161,7 +2181,7 @@ pub(super) fn covariance_to_corr(cov: &[Vec<f64>]) -> Mat {
     r
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(super) struct QuartetStat {
     pub name: &'static str,
     pub stat: f64,
@@ -2175,9 +2195,6 @@ pub(super) struct QuartetStat {
 /// Compute Wilks, Pillai, Lawley-Hotelling, and Roy statistics and their
 /// approximate/exact F transformations.
 pub(super) fn manova_quartet(h: &Mat, e: &Mat, p: f64, df_h: f64, df_e: f64) -> (Vec<f64>, Vec<QuartetStat>) {
-    let e_inv = inverse(e).unwrap_or_else(|_| eye(e.len()));
-    let eh = matmul(&e_inv, h);
-    // symmetrize for eigen (E^-1 H has real eigenvalues; use B^{-1/2} formulation)
     let (evals, _) = generalized_eigen_symmetric(h, e);
     let lambdas: Vec<f64> = evals.into_iter().filter(|&v| v > 1e-12).collect();
     let s = p.min(df_h);
@@ -2185,7 +2202,6 @@ pub(super) fn manova_quartet(h: &Mat, e: &Mat, p: f64, df_h: f64, df_e: f64) -> 
     let pillai: f64 = lambdas.iter().map(|l| l / (1.0 + l)).sum();
     let lh: f64 = lambdas.iter().sum();
     let roy = lambdas.first().copied().unwrap_or(0.0);
-    let _ = eh;
     let m = (df_h - p).abs() - 1.0;
     let m = m / 2.0;
     let n = (df_e - p - 1.0) / 2.0;
@@ -2421,9 +2437,9 @@ fn henze_zirkler(rows: &[Vec<f64>], mean: &[f64], cov: &Mat) -> (f64, f64, f64, 
         let q: f64 = d.iter().zip(&matvec(&inv, &d)).map(|(a, b)| a * b).sum();
         t2 += (-beta2 * q / (2.0 * (1.0 + beta2))).exp();
     }
-    let t = t1 / (n * n)
-        - 2.0 * (1.0 + beta2).powf(-(k as f64) / 2.0) * t2 / n
-        + (1.0 + 2.0 * beta2).powf(-(k as f64) / 2.0);
+    let t = t1 / n
+        - 2.0 * (1.0 + beta2).powf(-(k as f64) / 2.0) * t2
+        + n * (1.0 + 2.0 * beta2).powf(-(k as f64) / 2.0);
     let e_t = 1.0
         - (1.0 + 2.0 * beta2).powf(-(k as f64) / 2.0)
             * (1.0
@@ -2443,8 +2459,9 @@ fn henze_zirkler(rows: &[Vec<f64>], mean: &[f64], cov: &Mat) -> (f64, f64, f64, 
             * (1.0
                 + (3.0 * k as f64 * beta2 * beta2) / (2.0 * w)
                 + (k as f64 * (k as f64 + 2.0) * beta2.powi(4)) / (2.0 * w * w));
-    let vz = (1.0 + var_t / (e_t * e_t)).ln().max(0.0).sqrt();
-    let ez = e_t.ln() - vz / 2.0;
+    let vz2 = (1.0 + var_t / (e_t * e_t)).ln().max(0.0);
+    let vz = vz2.sqrt();
+    let ez = e_t.ln() - vz2 / 2.0;
     let z = (t.ln() - ez) / vz;
     let p = 2.0 * (1.0 - normal_cdf(z.abs()));
     (t, p, e_t, var_t, z)
@@ -2475,33 +2492,42 @@ pub(super) fn doornik_hansen(rows: &[Vec<f64>]) -> (f64, usize, f64, Mat) {
     let (evals, h) = eigen_symmetric(&c);
     // Xdot = Xc * V * H * Lambda^{-1/2} * H'
     // V = diag(1/sd)
+    let mut c_inv_sqrt = zeros(k, k);
+    for a in 0..k {
+        for b in 0..k {
+            let mut s = 0.0;
+            for j in 0..k {
+                let lam = evals[j].max(1e-30).sqrt();
+                s += h[a][j] * h[b][j] / lam;
+            }
+            c_inv_sqrt[a][b] = s;
+        }
+    }
     let mut u = zeros(k, 4);
     let mut chi2 = 0.0;
     let nf = n as f64;
     for j in 0..k {
-        // transform rows to orthonormal coordinates: y = (Xc/sd) * H_j * lambda_j^{-1/2}
-        let lam = evals[j].max(1e-30).sqrt();
         let mut y = vec![0.0; n];
         for (ri, r) in rows.iter().enumerate() {
             let mut s = 0.0;
             for t in 0..k {
                 let z = (r[t] - mean[t]) / sd[t].max(1e-30);
-                s += z * h[t][j];
+                s += z * c_inv_sqrt[t][j];
             }
-            y[ri] = s / lam;
+            y[ri] = s;
         }
         let m2 = 1.0;
         let m3 = y.iter().map(|v| v.powi(3)).sum::<f64>() / nf;
         let m4 = y.iter().map(|v| v.powi(4)).sum::<f64>() / nf;
-        let b1 = m3 * m3; // squared skewness? D'Agostino uses sqrt(b1) = m3
+        let b1 = m3 * m3;
         let sqrt_b1 = m3;
         let b2 = m4 / m2;
-        // skewness z1
-        let y_skew = sqrt_b1
-            * ((nf + 1.0) * (nf + 3.0) / (6.0 * (nf - 2.0))).sqrt();
+        // skewness z1 (D'Agostino 1970, matching Stata 19 [MV] mvtest normality)
         let beta2 = (3.0 * (nf * nf + 27.0 * nf - 70.0) * (nf + 1.0) * (nf + 3.0))
             / ((nf - 2.0) * (nf + 5.0) * (nf + 7.0) * (nf + 9.0));
         let omega2 = -1.0 + (2.0 * (beta2 - 1.0)).sqrt();
+        let y_skew = sqrt_b1
+            * ((omega2 - 1.0) * (nf + 1.0) * (nf + 3.0) / (12.0 * (nf - 2.0))).sqrt();
         let delta = (0.5 * omega2.ln()).sqrt().recip();
         let z1 = delta * (y_skew + (y_skew * y_skew + 1.0).sqrt()).ln();
         // kurtosis z2 (Doornik-Hansen formulas)
@@ -2527,127 +2553,1046 @@ pub(super) fn doornik_hansen(rows: &[Vec<f64>]) -> (f64, usize, f64, Mat) {
 // Rotation and plot adapters
 // ---------------------------------------------------------------------------
 
+pub(super) fn save_mv_svg(interp: &mut Interpreter, svg: String, options: &str, quiet: bool) -> Result<(), String> {
+    let opts = split_option_tokens(options);
+    for opt in &opts {
+        if let Some(nm) = parse_paren_option(opt, &["name"]) {
+            let (nstr, _) = split_comma(&nm);
+            let key = strip_quotes(nstr.trim()).to_string();
+            if !key.is_empty() {
+                interp.named_graphs.insert(key, svg.clone());
+            }
+        }
+        if let Some(sv) = parse_paren_option(opt, &["saving"]) {
+            let (fname, fopts) = split_comma(&sv);
+            let fname = strip_quotes(fname.trim());
+            let replace = fopts.to_ascii_lowercase().contains("replace");
+            let mut path = interp.resolve_path(fname)?;
+            if path.extension().is_none() {
+                path.set_extension("svg");
+            }
+            if path.exists() && !replace {
+                return Err(rc_err(
+                    602,
+                    format!("file {} already exists; specify replace", path.display()),
+                ));
+            }
+            if let Some(p) = path.parent() {
+                if !p.as_os_str().is_empty() {
+                    let _ = std::fs::create_dir_all(p);
+                }
+            }
+            std::fs::write(&path, &svg)
+                .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+            if !quiet {
+                println!("(file {} written in SVG format)", path.display());
+            }
+        }
+    }
+    interp.last_graph_svg = Some(svg);
+    Ok(())
+}
+
+fn opt_title(options: &str, default_title: &str) -> String {
+    for opt in split_option_tokens(options) {
+        if let Some(t) = parse_paren_option(&opt, &["title"]) {
+            let s = strip_quotes(t.trim());
+            if !s.is_empty() {
+                return s.to_string();
+            }
+        }
+    }
+    default_title.to_string()
+}
+
+fn opt_subtitle(options: &str) -> String {
+    for opt in split_option_tokens(options) {
+        if let Some(t) = parse_paren_option(&opt, &["subtitle"]) {
+            return strip_quotes(t.trim()).to_string();
+        }
+    }
+    String::new()
+}
+
+fn opt_dim_pair(options: &str, default: (usize, usize)) -> (usize, usize) {
+    for opt in split_option_tokens(options) {
+        if let Some(inner) = parse_paren_option(&opt, &["dim", "dimensions", "components", "factors"]) {
+            let nums: Vec<usize> = inner
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter_map(|t| t.trim().parse::<usize>().ok())
+                .collect();
+            if nums.len() >= 2 {
+                return (nums[0].max(1) - 1, nums[1].max(1) - 1);
+            } else if nums.len() == 1 {
+                return (0, nums[0].max(2) - 1);
+            }
+        }
+    }
+    default
+}
+
 pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, quiet: bool) -> Result<(), String> {
-    let _ = rest;
-    if !quiet && !interp.options.quiet {
-        println!("[dodo] skipping GUI/graph command: {name}");
-    }
-    Ok(())
-}
-
-pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
-    let (main, options) = split_comma(rest.trim());
+    let (main, options) = split_comma(rest);
     let opt_low = options.to_ascii_lowercase();
-    let _ = main;
-    let normalize = opt_low.contains("normalize") || opt_low.contains("normal");
-    let a = if let Some(sm) = interp.e_matrices.get("L") {
-        stata_to_mat(sm)
-    } else if let Some((name, sm)) = interp.r_matrices.iter().next() {
-        let _ = name;
-        stata_to_mat(sm)
-    } else {
-        return Err(rc_err(301, "last estimates not found"));
-    };
-    let p = a.len();
-    let k = a.first().map_or(0, Vec::len);
-    let (mut at, t) = varimax_rotation(&a, normalize);
-    // Normalize sign convention: make largest absolute loading in each column positive.
-    for j in 0..k {
-        let mut best_i = 0;
-        for i in 0..p {
-            if at[i][j].abs() > at[best_i][j].abs() { best_i = i; }
-        }
-        if at[best_i][j] < 0.0 {
-            for i in 0..p { at[i][j] = -at[i][j]; }
-        }
-    }
-    let flat_at: Vec<f64> = at.iter().flatten().copied().collect();
-    let flat_t: Vec<f64> = t.iter().flatten().copied().collect();
-    let old_names = interp.e_matrices.get("L").map(|sm| (sm.row_names.clone(), sm.col_names.clone()));
-    let mut at_mat = StataMatrix::new(p, k, flat_at);
-    if let Some((rn, cn)) = &old_names {
-        at_mat.row_names = rn.clone();
-        at_mat.col_names = cn.clone();
-    }
-    if at_mat.row_names.len() < p { at_mat.row_names = (1..=p).map(|i| format!("c{i}")).collect(); }
-    if at_mat.col_names.len() < k { at_mat.col_names = (1..=k).map(|j| format!("Factor{j}")).collect(); }
-    let mut t_mat = StataMatrix::new(k, k, flat_t);
-    t_mat.row_names = at_mat.col_names.clone();
-    t_mat.col_names = at_mat.col_names.clone();
-    interp.e_matrices.insert("L".to_string(), at_mat.clone());
-    interp.r_matrices.insert("AT".to_string(), at_mat.clone());
-    interp.r_matrices.insert("T".to_string(), t_mat);
-    interp.e_results.insert("rotation".to_string(), Cell::String("varimax".to_string()));
-    if !quiet {
-        println!("Factor analysis/correlation                        Rotated");
-        print!("  {:14}", "Variable");
-        for j in 0..k { print!("   Factor{:>2}", j + 1); }
-        println!();
-        for i in 0..p {
-            print!("  {:14}", at_mat.row_names.get(i).cloned().unwrap_or_else(|| format!("c{}", i + 1)));
-            for j in 0..k { print!("   {:>8.4}", at[i][j]); }
-            println!();
-        }
-    }
-    Ok(())
-}
+    let sub = opt_subtitle(options);
+    let low_name = name.to_ascii_lowercase();
 
-fn varimax_rotation(loadings: &Mat, normalize: bool) -> (Mat, Mat) {
-    let p = loadings.len();
-    let k = loadings.first().map_or(0, Vec::len);
-    let mut a: Vec<Vec<f64>> = loadings.clone();
-    let mut norms = vec![1.0; p];
-    if normalize {
-        for i in 0..p {
-            let ss: f64 = a[i].iter().map(|v| v * v).sum();
-            norms[i] = if ss > 1e-12 { ss.sqrt() } else { 1.0 };
-            for j in 0..k { a[i][j] /= norms[i]; }
+    let svg = match low_name.as_str() {
+        "screeplot" | "scree" => {
+            let show_mean = opt_low.contains("mean");
+            let mspec = main.trim();
+            let evals: Vec<f64> = if !mspec.is_empty() {
+                let raw = parse_matrix_arg(interp, mspec)?;
+                if raw.len() == 1 {
+                    raw[0].clone()
+                } else {
+                    raw.iter().map(|r| r.first().copied().unwrap_or(0.0)).collect()
+                }
+            } else if let Some(ev) = interp.e_matrices.get("Ev").or_else(|| interp.e_matrices.get("ev")).or_else(|| interp.e_matrices.get("Sv")) {
+                ev.data.clone()
+            } else if let Some(ref f) = interp.mv_state.last_pca {
+                f.evals.clone()
+            } else if let Some(ref f) = interp.mv_state.last_factor_fit {
+                f.evals.clone()
+            } else if let Some(ref f) = interp.mv_state.last_ca {
+                f.sing.clone()
+            } else if let Some(ref f) = interp.mv_state.last_mca {
+                f.ev.clone()
+            } else if let Some(ref f) = interp.mv_state.last_mds {
+                f.eigvals.clone()
+            } else {
+                return Err(rc_err(301, "last estimates not found"));
+            };
+            let title = opt_title(options, "Scree plot of eigenvalues");
+            let mut ev_use = evals;
+            if let Some(ne) = split_option_tokens(options).iter().find_map(|o| parse_paren_option(o, &["neigen"])) {
+                if let Ok(k) = ne.trim().parse::<usize>() {
+                    ev_use.truncate(k.max(1));
+                }
+            }
+            crate::mv_plots::render_screeplot(&ev_use, &title, &sub, show_mean)
         }
-    }
-    let mut t = eye(k);
-    if k >= 2 {
-        for _iter in 0..100 {
-            let mut max_rot = 0.0f64;
-            for r in 0..k {
-                for c in (r + 1)..k {
-                    let mut a_sum = 0.0; let mut b_sum = 0.0; let mut c_sum = 0.0; let mut d_sum = 0.0;
-                    for i in 0..p {
-                        let x = a[i][r]; let y = a[i][c];
-                        let u2 = x * x - y * y;
-                        let v2 = 2.0 * x * y;
-                        a_sum += u2;
-                        b_sum += v2;
-                        c_sum += u2 * u2 - v2 * v2;
-                        d_sum += 2.0 * u2 * v2;
+        "loadingplot" => {
+            let norot = opt_low.contains("norot");
+            let (d1, d2) = opt_dim_pair(options, (0, 1));
+            let (mat, labels, default_title): (Mat, Vec<String>, &str) = if let Some(ref f) = interp.mv_state.last_pca {
+                let m = if !norot {
+                    f.rot_l.clone().unwrap_or_else(|| {
+                        let k = f.f_retained.max(1);
+                        f.evecs.iter().map(|r| r.iter().copied().take(k).collect()).collect()
+                    })
+                } else {
+                    let k = f.f_retained.max(1);
+                    f.evecs.iter().map(|r| r.iter().copied().take(k).collect()).collect()
+                };
+                (m, f.names.clone(), "Component loadings")
+            } else if let Some(ref f) = interp.mv_state.last_factor_fit {
+                (f.active_l(norot).clone(), f.names.clone(), "Factor loadings")
+            } else if let Some(ref f) = interp.mv_state.last_discrim {
+                if f.loadings_std.first().is_none_or(Vec::is_empty) {
+                    return Err(rc_err(301, "last estimates do not contain discriminant loadings"));
+                }
+                (f.loadings_std.clone(), f.names.clone(), "Discriminant loadings")
+            } else {
+                return Err(rc_err(301, "last estimates not found"));
+            };
+            let k = mat.first().map_or(0, Vec::len);
+            let i1 = d1.min(k.saturating_sub(1));
+            let i2 = d2.min(k.saturating_sub(1));
+            let pts: Vec<(f64, f64, String, usize)> = mat
+                .iter()
+                .enumerate()
+                .map(|(i, row)| (row.get(i1).copied().unwrap_or(0.0), row.get(i2).copied().unwrap_or(0.0), labels[i].clone(), 0))
+                .collect();
+            let title = opt_title(options, default_title);
+            crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", i1 + 1), &format!("Dimension {}", i2 + 1), &pts, &[], 50, true)
+        }
+        "scoreplot" => {
+            let norot = opt_low.contains("norot");
+            let (d1, d2) = opt_dim_pair(options, (0, 1));
+            let ds = interp.dataset.as_ref().ok_or_else(|| rc_err(2000, "no data in memory"))?;
+            let (pts, default_title) = if let Some(ref f) = interp.mv_state.last_pca {
+                let lmat = if !norot {
+                    f.rot_l.clone().unwrap_or_else(|| f.evecs.iter().map(|r| r.iter().copied().take(f.f_retained.max(1)).collect()).collect())
+                } else {
+                    f.evecs.iter().map(|r| r.iter().copied().take(f.f_retained.max(1)).collect()).collect()
+                };
+                let cols: Vec<usize> = f.names.iter().filter_map(|nm| ds.column_index(nm).ok()).collect();
+                let k = lmat.first().map_or(0, Vec::len);
+                let i1 = d1.min(k.saturating_sub(1));
+                let i2 = d2.min(k.saturating_sub(1));
+                let mut pts = Vec::new();
+                for (ri, row) in ds.rows.iter().enumerate() {
+                    let mut x = Vec::with_capacity(cols.len());
+                    let mut ok = true;
+                    for (j, &c) in cols.iter().enumerate() {
+                        if let Some(v) = row[c].as_number() {
+                            let z = if f.correlation && f.sds[j] > 0.0 { (v - f.means[j]) / f.sds[j] } else { v - f.means[j] };
+                            x.push(z);
+                        } else {
+                            ok = false; break;
+                        }
                     }
-                    let phi = 0.25 * (d_sum - 2.0 * a_sum * b_sum / p as f64).atan2(c_sum - (a_sum * a_sum - b_sum * b_sum) / p as f64);
-                    let ang = phi;
-                    if ang.abs() > max_rot { max_rot = ang.abs(); }
-                    let cs = ang.cos();
-                    let sn = ang.sin();
-                    if ang.abs() > 1e-12 {
-                        for i in 0..p {
-                            let x = a[i][r];
-                            let y = a[i][c];
-                            a[i][r] = cs * x + sn * y;
-                            a[i][c] = -sn * x + cs * y;
+                    if ok && x.len() == lmat.len() {
+                        let s1: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i1]).sum();
+                        let s2: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i2]).sum();
+                        pts.push((s1, s2, format!("{}", ri + 1), 0));
+                    }
+                }
+                (pts, "Score plot")
+            } else if let Some(ref f) = interp.mv_state.last_factor_fit {
+                let lmat = f.active_l(norot);
+                let cols: Vec<usize> = f.names.iter().filter_map(|nm| ds.column_index(nm).ok()).collect();
+                let k = lmat.first().map_or(0, Vec::len);
+                let i1 = d1.min(k.saturating_sub(1));
+                let i2 = d2.min(k.saturating_sub(1));
+                let mut pts = Vec::new();
+                for (ri, row) in ds.rows.iter().enumerate() {
+                    let mut x = Vec::with_capacity(cols.len());
+                    let mut ok = true;
+                    for (j, &c) in cols.iter().enumerate() {
+                        if let Some(v) = row[c].as_number() {
+                            x.push(if f.sds[j] > 0.0 { (v - f.means[j]) / f.sds[j] } else { 0.0 });
+                        } else {
+                            ok = false; break;
                         }
-                        for i in 0..k {
-                            let x = t[i][r];
-                            let y = t[i][c];
-                            t[i][r] = cs * x + sn * y;
-                            t[i][c] = -sn * x + cs * y;
-                        }
+                    }
+                    if ok && x.len() == lmat.len() {
+                        let s1: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i1]).sum();
+                        let s2: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i2]).sum();
+                        pts.push((s1, s2, format!("{}", ri + 1), 0));
+                    }
+                }
+                (pts, "Score plot (factor)")
+            } else if let Some(ref f) = interp.mv_state.last_discrim {
+                if f.canon_corr.is_empty() {
+                    return Err(rc_err(301, "last estimates do not contain canonical scores"));
+                }
+                let k = f.canon_corr.len();
+                let i1 = d1.min(k.saturating_sub(1));
+                let i2 = d2.min(k.saturating_sub(1));
+                let pts: Vec<(f64, f64, String, usize)> = f.train_rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| {
+                        let s1 = f.canon_const[i1] + (0..x.len()).map(|j| x[j] * f.loadings_unstd[j][i1]).sum::<f64>();
+                        let s2 = f.canon_const[i2] + (0..x.len()).map(|j| x[j] * f.loadings_unstd[j][i2]).sum::<f64>();
+                        let g = f.train_groups[i];
+                        (s1, s2, String::new(), g)
+                    })
+                    .collect();
+                (pts, "Canonical score plot")
+            } else {
+                return Err(rc_err(301, "last estimates not found"));
+            };
+            let title = opt_title(options, default_title);
+            crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", d1 + 1), &format!("Dimension {}", d2 + 1), &pts, &[], 20, true)
+        }
+        "biplot" => {
+            let (var_part, qualifiers) = split_qualifiers(main)?;
+            let (names, rows, _used, _ds_n) = complete_matrix(interp, &var_part, &qualifiers)?;
+            let n = rows.len();
+            let p = names.len();
+            if n < 2 || p < 2 {
+                return Err(rc_err(2001, "biplot requires at least 2 observations and 2 variables"));
+            }
+            let use_std = opt_low.contains("std");
+            let mut alpha = 0.5_f64;
+            for opt in split_option_tokens(options) {
+                if let Some(a) = parse_paren_option(&opt, &["alpha"]) {
+                    if let Ok(v) = a.trim().parse::<f64>() { alpha = v.clamp(0.0, 1.0); }
+                }
+            }
+            let (means, cov) = moment_mean_cov(&rows);
+            let sds: Vec<f64> = (0..p).map(|j| cov[j][j].max(0.0).sqrt()).collect();
+            let mut xmat = zeros(n, p);
+            for i in 0..n {
+                for j in 0..p {
+                    xmat[i][j] = if use_std && sds[j] > 0.0 {
+                        (rows[i][j] - means[j]) / sds[j]
+                    } else {
+                        rows[i][j] - means[j]
+                    };
+                }
+            }
+            let (u, s, vt) = crate::mv::svd_rect(&xmat);
+            let v = transpose(&vt);
+            let (d1, d2) = opt_dim_pair(options, (0, 1));
+            let k = s.len();
+            let i1 = d1.min(k.saturating_sub(1));
+            let i2 = d2.min(k.saturating_sub(1));
+            let total_s2: f64 = s.iter().map(|v| v * v).sum::<f64>().max(1e-30);
+            let rho = (s[i1] * s[i1] + s[i2] * s[i2]) / total_s2;
+            let norow = opt_low.contains("norow");
+            let nocol = opt_low.contains("nocol");
+            let mut pts = Vec::new();
+            if !norow {
+                let s1 = s[i1].powf(alpha);
+                let s2 = s[i2].powf(alpha);
+                for i in 0..n {
+                    pts.push((u[i][i1] * s1, u[i][i2] * s2, format!("{}", i + 1), 0));
+                }
+            }
+            let mut arrows = Vec::new();
+            if !nocol {
+                let s1 = s[i1].powf(1.0 - alpha);
+                let s2 = s[i2].powf(1.0 - alpha);
+                for j in 0..p {
+                    arrows.push((v[j][i1] * s1, v[j][i2] * s2, names[j].clone()));
+                }
+            }
+            interp.r_results.insert("rho".into(), Cell::Number(rho));
+            interp.r_results.insert("alpha".into(), Cell::Number(alpha));
+            interp.r_results.insert("N".into(), Cell::Number(n as f64));
+            let title = opt_title(options, "Biplot");
+            crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", i1 + 1), &format!("Dimension {}", i2 + 1), &pts, &arrows, 25, true)
+        }
+        "cabiplot" => {
+            let f = interp.mv_state.last_ca.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let (d1, d2) = opt_dim_pair(options, (0, 1));
+            let i1 = d1.min(f.dim.saturating_sub(1));
+            let i2 = d2.min(f.dim.saturating_sub(1));
+            let mut pts = Vec::new();
+            if !opt_low.contains("norow") {
+                for (i, nm) in f.row_names.iter().enumerate() {
+                    pts.push((f.row_coord[i][i1], f.row_coord[i][i2], nm.clone(), 0));
+                }
+            }
+            if !opt_low.contains("nocol") {
+                for (j, nm) in f.col_names.iter().enumerate() {
+                    pts.push((f.col_coord[j][i1], f.col_coord[j][i2], nm.clone(), 1));
+                }
+            }
+            let title = opt_title(options, "Correspondence analysis biplot");
+            crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", i1 + 1), &format!("Dimension {}", i2 + 1), &pts, &[], 60, true)
+        }
+        "caprojection" => {
+            let f = interp.mv_state.last_ca.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let mut coords = Vec::new();
+            let mut labels = Vec::new();
+            let mut groups = Vec::new();
+            for (i, nm) in f.row_names.iter().enumerate() {
+                coords.push(f.row_coord[i].clone());
+                labels.push(nm.clone());
+                groups.push(0);
+            }
+            for (j, nm) in f.col_names.iter().enumerate() {
+                coords.push(f.col_coord[j].clone());
+                labels.push(nm.clone());
+                groups.push(1);
+            }
+            let title = opt_title(options, "CA dimension projection plot");
+            crate::mv_plots::render_projection_plot(&title, &sub, &coords, &labels, &groups)
+        }
+        "mcaplot" => {
+            let f = interp.mv_state.last_mca.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let (d1, d2) = opt_dim_pair(options, (0, 1));
+            let i1 = d1.min(f.dim.saturating_sub(1));
+            let i2 = d2.min(f.dim.saturating_sub(1));
+            let pts: Vec<(f64, f64, String, usize)> = f.cat_names
+                .iter()
+                .enumerate()
+                .map(|(i, nm)| (f.coord[i][i1], f.coord[i][i2], nm.clone(), f.cat_var[i]))
+                .collect();
+            let title = opt_title(options, "MCA coordinate plot");
+            crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", i1 + 1), &format!("Dimension {}", i2 + 1), &pts, &[], 80, true)
+        }
+        "mcaprojection" => {
+            let f = interp.mv_state.last_mca.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let title = opt_title(options, "MCA dimension projection plot");
+            crate::mv_plots::render_projection_plot(&title, &sub, &f.coord, &f.cat_names, &f.cat_var)
+        }
+        "mdsconfig" => {
+            let f = interp.mv_state.last_mds.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let (d1, d2) = opt_dim_pair(options, (0, 1));
+            let i1 = d1.min(f.dim.saturating_sub(1));
+            let i2 = d2.min(f.dim.saturating_sub(1));
+            let sx = if opt_low.contains("xneg") { -1.0 } else { 1.0 };
+            let sy = if opt_low.contains("yneg") { -1.0 } else { 1.0 };
+            let pts: Vec<(f64, f64, String, usize)> = (0..f.n)
+                .map(|i| (sx * f.config[i][i1], sy * f.config[i][i2], f.obs_names[i].clone(), 0))
+                .collect();
+            let title = opt_title(options, "MDS configuration");
+            crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", i1 + 1), &format!("Dimension {}", i2 + 1), &pts, &[], 60, true)
+        }
+        "mdsshepard" => {
+            let f = interp.mv_state.last_mds.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let mut dissim = Vec::new();
+            let mut fitted = Vec::new();
+            let mut disp_v = Vec::new();
+            for i in 0..f.n {
+                for j in (i + 1)..f.n {
+                    dissim.push(f.dist[i][j]);
+                    let d_ij: f64 = f.config[i].iter().zip(&f.config[j]).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
+                    fitted.push(d_ij);
+                    if let Some(ref dp) = f.disparities {
+                        disp_v.push(dp[i][j]);
                     }
                 }
             }
-            if max_rot < 1e-10 { break; }
+            let title = opt_title(options, "Shepard diagram");
+            crate::mv_plots::render_shepard_plot(&title, &sub, &dissim, &fitted, if f.disparities.is_some() { Some(&disp_v) } else { None })
+        }
+        "procoverlay" => {
+            let f = interp.mv_state.last_procrustes.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let (d1, d2) = opt_dim_pair(options, (0, 1));
+            let ny = f.y_names.len();
+            let i1 = d1.min(ny.saturating_sub(1));
+            let i2 = d2.min(ny.saturating_sub(1));
+            let target_xy: Vec<(f64, f64)> = (0..f.n_obs)
+                .map(|i| (f.y_centered[i][i1] + f.y_means[i1], f.y_centered[i][i2] + f.y_means[i2]))
+                .collect();
+            let fitted_xy: Vec<(f64, f64)> = (0..f.n_obs)
+                .map(|i| (f.y_fitted[i][i1], f.y_fitted[i][i2]))
+                .collect();
+            let labels: Vec<String> = (1..=f.n_obs).map(|i| format!("{i}")).collect();
+            let title = opt_title(options, "Procrustes overlay graph");
+            crate::mv_plots::render_procoverlay(&title, &sub, &target_xy, &fitted_xy, &labels)
+        }
+        _ => return Err(rc_err(198, format!("unknown MV plot command: {name}"))),
+    };
+    save_mv_svg(interp, svg, options, quiet)
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum RotCriterion {
+    Oblimin(f64),
+    Cf(f64),
+    Entropy,
+    Oblimax,
+    Promax(f64),
+    Target(Mat),
+    Partial(Mat, Mat),
+}
+
+impl RotCriterion {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Oblimin(g) if (*g - 1.0).abs() < 1e-12 => "varimax",
+            Self::Oblimin(g) if g.abs() < 1e-12 => "quartimin",
+            Self::Oblimin(_) => "oblimin",
+            Self::Cf(_) => "cf",
+            Self::Entropy => "entropy",
+            Self::Oblimax => "oblimax",
+            Self::Promax(_) => "promax",
+            Self::Target(_) => "target",
+            Self::Partial(_, _) => "partial",
         }
     }
-    if normalize {
-        for i in 0..p { for j in 0..k { a[i][j] *= norms[i]; } }
+}
+
+fn eval_rot_criterion(lam: &Mat, crit: &RotCriterion) -> (f64, Mat) {
+    let p = lam.len();
+    let k = lam.first().map_or(0, Vec::len);
+    let mut l2 = zeros(p, k);
+    for i in 0..p {
+        for j in 0..k {
+            l2[i][j] = lam[i][j] * lam[i][j];
+        }
     }
-    (a, t)
+    match crit {
+        RotCriterion::Oblimin(gamma) => {
+            // Q = 0.25 * <L2, (I - (gamma/p) 1 1') L2 (1 1' - I)>
+            let mut col_sums = vec![0.0; k];
+            let mut row_sums = vec![0.0; p];
+            for i in 0..p {
+                for j in 0..k {
+                    col_sums[j] += l2[i][j];
+                    row_sums[i] += l2[i][j];
+                }
+            }
+            let total: f64 = row_sums.iter().sum();
+            let gp = gamma / (p.max(1) as f64);
+            let mut q = 0.0;
+            let mut gl = zeros(p, k);
+            for i in 0..p {
+                for j in 0..k {
+                    // X_{ij} = (row_sum_i - l2_{ij}) - (gamma/p) * (total - col_sum_j)
+                    let x_ij = (row_sums[i] - l2[i][j]) - gp * (total - col_sums[j]);
+                    q += l2[i][j] * x_ij;
+                    gl[i][j] = lam[i][j] * x_ij;
+                }
+            }
+            (0.25 * q, gl)
+        }
+        RotCriterion::Cf(kappa) => {
+            let mut row_sums = vec![0.0; p];
+            let mut col_sums = vec![0.0; k];
+            for i in 0..p {
+                for j in 0..k {
+                    row_sums[i] += l2[i][j];
+                    col_sums[j] += l2[i][j];
+                }
+            }
+            let mut q = 0.0;
+            let mut gl = zeros(p, k);
+            for i in 0..p {
+                for j in 0..k {
+                    let row_off = row_sums[i] - l2[i][j];
+                    let col_off = col_sums[j] - l2[i][j];
+                    let x_ij = (1.0 - kappa) * row_off + kappa * col_off;
+                    q += l2[i][j] * x_ij;
+                    gl[i][j] = lam[i][j] * x_ij;
+                }
+            }
+            (0.25 * q, gl)
+        }
+        RotCriterion::Entropy => {
+            let mut q = 0.0;
+            let mut gl = zeros(p, k);
+            for i in 0..p {
+                for j in 0..k {
+                    let v = l2[i][j].max(1e-30);
+                    let lv = v.ln();
+                    q += -0.5 * v * lv;
+                    gl[i][j] = -lam[i][j] * (lv + 1.0);
+                }
+            }
+            (q, gl)
+        }
+        RotCriterion::Oblimax => {
+            let mut s2 = 0.0;
+            let mut s4 = 0.0;
+            for i in 0..p {
+                for j in 0..k {
+                    s2 += l2[i][j];
+                    s4 += l2[i][j] * l2[i][j];
+                }
+            }
+            let s2 = s2.max(1e-30);
+            let s4 = s4.max(1e-30);
+            let q = -s4.ln() + 2.0 * s2.ln();
+            let mut gl = zeros(p, k);
+            for i in 0..p {
+                for j in 0..k {
+                    gl[i][j] = -4.0 * lam[i][j] * l2[i][j] / s4 + 4.0 * lam[i][j] / s2;
+                }
+            }
+            (q, gl)
+        }
+        RotCriterion::Target(h) => {
+            let mut q = 0.0;
+            let mut gl = zeros(p, k);
+            for i in 0..p {
+                for j in 0..k {
+                    let d = lam[i][j] - h.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
+                    q += 0.5 * d * d;
+                    gl[i][j] = d;
+                }
+            }
+            (q, gl)
+        }
+        RotCriterion::Partial(h, w) => {
+            let mut q = 0.0;
+            let mut gl = zeros(p, k);
+            for i in 0..p {
+                for j in 0..k {
+                    let wij = w.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
+                    let d = lam[i][j] - h.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
+                    let wd = wij * d;
+                    q += 0.5 * wd * wd;
+                    gl[i][j] = wij * wd;
+                }
+            }
+            (q, gl)
+        }
+        RotCriterion::Promax(_) => (0.0, zeros(p, k)),
+    }
+}
+
+fn frob_norm(m: &Mat) -> f64 {
+    m.iter().flatten().map(|v| v * v).sum::<f64>().sqrt()
+}
+
+/// Jennrich (2001/2002) gradient projection algorithm for orthogonal & oblique rotations.
+/// Returns `(AT, T, Phi, crit_val, iters)`.
+/// - Orthogonal: `AT = A * T`, `T' T = I`, `Phi = I`.
+/// - Oblique:    `AT = A * inv(T')`, `diag(T' T) = I`, `Phi = T' T`.
+pub(super) fn gp_rotate(
+    loadings: &Mat,
+    crit: &RotCriterion,
+    oblique: bool,
+    kaiser: bool,
+    maxiter: usize,
+) -> Result<(Mat, Mat, Mat, f64, usize), String> {
+    let p = loadings.len();
+    let k = loadings.first().map_or(0, Vec::len);
+    if p == 0 || k == 0 {
+        return Ok((loadings.clone(), eye(k), eye(k), 0.0, 0));
+    }
+    if k == 1 {
+        let mut at = loadings.clone();
+        let mut t = eye(1);
+        let mut best_i = 0;
+        for i in 1..p {
+            if at[i][0].abs() > at[best_i][0].abs() {
+                best_i = i;
+            }
+        }
+        if at[best_i][0] < 0.0 {
+            for row in at.iter_mut() {
+                row[0] = -row[0];
+            }
+            t[0][0] = -1.0;
+        }
+        return Ok((at, t, eye(1), 0.0, 0));
+    }
+
+    // Handle Kaiser row normalization.
+    let mut a = loadings.clone();
+    let mut norms = vec![1.0; p];
+    if kaiser {
+        for i in 0..p {
+            let ss: f64 = a[i].iter().map(|v| v * v).sum();
+            norms[i] = if ss > 1e-12 { ss.sqrt() } else { 1.0 };
+            for j in 0..k {
+                a[i][j] /= norms[i];
+            }
+        }
+    }
+
+    // Special case: Promax (Hendrickson & White 1964).
+    if let RotCriterion::Promax(power) = crit {
+        let (lv, tv, _, _, it_v) = gp_rotate(&a, &RotCriterion::Oblimin(1.0), false, false, maxiter)?;
+        let mut target = zeros(p, k);
+        for i in 0..p {
+            for j in 0..k {
+                let v = lv[i][j];
+                target[i][j] = v.abs().powf(*power) * v.signum();
+            }
+        }
+        let lvt = transpose(&lv);
+        let gram = matmul(&lvt, &lv);
+        let gram_inv = inverse(&gram).unwrap_or_else(|_| eye(k));
+        let u_raw = matmul(&matmul(&gram_inv, &lvt), &target);
+        // Normalize columns of U to unit norm: Q_u
+        let mut qu = u_raw;
+        for j in 0..k {
+            let nrm: f64 = (0..k).map(|i| qu[i][j] * qu[i][j]).sum::<f64>().sqrt().max(1e-12);
+            for i in 0..k {
+                qu[i][j] /= nrm;
+            }
+        }
+        // Lambda = L_v * Q_u = A * (T_v * Q_u) = A * inv(T') => T = inv(T_v * Q_u)'
+        let m_tot = matmul(&tv, &qu);
+        let m_inv = inverse(&m_tot).unwrap_or_else(|_| eye(k));
+        let mut t = transpose(&m_inv);
+        // Rescale columns of T to unit norm to ensure diag(T'T) = I exactly.
+        for j in 0..k {
+            let nrm: f64 = (0..k).map(|i| t[i][j] * t[i][j]).sum::<f64>().sqrt().max(1e-12);
+            for i in 0..k {
+                t[i][j] /= nrm;
+            }
+        }
+        let ti_t = transpose(&inverse(&t).unwrap_or_else(|_| eye(k)));
+        let mut at = matmul(&a, &ti_t);
+        if kaiser {
+            for i in 0..p {
+                for j in 0..k {
+                    at[i][j] *= norms[i];
+                }
+            }
+        }
+        canonicalize_rotation_signs(&mut at, &mut t);
+        let phi = matmul(&transpose(&t), &t);
+        return Ok((at, t, phi, 0.0, it_v));
+    }
+
+    let mut t = eye(k);
+    let mut alpha = 1.0_f64;
+    let mut f_val;
+    let mut iters = 0usize;
+
+    if !oblique {
+        let mut lam = matmul(&a, &t);
+        let (f0, mut gl) = eval_rot_criterion(&lam, crit);
+        f_val = f0;
+        let at_a = transpose(&a);
+        for it in 1..=maxiter {
+            iters = it;
+            let g = matmul(&at_a, &gl);
+            let m = matmul(&transpose(&t), &g);
+            let mut sym = zeros(k, k);
+            for i in 0..k {
+                for j in 0..k {
+                    sym[i][j] = 0.5 * (m[i][j] + m[j][i]);
+                }
+            }
+            let gp = sub(&g, &matmul(&t, &sym));
+            let s = frob_norm(&gp);
+            if s < 1e-6 {
+                break;
+            }
+            alpha *= 2.0;
+            let mut accepted = false;
+            for _ in 0..25 {
+                let x = sub(&t, &scale(&gp, alpha));
+                let (u, _sv, vt) = svd_rect(&x);
+                let tt = matmul(&u, &vt);
+                let lt = matmul(&a, &tt);
+                let (ft, glt) = eval_rot_criterion(&lt, crit);
+                if ft < f_val - 0.5 * s * s * alpha || (ft <= f_val + 1e-12 && alpha < 1e-8) {
+                    t = tt;
+                    lam = lt;
+                    f_val = ft;
+                    gl = glt;
+                    accepted = true;
+                    break;
+                }
+                alpha *= 0.5;
+            }
+            if !accepted {
+                break;
+            }
+        }
+        let mut at = lam;
+        if kaiser {
+            for i in 0..p {
+                for j in 0..k {
+                    at[i][j] *= norms[i];
+                }
+            }
+        }
+        canonicalize_rotation_signs(&mut at, &mut t);
+        Ok((at, t, eye(k), f_val, iters))
+    } else {
+        // Oblique: AT = A * (T')^{-1}, diag(T' T) = I.
+        let mut t_inv = inverse(&t).unwrap_or_else(|_| eye(k));
+        let mut lam = matmul(&a, &transpose(&t_inv));
+        let (f0, mut gl) = eval_rot_criterion(&lam, crit);
+        f_val = f0;
+        for it in 1..=maxiter {
+            iters = it;
+            // G = -(Lambda' * G_L * T^{-1})'
+            let g = scale(&transpose(&matmul(&matmul(&transpose(&lam), &gl), &t_inv)), -1.0);
+            // Project columns orthogonal to T columns: gp = g - t * diag(t' * g)
+            let tg = matmul(&transpose(&t), &g);
+            let mut gp = g;
+            for i in 0..k {
+                for j in 0..k {
+                    gp[i][j] -= t[i][j] * tg[j][j];
+                }
+            }
+            let s = frob_norm(&gp);
+            if s < 1e-6 {
+                break;
+            }
+            alpha *= 2.0;
+            let mut accepted = false;
+            for _ in 0..25 {
+                let mut tt = sub(&t, &scale(&gp, alpha));
+                for j in 0..k {
+                    let nrm: f64 = (0..k).map(|i| tt[i][j] * tt[i][j]).sum::<f64>().sqrt().max(1e-12);
+                    for i in 0..k {
+                        tt[i][j] /= nrm;
+                    }
+                }
+                if let Ok(tt_inv) = inverse(&tt) {
+                    let lt = matmul(&a, &transpose(&tt_inv));
+                    let (ft, glt) = eval_rot_criterion(&lt, crit);
+                    if ft < f_val - 0.5 * s * s * alpha || (ft <= f_val + 1e-12 && alpha < 1e-8) {
+                        t = tt;
+                        t_inv = tt_inv;
+                        lam = lt;
+                        f_val = ft;
+                        gl = glt;
+                        accepted = true;
+                        break;
+                    }
+                }
+                alpha *= 0.5;
+            }
+            if !accepted {
+                break;
+            }
+        }
+        let mut at = lam;
+        if kaiser {
+            for i in 0..p {
+                for j in 0..k {
+                    at[i][j] *= norms[i];
+                }
+            }
+        }
+        canonicalize_rotation_signs(&mut at, &mut t);
+        let phi = matmul(&transpose(&t), &t);
+        Ok((at, t, phi, f_val, iters))
+    }
+}
+
+/// Flip column `j` of both `at` and `t` together so the largest-magnitude loading
+/// in column `j` is nonnegative while preserving `AT = A*T` (orthogonal) and
+/// `AT = A*inv(T')` (oblique).
+fn canonicalize_rotation_signs(at: &mut Mat, t: &mut Mat) {
+    let p = at.len();
+    let k = at.first().map_or(0, Vec::len);
+    if p == 0 {
+        return;
+    }
+    for j in 0..k {
+        let mut best_i = 0;
+        for i in 1..p {
+            if at[i][j].abs() > at[best_i][j].abs() {
+                best_i = i;
+            }
+        }
+        if at[best_i][j] < 0.0 {
+            for row in at.iter_mut() {
+                row[j] = -row[j];
+            }
+            for row in t.iter_mut() {
+                row[j] = -row[j];
+            }
+        }
+    }
+}
+
+fn parse_rotation_options(
+    interp: &Interpreter,
+    options: &str,
+    p: usize,
+    k: usize,
+) -> Result<(RotCriterion, bool, bool, bool, bool, Option<f64>, Option<usize>), String> {
+    let mut crit = RotCriterion::Oblimin(1.0); // default varimax
+    let mut oblique = false;
+    let mut kaiser = false;
+    let mut norotation = false;
+    let mut clear = false;
+    let mut blanks: Option<f64> = None;
+    let mut factors: Option<usize> = None;
+    let mut explicit_method = false;
+    for opt in split_option_tokens(options) {
+        let low = opt.to_ascii_lowercase();
+        if low == "oblique" || low == "obl" {
+            oblique = true;
+        } else if low == "orthogonal" || low == "orth" || low == "ortho" {
+            oblique = false;
+        } else if low == "kaiser" || low == "kai" || low == "normalize" || low == "normal" || low == "norm" {
+            kaiser = true;
+        } else if low == "nokaiser" || low == "nonormalize" || low == "nonorm" {
+            kaiser = false;
+        } else if low == "norotation" || low == "norot" {
+            norotation = true;
+        } else if low == "clear" {
+            clear = true;
+        } else if low == "horiznorm" || low == "nofmt" || low == "notable" || low.starts_with("format(") {
+            // formatting/layout options accepted
+        } else if low == "varimax" || low == "vari" || low == "var" {
+            crit = RotCriterion::Oblimin(1.0);
+            explicit_method = true;
+        } else if low == "quartimax" || low == "quartim" || low == "quarti" {
+            crit = RotCriterion::Oblimin(0.0);
+            explicit_method = true;
+        } else if low == "equamax" || low == "equam" {
+            crit = RotCriterion::Oblimin((p as f64) / 2.0);
+            explicit_method = true;
+        } else if low == "parsimax" || low == "parsim" {
+            let denom = (p + k).saturating_sub(2).max(1) as f64;
+            crit = RotCriterion::Cf((k.saturating_sub(1) as f64) / denom);
+            explicit_method = true;
+        } else if low == "entropy" || low == "entr" {
+            crit = RotCriterion::Entropy;
+            explicit_method = true;
+        } else if low == "oblimax" {
+            crit = RotCriterion::Oblimax;
+            explicit_method = true;
+        } else if low == "quartimin" {
+            crit = RotCriterion::Oblimin(0.0);
+            oblique = true;
+            explicit_method = true;
+        } else if low == "oblimin" || low == "obli" {
+            crit = RotCriterion::Oblimin(0.0);
+            explicit_method = true;
+        } else if let Some(inner) = parse_paren_option(&opt, &["oblimin", "obli"]) {
+            let g = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid oblimin({inner})")))?;
+            crit = RotCriterion::Oblimin(g);
+            explicit_method = true;
+        } else if low == "promax" || low == "prom" {
+            crit = RotCriterion::Promax(3.0);
+            oblique = true;
+            explicit_method = true;
+        } else if let Some(inner) = parse_paren_option(&opt, &["promax", "prom"]) {
+            let pw = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid promax({inner})")))?;
+            crit = RotCriterion::Promax(pw);
+            oblique = true;
+            explicit_method = true;
+        } else if let Some(inner) = parse_paren_option(&opt, &["cf"]) {
+            let kap = inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid cf({inner})")))?;
+            crit = RotCriterion::Cf(kap);
+            explicit_method = true;
+        } else if let Some(inner) = parse_paren_option(&opt, &["target", "targ"]) {
+            let m = parse_matrix_arg(interp, inner.trim())?;
+            crit = RotCriterion::Target(m);
+            explicit_method = true;
+        } else if let Some(inner) = parse_paren_option(&opt, &["partial", "part"]) {
+            let parts: Vec<&str> = inner.split_whitespace().collect();
+            if parts.len() != 2 {
+                return Err(rc_err(198, "partial() requires target and weight matrices"));
+            }
+            let h = parse_matrix_arg(interp, parts[0])?;
+            let w = parse_matrix_arg(interp, parts[1])?;
+            crit = RotCriterion::Partial(h, w);
+            explicit_method = true;
+        } else if let Some(inner) = parse_paren_option(&opt, &["blanks", "blank"]) {
+            blanks = Some(inner.trim().parse::<f64>().map_err(|_| rc_err(198, format!("invalid blanks({inner})")))?);
+        } else if let Some(inner) = parse_paren_option(&opt, &["factors", "fac", "components", "comp"]) {
+            factors = Some(inner.trim().parse::<usize>().map_err(|_| rc_err(198, format!("invalid factors({inner})")))?);
+        } else if low == "protect" || low.starts_with("protect(") || low == "random" || low == "seed" || low.starts_with("seed(") || low.starts_with("iterate(") || low.starts_with("tol(") {
+            // accepted
+        } else {
+            return Err(rc_err(198, format!("option {opt} not allowed")));
+        }
+    }
+    if oblique && !explicit_method {
+        crit = RotCriterion::Oblimin(0.0);
+    }
+    Ok((crit, oblique, kaiser, norotation, clear, blanks, factors))
+}
+
+pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
+    let (_, options) = split_comma(rest.trim());
+    let cmd = match interp.e_results.get("cmd") {
+        Some(Cell::String(c)) => c.clone(),
+        _ => return Err(rc_err(301, "last estimates not found")),
+    };
+    if cmd != "factor" && cmd != "pca" {
+        return Err(rc_err(321, format!("rotate not valid after {cmd}")));
+    }
+    let unrot_sm = interp
+        .e_matrices
+        .get("L")
+        .cloned()
+        .ok_or_else(|| rc_err(301, "last estimates not found"))?;
+    let a_full = stata_to_mat(&unrot_sm);
+    let p = a_full.len();
+    let k_full = a_full.first().map_or(0, Vec::len);
+    let (crit, oblique, kaiser, norotation, clear, blanks, fac_opt) =
+        parse_rotation_options(interp, options, p, k_full)?;
+    if clear {
+        for key in ["r_L", "r_T", "r_Ev", "r_Phi"] {
+            interp.e_matrices.remove(key);
+        }
+        for key in ["r_f", "r_class", "r_criterion", "r_ctitle", "r_normalization"] {
+            interp.e_results.remove(key);
+        }
+        if let Some(ref mut ff) = interp.mv_state.last_factor_fit {
+            ff.rot_l = None;
+            ff.rot_t = None;
+            ff.rot_phi = None;
+            ff.rot_label = None;
+            ff.rot_class = None;
+        }
+        if let Some(ref mut pf) = interp.mv_state.last_pca {
+            pf.rot_l = None;
+            pf.rot_t = None;
+        }
+        if !quiet {
+            println!("(rotation cleared)");
+        }
+        return Ok(());
+    }
+    let k = fac_opt.unwrap_or(k_full).min(k_full).max(1);
+    let a: Mat = (0..p).map(|i| (0..k).map(|j| a_full[i][j]).collect()).collect();
+    let (at, t, phi, _fval, _iter) = gp_rotate(&a, &crit, oblique, kaiser, 1000)?;
+    let class_str = if oblique { "oblique" } else { "orthogonal" };
+    let crit_name = crit.name();
+    let cnames: Vec<String> = (1..=k)
+        .map(|j| {
+            unrot_sm
+                .col_names
+                .get(j - 1)
+                .cloned()
+                .unwrap_or_else(|| if cmd == "pca" { format!("Comp{j}") } else { format!("Factor{j}") })
+        })
+        .collect();
+    let rnames: Vec<String> = if unrot_sm.row_names.len() >= p {
+        unrot_sm.row_names[..p].to_vec()
+    } else {
+        (1..=p).map(|i| format!("c{i}")).collect()
+    };
+    let mut at_mat = to_stata_matrix(p, k, &at);
+    at_mat.row_names = rnames.clone();
+    at_mat.col_names = cnames.clone();
+    let mut t_mat = to_stata_matrix(k, k, &t);
+    t_mat.row_names = cnames.clone();
+    t_mat.col_names = cnames.clone();
+    let mut phi_mat = to_stata_matrix(k, k, &phi);
+    phi_mat.row_names = cnames.clone();
+    phi_mat.col_names = cnames.clone();
+    // Explained variance per rotated factor/component
+    let mut ev_rot = vec![0.0; k];
+    for j in 0..k {
+        ev_rot[j] = (0..p).map(|i| at[i][j] * at[i][j]).sum();
+    }
+    let mut ev_mat = StataMatrix::new(1, k, ev_rot);
+    ev_mat.col_names = cnames.clone();
+
+    // Store in Stata 19 `e(r_*)` matrices/macros (preserving unrotated `e(L)`!).
+    interp.e_matrices.insert("r_L".to_string(), at_mat.clone());
+    interp.e_matrices.insert("r_T".to_string(), t_mat.clone());
+    interp.e_matrices.insert("r_Phi".to_string(), phi_mat.clone());
+    interp.e_matrices.insert("r_Ev".to_string(), ev_mat);
+    interp.e_results.insert("r_f".to_string(), Cell::Number(k as f64));
+    interp.e_results.insert("r_class".to_string(), Cell::String(class_str.to_string()));
+    interp.e_results.insert("r_criterion".to_string(), Cell::String(crit_name.to_string()));
+    interp.e_results.insert("r_ctitle".to_string(), Cell::String(crit_name.to_string()));
+    interp.e_results.insert(
+        "r_normalization".to_string(),
+        Cell::String(if kaiser { "kaiser" } else { "none" }.to_string()),
+    );
+    // Update active MV state so predict/estat use rotated loadings.
+    if cmd == "factor" {
+        if let Some(ref mut ff) = interp.mv_state.last_factor_fit {
+            ff.rot_l = Some(at.clone());
+            ff.rot_t = Some(t.clone());
+            ff.rot_phi = Some(phi);
+            ff.rot_label = Some(format!("{class_str} {crit_name}"));
+            ff.rot_class = Some(class_str.to_string());
+        }
+    } else if cmd == "pca" {
+        if let Some(ref mut pf) = interp.mv_state.last_pca {
+            pf.rot_l = Some(at.clone());
+            pf.rot_t = Some(t.clone());
+        }
+    }
+    if !quiet {
+        println!(
+            "Rotated {} ({class_str} {crit_name}{})",
+            if cmd == "pca" { "components" } else { "factor loadings (pattern matrix)" },
+            if kaiser { ", Kaiser on" } else { "" }
+        );
+        print!("    {:>14}", "Variable");
+        for cn in &cnames {
+            print!("   {:>9}", cn);
+        }
+        println!();
+        for i in 0..p {
+            print!("    {:>14}", rnames[i]);
+            for j in 0..k {
+                let v = at[i][j];
+                if let Some(b) = blanks {
+                    if v.abs() < b {
+                        print!("            ");
+                        continue;
+                    }
+                }
+                print!("   {:>9.4}", v);
+            }
+            println!();
+        }
+        if !norotation {
+            println!();
+            println!("Rotation matrix (T)");
+            for i in 0..k {
+                print!("    {:>14}", cnames[i]);
+                for j in 0..k {
+                    print!("   {:>9.4}", t[i][j]);
+                }
+                println!();
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn exec_rotatemat_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
@@ -2656,28 +3601,73 @@ pub(super) fn exec_rotatemat_cmd(interp: &mut Interpreter, rest: &str, quiet: bo
     if mname.is_empty() {
         return Err(rc_err(198, "rotatemat requires a matrix name"));
     }
-    let sm = interp.eval_matrix_expr(&mname)
-        .or_else(|_| interp.matrices.get(&mname).cloned().ok_or_else(|| format!("matrix {mname} not found")))?;
+    let sm = interp
+        .eval_matrix_expr(&mname)
+        .or_else(|_| interp.matrices.get(&mname).cloned().ok_or_else(|| rc_err(111, format!("matrix {mname} not found"))))?;
     let a = stata_to_mat(&sm);
-    let opt_low = options.to_ascii_lowercase();
-    let normalize = opt_low.contains("normalize");
-    let (at, t) = varimax_rotation(&a, normalize);
     let p = a.len();
     let k = a.first().map_or(0, Vec::len);
-    let flat_at: Vec<f64> = at.iter().flatten().copied().collect();
-    let flat_t: Vec<f64> = t.iter().flatten().copied().collect();
-    let mut at_mat = StataMatrix::new(p, k, flat_at);
-    at_mat.row_names = sm.row_names.clone();
-    at_mat.col_names = sm.col_names.clone();
-    if at_mat.row_names.len() < p { at_mat.row_names = (0..p).map(|i| format!("r{}", i + 1)).collect(); }
-    if at_mat.col_names.len() < k { at_mat.col_names = (0..k).map(|j| format!("c{}", j + 1)).collect(); }
-    let mut t_mat = StataMatrix::new(k, k, flat_t);
-    t_mat.row_names = at_mat.col_names.clone();
-    t_mat.col_names = at_mat.col_names.clone();
+    let (crit, oblique, kaiser, norotation, _clear, blanks, _fac) =
+        parse_rotation_options(interp, options, p, k)?;
+    let (at, t, _phi, fval, iters) = gp_rotate(&a, &crit, oblique, kaiser, 1000)?;
+    let class_str = if oblique { "oblique" } else { "orthogonal" };
+    let crit_name = crit.name();
+    let rnames: Vec<String> = if sm.row_names.len() >= p {
+        sm.row_names[..p].to_vec()
+    } else {
+        (1..=p).map(|i| format!("r{i}")).collect()
+    };
+    let cnames: Vec<String> = if sm.col_names.len() >= k {
+        sm.col_names[..k].to_vec()
+    } else {
+        (1..=k).map(|j| format!("c{j}")).collect()
+    };
+    let mut at_mat = to_stata_matrix(p, k, &at);
+    at_mat.row_names = rnames.clone();
+    at_mat.col_names = cnames.clone();
+    let mut t_mat = to_stata_matrix(k, k, &t);
+    t_mat.row_names = cnames.clone();
+    t_mat.col_names = cnames.clone();
+    interp.r_results.clear();
+    interp.r_matrices.clear();
     interp.r_matrices.insert("AT".to_string(), at_mat);
     interp.r_matrices.insert("T".to_string(), t_mat);
+    interp.r_results.insert("class".to_string(), Cell::String(class_str.to_string()));
+    interp.r_results.insert("criterion".to_string(), Cell::String(crit_name.to_string()));
+    interp.r_results.insert("f".to_string(), Cell::Number(fval));
+    interp.r_results.insert("iter".to_string(), Cell::Number(iters as f64));
     if !quiet && !interp.options.quiet {
-        println!("Rotation matrix");
+        println!("Rotated matrix ({class_str} {crit_name})");
+        print!("    {:>14}", "");
+        for cn in &cnames {
+            print!("   {:>9}", cn);
+        }
+        println!();
+        for i in 0..p {
+            print!("    {:>14}", rnames[i]);
+            for j in 0..k {
+                let v = at[i][j];
+                if let Some(b) = blanks {
+                    if v.abs() < b {
+                        print!("            ");
+                        continue;
+                    }
+                }
+                print!("   {:>9.4}", v);
+            }
+            println!();
+        }
+        if !norotation {
+            println!();
+            println!("Rotation matrix");
+            for i in 0..k {
+                print!("    {:>14}", cnames[i]);
+                for j in 0..k {
+                    print!("   {:>9.4}", t[i][j]);
+                }
+                println!();
+            }
+        }
     }
     Ok(())
 }

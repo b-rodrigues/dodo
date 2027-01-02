@@ -1,5 +1,16 @@
+#![allow(clippy::needless_range_loop, clippy::too_many_arguments, clippy::type_complexity, dead_code)]
 //! Cluster analysis commands from the Stata [MV] manual: cluster linkage
-//! methods, kmeans/kmedians, dendrogram utilities, and clustermat.
+//! methods, kmeans/kmedians, dendrogram utilities, stopping rules, and clustermat.
+//!
+//! Reference:
+//! - <https://www.stata.com/manuals/mvclusterlinkage.pdf>
+//! - <https://www.stata.com/manuals/mvclusterkmeansandkmedians.pdf>
+//! - <https://www.stata.com/manuals/mvclustermat.pdf>
+//! - <https://www.stata.com/manuals/mvclusterstop.pdf>
+//! - <https://www.stata.com/manuals/mvclustergenerate.pdf>
+//! - <https://www.stata.com/manuals/mvclusterutility.pdf>
+//! - <https://www.stata.com/manuals/mvclusternotes.pdf>
+//! - <https://www.stata.com/manuals/mvclusterprogrammingutilities.pdf>
 
 use super::*;
 use super::mv_cmds::parse_matrix_arg;
@@ -7,7 +18,7 @@ use crate::mv::*;
 use crate::output::{print, println};
 use std::collections::BTreeMap;
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(super) struct ClusterAnalysis {
     pub name: String,
     pub method: String,
@@ -17,34 +28,41 @@ pub(super) struct ClusterAnalysis {
     pub obs_indices: Vec<usize>,
     pub assign: Vec<usize>,
     pub k: usize,
-    pub merges: Vec<(usize, usize, f64, usize)>, // (a, b, height, size)
+    pub merges: Vec<(usize, usize, f64, usize)>, // (cluster_id_a, cluster_id_b, height, size)
     pub tree_height: Vec<f64>,
     pub varlist: Vec<String>,
+    pub data_rows: Vec<Vec<f64>>,
+    pub dist: Mat,
     pub labelvar: Option<String>,
     pub notes: Vec<String>,
     pub sse: f64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct ClusterStore {
     pub analyses: BTreeMap<String, ClusterAnalysis>,
     pub last: Option<String>,
     pub order: Vec<String>,
 }
 
-fn measure_names() -> Vec<&'static str> {
-    vec!["L2", "L1", "Linf", "correlation", "matching", "Jaccard", "Dice", "cosine", "canberra", "gower"]
-}
-
 fn normalize_measure(m: &str) -> String {
     let l = m.trim().to_ascii_lowercase();
-    if l == "l2" || l == "euclidean" || l == "euclid" || l == "euc" || l == "e" {
+    if l.is_empty() || l == "l2" || l == "euclidean" || l == "euclid" || l == "euc" || l == "e" {
         "L2".into()
+    } else if l == "l2squared" || l == "l2sq" || l == "euclidean2" {
+        "L2squared".into()
     } else if l == "l1" || l == "abs" || l == "absolute" || l == "manhattan" {
         "L1".into()
-    } else if l == "linf" || l == "max" || l == "chebyshev" || l == "l(1.5)" {
+    } else if l == "linf" || l == "linfinity" || l == "max" || l == "chebyshev" {
         "Linf".into()
-    } else if l.starts_with("corr") || l == "correlation" {
+    } else if let Some(inner) = l.strip_prefix("l(").and_then(|s| s.strip_suffix(')')) {
+        if let Ok(p) = inner.trim().parse::<f64>() {
+            if p > 0.0 && p.is_finite() {
+                return format!("L({p})");
+            }
+        }
+        m.trim().to_string()
+    } else if l.starts_with("corr") {
         "correlation".into()
     } else if l.starts_with("match") {
         "matching".into()
@@ -57,22 +75,64 @@ fn normalize_measure(m: &str) -> String {
     } else if l.starts_with("canb") {
         "canberra".into()
     } else if l.starts_with("gower") {
-        "gower".into()
-    } else if l.is_empty() {
-        "L2".into()
+        "Gower".into()
     } else {
         m.trim().to_string()
     }
 }
 
-fn pair_dist(a: &[f64], b: &[f64], measure: &str, allbinary: bool) -> f64 {
+fn is_similarity_measure(measure: &str) -> bool {
+    matches!(measure, "correlation" | "cosine" | "matching" | "Jaccard" | "Dice")
+}
+
+fn parse_minkowski_p(measure: &str) -> Option<f64> {
+    let inner = measure.strip_prefix("L(")?.strip_suffix(')')?;
+    let p = inner.trim().parse::<f64>().ok()?;
+    if p > 0.0 && p.is_finite() { Some(p) } else { None }
+}
+
+fn compute_ranges(rows: &[Vec<f64>]) -> Vec<f64> {
+    let p = rows.first().map_or(0, Vec::len);
+    (0..p)
+        .map(|j| {
+            let mut mn = f64::INFINITY;
+            let mut mx = f64::NEG_INFINITY;
+            for r in rows {
+                if r[j].is_finite() {
+                    if r[j] < mn { mn = r[j]; }
+                    if r[j] > mx { mx = r[j]; }
+                }
+            }
+            if mx > mn { mx - mn } else { 0.0 }
+        })
+        .collect()
+}
+
+fn pair_dist(a: &[f64], b: &[f64], measure: &str, ranges: &[f64]) -> f64 {
     let p = a.len();
+    if let Some(mp) = parse_minkowski_p(measure) {
+        let s: f64 = a.iter().zip(b).map(|(x, y)| (x - y).abs().powf(mp)).sum();
+        return s.powf(1.0 / mp);
+    }
     match measure {
+        "L2squared" => a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum(),
         "L1" => a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum(),
         "Linf" => a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max),
+        "Gower" => {
+            let mut num = 0.0;
+            let mut den = 0.0;
+            for i in 0..p {
+                let rng = ranges.get(i).copied().unwrap_or(0.0);
+                if rng > 0.0 && a[i].is_finite() && b[i].is_finite() {
+                    num += (a[i] - b[i]).abs() / rng;
+                    den += 1.0;
+                }
+            }
+            if den > 0.0 { num / den } else { 0.0 }
+        }
         "correlation" => {
-            let ma = a.iter().sum::<f64>() / p as f64;
-            let mb = b.iter().sum::<f64>() / p as f64;
+            let ma = a.iter().sum::<f64>() / p.max(1) as f64;
+            let mb = b.iter().sum::<f64>() / p.max(1) as f64;
             let mut sxy = 0.0;
             let mut sxx = 0.0;
             let mut syy = 0.0;
@@ -94,27 +154,24 @@ fn pair_dist(a: &[f64], b: &[f64], measure: &str, allbinary: bool) -> f64 {
         }
         "matching" | "Jaccard" | "Dice" => {
             let mut aa = 0.0;
-            let mut bb = 0.0;
             let mut ab = 0.0;
-            let mut dd = 0.0;
             for i in 0..p {
-                let x = if allbinary { a[i] != 0.0 } else { a[i] != 0.0 };
-                let y = if allbinary { b[i] != 0.0 } else { b[i] != 0.0 };
-                match (x, y) {
-                    (true, true) => aa += 1.0,
-                    (false, false) => dd += 1.0,
-                    _ => ab += 1.0,
+                let x = a[i] != 0.0;
+                let y = b[i] != 0.0;
+                if x && y {
+                    aa += 1.0;
+                } else if x != y {
+                    ab += 1.0;
                 }
-                bb += 0.0;
             }
-            let _ = (bb, dd);
             if measure == "Jaccard" {
                 if aa + ab > 0.0 { 1.0 - aa / (aa + ab) } else { 0.0 }
             } else if measure == "Dice" {
                 if 2.0 * aa + ab > 0.0 { 1.0 - 2.0 * aa / (2.0 * aa + ab) } else { 0.0 }
+            } else if p > 0 {
+                ab / p as f64
             } else {
-                // matching: proportion of mismatches
-                if p > 0 { ab / p as f64 } else { 0.0 }
+                0.0
             }
         }
         "canberra" => a
@@ -165,177 +222,152 @@ fn extract_rows(
             rows.push(v);
         }
     }
+    if rows.is_empty() {
+        return Err(rc_err(2000, "no observations"));
+    }
     Ok((names, obs, rows))
 }
 
-fn linkage_merges(rows: &[Vec<f64>], method: &str, measure: &str) -> (Vec<(usize, usize, f64, usize)>, Vec<Vec<f64>>) {
-    let n = rows.len();
-    let mut dist = zeros(n, n);
+fn normalize_linkage_method(method: &str) -> String {
+    let m = method.trim().to_ascii_lowercase();
+    // Check "ward" BEFORE "wa" so "ward"/"wardslinkage" is never misrouted to "waverage"!
+    if m.starts_with("ward") || m == "w" {
+        "ward".to_string()
+    } else if m.starts_with("wa") {
+        "waverage".to_string()
+    } else if m.starts_with("s") {
+        "single".to_string()
+    } else if m.starts_with("cent") {
+        "centroid".to_string()
+    } else if m.starts_with("med") || m == "m" {
+        "median".to_string()
+    } else if m.starts_with("comp") || m == "c" || m == "clink" {
+        "complete".to_string()
+    } else {
+        "average".to_string()
+    }
+}
+
+/// Unified Lance-Williams agglomerative clustering on a dissimilarity matrix `dist`.
+///
+/// For `ward`, `centroid`, and `median`, the Lance-Williams recurrence operates
+/// on **squared** dissimilarities internally; when `already_squared` is false,
+/// distances are squared on entry and merge heights are square-rooted on output.
+fn linkage_from_dist(dist: &Mat, method: &str, already_squared: bool) -> Vec<(usize, usize, f64, usize)> {
+    let n = dist.len();
+    if n <= 1 {
+        return Vec::new();
+    }
+    let use_sq = matches!(method, "ward" | "centroid" | "median");
+    let need_sq = use_sq && !already_squared;
+    let mut cd = zeros(n, n);
     for i in 0..n {
-        for j in (i + 1)..n {
-            let d = pair_dist(&rows[i], &rows[j], measure, false);
-            dist[i][j] = d;
-            dist[j][i] = d;
+        for j in 0..n {
+            let v = dist[i][j];
+            cd[i][j] = if need_sq { v * v } else { v };
         }
     }
-    let mut active: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-    let mut members: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-    let mut cluster_dist = dist.clone();
-    let mut merges = Vec::new();
+    let mut sizes: Vec<usize> = vec![1; n];
+    let mut ids: Vec<usize> = (0..n).collect();
+    let mut merges = Vec::with_capacity(n - 1);
     let mut next_id = n;
-    let orig_ids: Vec<usize> = (0..n).collect();
-    let mut ids = orig_ids;
-    while active.len() > 1 {
-        let m = active.len();
+
+    while ids.len() > 1 {
+        let m = ids.len();
         let mut best = (0usize, 1usize, f64::INFINITY);
         for i in 0..m {
             for j in (i + 1)..m {
-                let d = cluster_dist[i][j];
+                let d = cd[i][j];
                 if d < best.2 {
                     best = (i, j, d);
                 }
             }
         }
-        let (i, j, h) = best;
-        let ci = ids[i];
-        let cj = ids[j];
-        let size = members[i].len() + members[j].len();
-        merges.push((ci, cj, h, size));
-        // New centroid for centroid/median/ward metrics
-        let new_members: Vec<usize> = members[i].iter().chain(members[j].iter()).copied().collect();
+        let (i, j, h_raw) = best;
+        let height = if need_sq { h_raw.max(0.0).sqrt() } else { h_raw };
+        let ni = sizes[i] as f64;
+        let nj = sizes[j] as f64;
+        let new_size = sizes[i] + sizes[j];
+        merges.push((ids[i], ids[j], height, new_size));
+
         let mut new_dist = vec![0.0; m];
+        let dij = cd[i][j];
         for k in 0..m {
             if k == i || k == j {
                 continue;
             }
+            let dik = cd[i][k];
+            let djk = cd[j][k];
+            let nk = sizes[k] as f64;
             let d = match method {
-                "single" | "singlelinkage" | "s" => cluster_dist[i][k].min(cluster_dist[j][k]),
-                "complete" | "completelinkage" | "c" => cluster_dist[i][k].max(cluster_dist[j][k]),
-                "ward" | "wardslinkage" | "w" => {
-                    let ni = members[i].len() as f64;
-                    let nj = members[j].len() as f64;
-                    let nk = members[k].len() as f64;
-                    let dij = cluster_dist[i][j];
-                    let dik = cluster_dist[i][k];
-                    let djk = cluster_dist[j][k];
-                    let total = ni + nj + nk;
-                    let v = ((ni + nk) * dik + (nj + nk) * djk - nk * dij) / total;
-                    v.max(0.0)
+                "single" => dik.min(djk),
+                "complete" => dik.max(djk),
+                "ward" => (((ni + nk) * dik + (nj + nk) * djk - nk * dij) / (ni + nj + nk)).max(0.0),
+                "centroid" => {
+                    let tot = ni + nj;
+                    ((ni * dik + nj * djk) / tot - (ni * nj / (tot * tot)) * dij).max(0.0)
                 }
-                "centroid" | "centroidlinkage" => {
-                    let ni = members[i].len() as f64;
-                    let nj = members[j].len() as f64;
-                    let total = ni + nj;
-                    let dik = cluster_dist[i][k];
-                    let djk = cluster_dist[j][k];
-                    let dij = cluster_dist[i][j];
-                    let v = (ni * dik + nj * djk) / total - (ni * nj / (total * total)) * dij;
-                    v.max(0.0).sqrt()
-                }
-                "median" | "medianlinkage" | "m" => {
-                    let dik = cluster_dist[i][k];
-                    let djk = cluster_dist[j][k];
-                    let dij = cluster_dist[i][j];
-                    let v = 0.5 * dik + 0.5 * djk - 0.25 * dij;
-                    v.max(0.0).sqrt()
-                }
-                "waverage" | "waveragelinkage" => {
-                    let ni = members[i].len() as f64;
-                    let nj = members[j].len() as f64;
-                    (ni * cluster_dist[i][k] + nj * cluster_dist[j][k]) / (ni + nj)
-                }
-                _ => {
-                    let ni = members[i].len() as f64;
-                    let nj = members[j].len() as f64;
-                    (ni * cluster_dist[i][k] + nj * cluster_dist[j][k]) / (ni + nj)
-                }
+                "median" => (0.5 * dik + 0.5 * djk - 0.25 * dij).max(0.0),
+                // WPGMA (weighted average): equal weights 0.5, 0.5 regardless of cluster size.
+                "waverage" => 0.5 * dik + 0.5 * djk,
+                // UPGMA (average): weighted by cluster sizes.
+                _ => (ni * dik + nj * djk) / (ni + nj),
             };
             new_dist[k] = d;
         }
-        // Remove j, then i, and append new cluster
-        let mut new_active = Vec::new();
-        let mut new_members_vec = Vec::new();
-        let mut new_ids = Vec::new();
+
+        let mut old_idx = Vec::with_capacity(m - 2);
+        let mut new_sizes = Vec::with_capacity(m - 1);
+        let mut new_ids = Vec::with_capacity(m - 1);
         for k in 0..m {
             if k == i || k == j {
                 continue;
             }
-            new_active.push(active[k].clone());
-            new_members_vec.push(members[k].clone());
+            old_idx.push(k);
+            new_sizes.push(sizes[k]);
             new_ids.push(ids[k]);
         }
-        let mut new_cd = zeros(m, m);
-        let mut old_to_new: Vec<Option<usize>> = vec![None; m];
-        let mut ni = 0;
-        for k in 0..m {
-            if k == i || k == j {
-                continue;
+        let nm = m - 1;
+        let mut ncd = zeros(nm, nm);
+        for (a, &oa) in old_idx.iter().enumerate() {
+            for (b, &ob) in old_idx.iter().enumerate() {
+                ncd[a][b] = cd[oa][ob];
             }
-            old_to_new[k] = Some(ni);
-            ni += 1;
+            ncd[a][nm - 1] = new_dist[oa];
+            ncd[nm - 1][a] = new_dist[oa];
         }
-        for k in 0..m {
-            if let Some(nk) = old_to_new[k] {
-                for l in 0..m {
-                    if let Some(nl) = old_to_new[l] {
-                        new_cd[nk][nl] = cluster_dist[k][l];
-                    }
-                }
-                new_cd[nk][m - 2] = new_dist[k];
-                new_cd[m - 2][nk] = new_dist[k];
-            }
-        }
-        new_active.push(new_members.clone());
-        new_members_vec.push(new_members.clone());
+        new_sizes.push(new_size);
         new_ids.push(next_id);
         next_id += 1;
-        active = new_active;
-        members = new_members_vec;
+        sizes = new_sizes;
         ids = new_ids;
-        cluster_dist = new_cd;
+        cd = ncd;
     }
-    (merges, dist)
+    merges
 }
 
+/// Compute cluster assignments for `k` groups tracking merged cluster IDs `>= n`.
 fn assignments_at_k(n: usize, merges: &[(usize, usize, f64, usize)], k: usize) -> Vec<usize> {
-    let target = k.max(1);
-    let mut groups: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-    let mut next_id = n;
-    let mut cluster_of_merge: BTreeMap<usize, usize> = BTreeMap::new();
-    for &(a, b, _h, _sz) in merges.iter() {
-        if groups.len() <= target {
+    let target = k.max(1).min(n.max(1));
+    let mut active: BTreeMap<usize, Vec<usize>> = (0..n).map(|i| (i, vec![i])).collect();
+    for (next_id, &(a, b, _h, _sz)) in (n..).zip(merges.iter()) {
+        if active.len() <= target {
             break;
         }
-        let ia = groups.iter().position(|g| g.contains(&a));
-        let ib = groups.iter().position(|g| g.contains(&b));
-        if let (Some(pa), Some(pb)) = (ia, ib) {
-            if pa == pb {
-                continue;
-            }
-            let mut merged = groups[pa].clone();
-            merged.extend(groups[pb].iter().copied());
-            let keep = pa.min(pb);
-            let rem = pa.max(pb);
-            let _ = remove_and_insert(&mut groups, keep, rem, merged);
-            cluster_of_merge.insert(next_id, 0);
-            next_id += 1;
+        if let (Some(mut ma), Some(mb)) = (active.remove(&a), active.remove(&b)) {
+            ma.extend(mb);
+            active.insert(next_id, ma);
         }
     }
     let mut assign = vec![0usize; n];
-    for (idx, g) in groups.iter().enumerate() {
-        for &o in g {
+    for (idx, members) in active.values().enumerate() {
+        for &o in members {
             if o < n {
                 assign[o] = idx + 1;
             }
         }
     }
     assign
-}
-
-fn remove_and_insert(groups: &mut Vec<Vec<usize>>, keep: usize, rem: usize, merged: Vec<usize>) -> usize {
-    groups[keep] = merged;
-    groups.remove(rem);
-    keep.min(groups.len().saturating_sub(1))
 }
 
 fn parse_name_opt(options: &str) -> (Option<String>, Option<String>, Option<String>, Vec<String>, bool, bool) {
@@ -387,56 +419,49 @@ fn exec_linkage(interp: &mut Interpreter, method: &str, after: &str, _quiet: boo
         let low = opt.to_ascii_lowercase();
         if let Some(inner) = parse_paren_option(&opt, &["measure", "meas", "m"]) {
             measure = normalize_measure(&inner);
+            similarity = is_similarity_measure(&measure);
         } else if let Some(inner) = parse_paren_option(&opt, &["name"]) {
             name_opt = Some(inner.trim().to_string());
         } else if let Some(inner) = parse_paren_option(&opt, &["generate", "gen", "g"]) {
             gen_opt = Some(inner.trim().to_string());
-        } else if let Some(inner) = parse_paren_option(&opt, &["dissim", "dissimilarity"]) {
-            similarity = inner.trim().eq_ignore_ascii_case("similarity");
         } else if low == "similarity" || low == "sim" {
             similarity = true;
         } else if low == "dissimilarity" || low == "dissim" {
             similarity = false;
-        } else if low.starts_with("method") || low == "all" {
-        } else {
-            // tolerate display options
         }
     }
-    let method_low = method.to_ascii_lowercase();
-    let lname = if method_low.starts_with("s") {
-        "single".to_string()
-    } else if method_low.starts_with("c") && !method_low.starts_with("cent") && !method_low.starts_with("com") {
-        "complete".to_string()
-    } else if method_low.starts_with("comp") {
-        "complete".to_string()
-    } else if method_low.starts_with("cent") {
-        "centroid".to_string()
-    } else if method_low.starts_with("med") {
-        "median".to_string()
-    } else if method_low.starts_with("wa") {
-        "waverage".to_string()
-    } else if method_low.starts_with("ward") || method_low == "w" {
-        "ward".to_string()
-    } else {
-        "average".to_string()
-    };
-    let (merges, _dist) = linkage_merges(&rows, &lname, &measure);
+    let lname = normalize_linkage_method(method);
+    let ranges = compute_ranges(&rows);
     let n = rows.len();
+    let mut dist = zeros(n, n);
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let d = pair_dist(&rows[i], &rows[j], &measure, &ranges);
+            dist[i][j] = d;
+            dist[j][i] = d;
+        }
+    }
+    let already_sq = measure == "L2squared";
+    let merges = linkage_from_dist(&dist, &lname, already_sq);
     let assign = assignments_at_k(n, &merges, 2);
     let sse = sse_for(&rows, &assign);
-    let stored_name = name_opt.clone().unwrap_or_else(|| format!("_clus_{}", interp.mv_state.cluster.analyses.len() + 1));
+    let stored_name = name_opt
+        .clone()
+        .unwrap_or_else(|| format!("_clus_{}", interp.mv_state.cluster.analyses.len() + 1));
     let ana = ClusterAnalysis {
         name: stored_name.clone(),
-        method: lname.clone(),
-        measure: measure.clone(),
+        method: lname,
+        measure,
         similarity,
         n,
-        obs_indices: obs.clone(),
+        obs_indices: obs,
         assign,
         k: 2,
         merges: merges.clone(),
         tree_height: merges.iter().map(|m| m.2).collect(),
         varlist: names,
+        data_rows: rows,
+        dist,
         labelvar,
         notes: Vec::new(),
         sse,
@@ -449,50 +474,100 @@ fn exec_linkage(interp: &mut Interpreter, method: &str, after: &str, _quiet: boo
     Ok(())
 }
 
-fn oids_placeholder() -> usize {
-    0
-}
-
-/// Build merge list with the original cluster numbering used by Stata for
-/// clustered linkage.  Kept simple: return existing merges plus heights.
-fn compute_cluster_ids(
-    _rows: &[Vec<f64>],
-    _n: usize,
-    merges: &[(usize, usize, f64, usize)],
-    _method: &str,
-    _measure: &str,
-    _dist: Vec<Vec<f64>>,
-    _name: Option<&String>,
-) -> (Vec<(usize, usize, f64, usize)>, Vec<f64>) {
-    let heights = merges.iter().map(|m| m.2).collect();
-    (merges.to_vec(), heights)
-}
-
-fn sse_for(rows: &[Vec<f64>], assign: &[usize]) -> f64 {
-    let mut sums: BTreeMap<usize, (Vec<f64>, usize)> = BTreeMap::new();
-    for (i, &g) in assign.iter().enumerate() {
-        let e = sums.entry(g).or_insert_with(|| (vec![0.0; rows[i].len()], 0));
-        for (j, &v) in rows[i].iter().enumerate() {
-            e.0[j] += v;
+fn sse_subset(rows: &[Vec<f64>], idxs: &[usize]) -> f64 {
+    if idxs.len() <= 1 || rows.is_empty() {
+        return 0.0;
+    }
+    let p = rows[0].len();
+    let nf = idxs.len() as f64;
+    let mut mean = vec![0.0; p];
+    for &i in idxs {
+        for j in 0..p {
+            mean[j] += rows[i][j];
         }
-        e.1 += 1;
+    }
+    for v in &mut mean {
+        *v /= nf;
     }
     let mut s = 0.0;
-    for (i, &g) in assign.iter().enumerate() {
-        let (mean, cnt) = sums.get(&g).unwrap();
-        for j in 0..rows[i].len() {
-            let m = mean[j] / *cnt as f64;
-            s += (rows[i][j] - m).powi(2);
+    for &i in idxs {
+        for j in 0..p {
+            let d = rows[i][j] - mean[j];
+            s += d * d;
         }
     }
     s
+}
+
+fn sse_for(rows: &[Vec<f64>], assign: &[usize]) -> f64 {
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, &g) in assign.iter().enumerate() {
+        groups.entry(g).or_default().push(i);
+    }
+    groups.values().map(|idxs| sse_subset(rows, idxs)).sum()
+}
+
+fn calinski_harabasz(rows: &[Vec<f64>], assign: &[usize], g: usize) -> f64 {
+    let n = rows.len();
+    if g <= 1 || g >= n || n == 0 {
+        return f64::NAN;
+    }
+    let all_idx: Vec<usize> = (0..n).collect();
+    let tss = sse_subset(rows, &all_idx);
+    let wss = sse_for(rows, assign);
+    let bss = (tss - wss).max(0.0);
+    if wss <= 1e-30 {
+        return f64::NAN;
+    }
+    (bss / (g - 1) as f64) / (wss / (n - g) as f64)
+}
+
+/// Duda-Hart Je(2)/Je(1) and pseudo-T^2 when splitting from `g` groups into `g+1`.
+fn duda_hart(rows: &[Vec<f64>], merges: &[(usize, usize, f64, usize)], n: usize, g: usize) -> (f64, f64) {
+    if g == 0 || g >= n || merges.len() < g {
+        return (f64::NAN, f64::NAN);
+    }
+    // Reconstruct active clusters down to g+1 groups (stop right before the g-to-g+1 merge)
+    let target_merge_idx = merges.len() - g;
+    let mut active: BTreeMap<usize, Vec<usize>> = (0..n).map(|i| (i, vec![i])).collect();
+    for (next_id, (idx, &(a, b, _h, _sz))) in (n..).zip(merges.iter().enumerate()) {
+        if idx == target_merge_idx {
+            let ma = active.get(&a).cloned().unwrap_or_default();
+            let mb = active.get(&b).cloned().unwrap_or_default();
+            if ma.is_empty() || mb.is_empty() {
+                return (f64::NAN, f64::NAN);
+            }
+            let mut merged = ma.clone();
+            merged.extend(&mb);
+            let je1 = sse_subset(rows, &merged);
+            let je2 = sse_subset(rows, &ma) + sse_subset(rows, &mb);
+            if je1 <= 1e-30 {
+                return (f64::NAN, f64::NAN);
+            }
+            let ratio = je2 / je1;
+            let n12 = (ma.len() + mb.len()) as f64;
+            let t2 = if ratio > 1e-30 && n12 > 2.0 {
+                (1.0 / ratio - 1.0) * (n12 - 2.0)
+            } else {
+                f64::NAN
+            };
+            return (ratio, t2);
+        }
+        if let (Some(mut ma), Some(mb)) = (active.remove(&a), active.remove(&b)) {
+            ma.extend(mb);
+            active.insert(next_id, ma);
+        }
+    }
+    (f64::NAN, f64::NAN)
 }
 
 fn write_assign_var(interp: &mut Interpreter, varname: &str, ana: &ClusterAnalysis) -> Result<(), String> {
     let nrows = interp.dataset.as_ref().map_or(0, |d| d.row_count());
     let mut vals = vec![Cell::Missing; nrows];
     for (i, &row) in ana.obs_indices.iter().enumerate() {
-        vals[row] = Cell::Number(ana.assign[i] as f64);
+        if row < nrows {
+            vals[row] = Cell::Number(ana.assign[i] as f64);
+        }
     }
     interp
         .dataset
@@ -509,7 +584,6 @@ fn exec_kmeans(interp: &mut Interpreter, after: &str, medians: bool, _quiet: boo
     let n = rows.len();
     let p = rows.first().map_or(0, Vec::len);
     let (mut name_opt, mut gen_opt, labelvar, rest, _add, _clear) = parse_name_opt(options);
-    // Restore generate() among rest options (parse_name_opt already catches gen/generate)
     let mut k: Option<usize> = None;
     let mut measure = "L2".to_string();
     let mut seed: Option<u64> = None;
@@ -534,7 +608,7 @@ fn exec_kmeans(interp: &mut Interpreter, after: &str, medians: bool, _quiet: boo
                 start_firstk = true;
             } else if il.starts_with("lastk") {
                 start_lastk = true;
-            } else if il.starts_with("random") || il.starts_with("krandom") || il.starts_with("r") {
+            } else if il.starts_with("random") || il.starts_with("krandom") || il.starts_with("kr") || il.starts_with("r") {
                 start_random = true;
                 if let Some(s) = il.split('(').nth(1).and_then(|x| x.split(')').next()) {
                     seed = s.trim().parse::<u64>().ok();
@@ -544,21 +618,14 @@ fn exec_kmeans(interp: &mut Interpreter, after: &str, medians: bool, _quiet: boo
             max_iter = inner.trim().parse::<usize>().unwrap_or(10_000);
         } else if low.starts_with("keepcen") {
             keepcen = true;
-        } else if low.starts_with("keep") || low == "ties" || low.starts_with("start") {
-            // accepted
-        } else if low == "unique" || low.starts_with("verbose") || low == "nolog" || low.starts_with("name") {
-        } else if low.contains('(') {
-            // tolerate unspecified numeric options
         }
     }
     let k = k.ok_or_else(|| rc_err(198, "option k() required"))?;
     if n < k {
         return Err(rc_err(2001, "insufficient observations"));
     }
-    // Initial centers
     let mut centroids: Vec<Vec<f64>> = Vec::new();
     if start_lastk {
-        // reuse previous analysis centers approximated from its assignments
         if let Some(prev) = interp.mv_state.cluster.analyses.values().next_back() {
             if !prev.assign.is_empty() && prev.assign.iter().max().copied().unwrap_or(0) >= k {
                 let mut sums = vec![vec![0.0; p]; k];
@@ -597,14 +664,13 @@ fn exec_kmeans(interp: &mut Interpreter, after: &str, medians: bool, _quiet: boo
             centroids.push(rows[pool[c]].clone());
         }
     } else {
-        // default: first k distinct observations
         for c in 0..k {
             centroids.push(rows[c].clone());
         }
     }
     let use_l1 = medians || measure == "L1";
     let mut assign = vec![0usize; n];
-    let mut centers = centroids.clone();
+    let mut centers = centroids;
     for _it in 0..max_iter {
         let mut changed = false;
         for i in 0..n {
@@ -667,15 +733,17 @@ fn exec_kmeans(interp: &mut Interpreter, after: &str, medians: bool, _quiet: boo
     let ana = ClusterAnalysis {
         name: stored_name.clone(),
         method: if medians { "kmedians".into() } else { "kmeans".into() },
-        measure: if medians { "L1".into() } else { measure.clone() },
+        measure: if medians { "L1".into() } else { measure },
         similarity: false,
         n,
-        obs_indices: obs.clone(),
+        obs_indices: obs,
         assign: assign1,
         k,
         merges: Vec::new(),
         tree_height: Vec::new(),
         varlist: names.clone(),
+        data_rows: rows,
+        dist: Vec::new(),
         labelvar,
         notes: Vec::new(),
         sse,
@@ -693,11 +761,11 @@ fn exec_kmeans(interp: &mut Interpreter, after: &str, medians: bool, _quiet: boo
             .collect();
         if let Some(ds) = interp.dataset.as_mut() {
             let ncols = ds.variables.len();
-            for c in 0..k {
+            for cent in &centers {
                 let mut row: Vec<Cell> = vec![Cell::Missing; ncols];
                 for (j, ci) in col_idx.iter().enumerate() {
                     if let Some(ci) = ci {
-                        if let Some(v) = centers[c].get(j) {
+                        if let Some(v) = cent.get(j) {
                             row[*ci] = Cell::Number(*v);
                         }
                     }
@@ -714,15 +782,21 @@ fn parse_groups_spec(spec: &str) -> Vec<usize> {
     let mut out = Vec::new();
     for part in spec.split_whitespace().flat_map(|s| s.split(',')) {
         let p = part.trim();
-        if p.is_empty() { continue; }
+        if p.is_empty() {
+            continue;
+        }
         if let Some((a, b)) = p.split_once('/') {
             let lo: usize = a.trim().parse().unwrap_or(1);
             let hi: usize = b.trim().parse().unwrap_or(lo);
-            for k in lo..=hi { out.push(k); }
+            for k in lo..=hi {
+                out.push(k);
+            }
         } else if let Some((a, b)) = p.split_once('-') {
             let lo: usize = a.trim().parse().unwrap_or(1);
             let hi: usize = b.trim().parse().unwrap_or(lo);
-            for k in lo..=hi { out.push(k); }
+            for k in lo..=hi {
+                out.push(k);
+            }
         } else if let Ok(k) = p.parse::<usize>() {
             out.push(k);
         }
@@ -749,12 +823,9 @@ fn exec_generate(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
         return Err(rc_err(198, "cluster generate: unsupported expression"));
     };
     let mut name_opt = None;
-    let mut ties = "skip".to_string();
     for opt in split_option_tokens(options) {
         if let Some(inner) = parse_paren_option(&opt, &["name"]) {
             name_opt = Some(inner.trim().to_string());
-        } else if let Some(inner) = parse_paren_option(&opt, &["ties", "tie"]) {
-            ties = inner.trim().to_ascii_lowercase();
         }
     }
     let ana_name = name_opt
@@ -766,48 +837,49 @@ fn exec_generate(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
         .analyses
         .get(&ana_name)
         .cloned()
-        .ok_or_else(|| rc_err(301, "cluster analysis not found"))?;
+        .ok_or_else(|| rc_err(301, format!("cluster analysis {ana_name} not found")))?;
     let values: Vec<(String, Vec<usize>)> = if func == "group" {
         let ks = parse_groups_spec(&arg);
         let k = ks.first().copied().unwrap_or(2);
-        vec![(newvars.get(0).cloned().unwrap_or_else(|| "g".into()), assignments_at_k(ana.n, &ana.merges, k))]
+        vec![(newvars.first().cloned().unwrap_or_else(|| "g".into()), assignments_at_k(ana.n, &ana.merges, k))]
     } else if func == "groups" {
         let ks = parse_groups_spec(&arg);
-        let base = newvars.get(0).cloned().unwrap_or_else(|| "g".into());
+        let base = newvars.first().cloned().unwrap_or_else(|| "g".into());
         ks.into_iter()
-            .map(|k| (format!("{}{}", base, k), assignments_at_k(ana.n, &ana.merges, k)))
+            .map(|k| (format!("{base}{k}"), assignments_at_k(ana.n, &ana.merges, k)))
             .collect()
     } else {
+        // cut(#): track merged cluster IDs >= n properly!
         let cut: f64 = arg.trim().parse().unwrap_or(0.0);
-        // number of components when cutting at height: count merges below cutoff
-        let mut groups: Vec<Vec<usize>> = (0..ana.n).map(|i| vec![i]).collect();
-        for &(a, b, h, _) in ana.merges.iter() {
-            let below = if ana.similarity { h >= cut } else { h <= cut };
-            if !below { break; }
-            let ia = groups.iter().position(|g| g.contains(&a));
-            let ib = groups.iter().position(|g| g.contains(&b));
-            if let (Some(pa), Some(pb)) = (ia, ib) {
-                if pa != pb {
-                    let merged: Vec<usize> = groups[pa].iter().chain(groups[pb].iter()).copied().collect();
-                    let keep = pa.min(pb);
-                    let rem = pa.max(pb);
-                    groups[keep] = merged;
-                    groups.remove(rem);
-                }
+        let mut active: BTreeMap<usize, Vec<usize>> = (0..ana.n).map(|i| (i, vec![i])).collect();
+        for (next_id, &(a, b, h, _)) in (ana.n..).zip(ana.merges.iter()) {
+            let merge_ok = if ana.similarity { h >= cut } else { h <= cut };
+            if !merge_ok {
+                break;
+            }
+            if let (Some(mut ma), Some(mb)) = (active.remove(&a), active.remove(&b)) {
+                ma.extend(mb);
+                active.insert(next_id, ma);
             }
         }
         let mut assign = vec![0usize; ana.n];
-        for (idx, g) in groups.iter().enumerate() {
-            for &o in g { assign[o] = idx + 1; }
+        for (idx, members) in active.values().enumerate() {
+            for &o in members {
+                if o < ana.n {
+                    assign[o] = idx + 1;
+                }
+            }
         }
-        vec![(newvars.get(0).cloned().unwrap_or_else(|| "g".into()), assign)]
+        vec![(newvars.first().cloned().unwrap_or_else(|| "g".into()), assign)]
     };
-    let _ = ties;
     for (vname, assign) in values {
-        let mut vals = vec![Cell::Missing; interp.dataset.as_ref().map_or(0, |d| d.row_count())];
+        let nrows = interp.dataset.as_ref().map_or(0, |d| d.row_count());
+        let mut vals = vec![Cell::Missing; nrows];
         for (i, &row) in ana.obs_indices.iter().enumerate() {
-            if let Some(&g) = assign.get(i) {
-                vals[row] = Cell::Number(g as f64);
+            if row < nrows {
+                if let Some(&g) = assign.get(i) {
+                    vals[row] = Cell::Number(g as f64);
+                }
             }
         }
         interp
@@ -820,59 +892,150 @@ fn exec_generate(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
 }
 
 fn exec_stop(interp: &mut Interpreter, after: &str, quiet: bool) -> Result<(), String> {
-    let (main, options) = split_comma(after.trim());
-    let name = main.trim().split_whitespace().next().unwrap_or("").to_string();
+    let (main_raw, options_comma) = split_comma(after.trim());
+    let mut name_toks = Vec::new();
+    let mut extra_opts = Vec::new();
+    for tok in split_option_tokens(main_raw) {
+        let low = tok.to_ascii_lowercase();
+        if low.starts_with("variables(") || low.starts_with("vars(") || low.starts_with("var(")
+            || low.starts_with("rule(") || low.starts_with("groups(") || low.starts_with("group(")
+        {
+            extra_opts.push(tok);
+        } else {
+            name_toks.push(tok);
+        }
+    }
+    let name = name_toks.first().cloned().unwrap_or_default();
     let mut rule = "calinski".to_string();
     let mut groups_spec: Option<String> = None;
-    let mut _depth: Option<usize> = None;
-    for opt in split_option_tokens(options) {
+    let mut vars_opt: Option<String> = None;
+    let mut all_opts = extra_opts;
+    all_opts.extend(split_option_tokens(options_comma));
+    for opt in all_opts {
         if let Some(inner) = parse_paren_option(&opt, &["rule"]) {
             rule = inner.trim().to_ascii_lowercase();
         } else if let Some(inner) = parse_paren_option(&opt, &["groups", "group"]) {
             groups_spec = Some(inner.trim().to_string());
-        } else if let Some(inner) = parse_paren_option(&opt, &["depth"]) {
-            _depth = inner.trim().parse().ok();
+        } else if let Some(inner) = parse_paren_option(&opt, &["variables", "vars", "var"]) {
+            vars_opt = Some(inner.trim().to_string());
         }
     }
-    let names: Vec<String> = if name.is_empty() {
-        interp.mv_state.cluster.order.clone()
-    } else {
+    let names: Vec<String> = if !name.is_empty() {
         vec![name]
+    } else if rule.starts_with("dud") {
+        interp
+            .mv_state
+            .cluster
+            .last
+            .clone()
+            .map(|n| vec![n])
+            .unwrap_or_default()
+    } else {
+        let mut last_opt = interp.mv_state.cluster.last.clone().map(|n| vec![n]).unwrap_or_default();
+        if last_opt.is_empty() {
+            last_opt = interp.mv_state.cluster.order.clone();
+        }
+        last_opt
     };
+    if names.is_empty() {
+        return Err(rc_err(301, "last cluster analysis not found"));
+    }
+
     let mut r_map = HashMap::new();
+    let is_duda = rule.starts_with("dud");
+
     for nm in names {
-        let Some(ana) = interp.mv_state.cluster.analyses.get(&nm).cloned() else {
-            return Err(rc_err(301, format!("cluster analysis {nm} not found")));
+        let ana = interp
+            .mv_state
+            .cluster
+            .analyses
+            .get(&nm)
+            .cloned()
+            .ok_or_else(|| rc_err(301, format!("cluster analysis {nm} not found")))?;
+        let data_rows = if let Some(ref vp) = vars_opt {
+            let (_, _, r) = extract_rows(interp, vp, &Qualifiers::default())?;
+            r
+        } else {
+            ana.data_rows.clone()
         };
-        if !quiet {
+
+        if is_duda {
             if ana.merges.is_empty() {
-                println!("Clustering stopping rule for {nm}: {rule}");
-            } else {
-                println!("Clustering stopping rule for {nm}");
-                println!("  Rule          # groups  value");
-                let ks: Vec<usize> = groups_spec
-                    .as_deref()
-                    .map(parse_groups_spec)
-                    .unwrap_or_else(|| vec![ana.k.max(2)]);
-                for k in ks {
-                    println!("  {:12}  {:8}  {:8.4}", rule, k, ana.tree_height_for(k));
+                return Err(rc_err(198, "Duda-Hart stopping rule requires hierarchical cluster analysis"));
+            }
+            let ks: Vec<usize> = groups_spec
+                .as_deref()
+                .map(parse_groups_spec)
+                .unwrap_or_else(|| (1..=15.min(ana.n.saturating_sub(1))).collect());
+            if !quiet {
+                println!("Duda/Hart stopping rule for {nm}");
+                println!("  Number of       Je(2)/Je(1)     pseudo");
+                println!("  clusters        index           T-squared");
+            }
+            for k in ks {
+                if k == 0 || k >= ana.n || data_rows.len() != ana.n {
+                    continue;
+                }
+                let (dh, t2) = duda_hart(&data_rows, &ana.merges, ana.n, k);
+                if dh.is_finite() {
+                    r_map.insert(format!("duda_{k}"), Cell::Number(dh));
+                }
+                if t2.is_finite() {
+                    r_map.insert(format!("dudat2_{k}"), Cell::Number(t2));
+                }
+                if !quiet {
+                    let s_dh = if dh.is_finite() { format!("{dh:>10.4}") } else { format!("{:>10}", ".") };
+                    let s_t2 = if t2.is_finite() { format!("{t2:>10.2}") } else { format!("{:>10}", ".") };
+                    println!("  {:>8}        {}     {}", k, s_dh, s_t2);
                 }
             }
+            r_map.insert("rule".into(), Cell::String("duda".into()));
+            r_map.insert("label".into(), Cell::String("D-H Je(2)/Je(1)".into()));
+            r_map.insert("longlabel".into(), Cell::String("Duda & Hart Je(2)/Je(1)".into()));
+            r_map.insert("label2".into(), Cell::String("D-H pseudo-T-squared".into()));
+            r_map.insert("longlabel2".into(), Cell::String("Duda & Hart pseudo-T-squared".into()));
+        } else {
+            // Calinski-Harabasz pseudo-F
+            let ks: Vec<usize> = groups_spec
+                .as_deref()
+                .map(parse_groups_spec)
+                .unwrap_or_else(|| {
+                    if ana.merges.is_empty() {
+                        vec![ana.k]
+                    } else {
+                        (2..=15.min(ana.n.saturating_sub(1))).collect()
+                    }
+                });
+            if !quiet {
+                println!("Calinski-Harabasz stopping rule for {nm}");
+                println!("  Number of       Calinski/");
+                println!("  clusters        Harabasz pseudo-F");
+            }
+            for k in ks {
+                if k <= 1 || k >= ana.n || data_rows.len() != ana.n {
+                    continue;
+                }
+                let assign = if ana.merges.is_empty() {
+                    ana.assign.clone()
+                } else {
+                    assignments_at_k(ana.n, &ana.merges, k)
+                };
+                let ch = calinski_harabasz(&data_rows, &assign, k);
+                if ch.is_finite() {
+                    r_map.insert(format!("calinski_{k}"), Cell::Number(ch));
+                }
+                if !quiet {
+                    let s_ch = if ch.is_finite() { format!("{ch:>12.2}") } else { format!("{:>12}", ".") };
+                    println!("  {:>8}        {}", k, s_ch);
+                }
+            }
+            r_map.insert("rule".into(), Cell::String("calinski".into()));
+            r_map.insert("label".into(), Cell::String("C-H pseudo-F".into()));
+            r_map.insert("longlabel".into(), Cell::String("Calinski & Harabasz pseudo-F".into()));
         }
-        r_map.insert("name".into(), Cell::String(nm));
     }
-    if !r_map.is_empty() {
-        interp.r_results = r_map;
-    }
+    interp.r_results = r_map;
     Ok(())
-}
-
-impl ClusterAnalysis {
-    fn tree_height_for(&self, k: usize) -> f64 {
-        if self.merges.is_empty() { return 0.0; }
-        let idx = self.n.saturating_sub(k);
-        self.merges.get(idx.min(self.merges.len() - 1)).map(|m| m.2).unwrap_or(0.0)
-    }
 }
 
 fn exec_list(interp: &Interpreter, after: &str, quiet: bool) {
@@ -887,7 +1050,9 @@ fn exec_list(interp: &Interpreter, after: &str, quiet: bool) {
                 for nm in &interp.mv_state.cluster.order {
                     if t.contains('*') {
                         let pat = t.replace('*', "");
-                        if nm.starts_with(&pat) || nm.ends_with(&pat) || nm.contains(&pat) { out.push(nm.clone()); }
+                        if nm.starts_with(&pat) || nm.ends_with(&pat) || nm.contains(&pat) {
+                            out.push(nm.clone());
+                        }
                     } else if nm == t {
                         out.push(nm.clone());
                     }
@@ -896,17 +1061,30 @@ fn exec_list(interp: &Interpreter, after: &str, quiet: bool) {
             })
             .collect()
     };
-    let show_type = options.to_ascii_lowercase().contains("type") || options.to_ascii_lowercase().contains("method");
-    let show_dissim = options.to_ascii_lowercase().contains("dissim");
-    let show_var = options.to_ascii_lowercase().contains("var");
+    let opt_low = options.to_ascii_lowercase();
+    let show_type = opt_low.contains("type") || opt_low.contains("method");
+    let show_dissim = opt_low.contains("dissim");
+    let show_var = opt_low.contains("var");
+    let show_notes = opt_low.contains("note");
     for nm in names {
         if let Some(a) = interp.mv_state.cluster.analyses.get(&nm) {
             if !quiet {
                 print!("{}", a.name);
-                if show_type { print!(" {} {}", a.method, a.measure); }
-                if show_dissim { print!(" {}", if a.similarity { "similarity" } else { "dissimilarity" }); }
-                if show_var { print!(" {}", a.varlist.join(" ")); }
+                if show_type {
+                    print!("  method: {}  measure: {}", a.method, a.measure);
+                }
+                if show_dissim {
+                    print!("  {}", if a.similarity { "similarity" } else { "dissimilarity" });
+                }
+                if show_var && !a.varlist.is_empty() {
+                    print!("  vars: {}", a.varlist.join(" "));
+                }
                 println!();
+                if show_notes {
+                    for (i, nt) in a.notes.iter().enumerate() {
+                        println!("  {}. {nt}", i + 1);
+                    }
+                }
             }
         }
     }
@@ -916,7 +1094,7 @@ fn exec_dir(interp: &Interpreter, quiet: bool) {
     if !quiet {
         for nm in &interp.mv_state.cluster.order {
             if let Some(a) = interp.mv_state.cluster.analyses.get(nm) {
-                println!("{:20} {}", a.name, a.method);
+                println!("{:20} {:12} {}", a.name, a.method, a.measure);
             }
         }
     }
@@ -925,8 +1103,8 @@ fn exec_dir(interp: &Interpreter, quiet: bool) {
 pub(super) fn exec_clustermat(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
     let (sub, after) = split_word(rest.trim());
     let low = sub.trim_end_matches(',').to_ascii_lowercase();
-    if low == "stop" {
-        return Ok(());
+    if low == "stop" || low == "st" {
+        return exec_stop(interp, after, quiet);
     }
     let (main, options) = split_comma(after.trim());
     let toks: Vec<&str> = main.split_whitespace().collect();
@@ -942,156 +1120,183 @@ pub(super) fn exec_clustermat(interp: &mut Interpreter, rest: &str, quiet: bool)
             shape = inner.trim().to_ascii_lowercase();
         }
     }
-    let n = if shape == "full" {
-        raw.len()
+    let r_raw = raw.len();
+    let c_raw = raw.first().map_or(0, Vec::len);
+    let strict = shape == "llower" || shape == "uupper";
+    let (n, d) = if shape == "full" || (r_raw == c_raw && (shape == "lower" || shape == "upper")) {
+        if r_raw != c_raw {
+            return Err(rc_err(503, "matrix must be square"));
+        }
+        let mut mat = zeros(r_raw, r_raw);
+        for i in 0..r_raw {
+            for j in 0..r_raw {
+                mat[i][j] = if shape == "lower" {
+                    if j <= i { raw[i][j] } else { raw[j][i] }
+                } else if shape == "upper" {
+                    if j >= i { raw[i][j] } else { raw[j][i] }
+                } else {
+                    raw[i][j]
+                };
+            }
+        }
+        (r_raw, mat)
     } else {
-        let len = raw.len() * raw.first().map_or(0, Vec::len);
-        (((1.0 + 8.0 * len as f64).sqrt() - 1.0) / 2.0).round() as usize
-    };
-    if n == 0 {
-        return Err(rc_err(503, "empty matrix"));
-    }
-    let mut d = zeros(n, n);
-    if shape == "full" {
-        for i in 0..n { for j in 0..n { d[i][j] = raw[i][j]; } }
-    } else {
+        let len = r_raw * c_raw;
+        let p = if strict {
+            ((1.0 + 8.0 * len as f64).sqrt() + 1.0) / 2.0
+        } else {
+            ((8.0 * len as f64 + 1.0).sqrt() - 1.0) / 2.0
+        };
+        let n = p.round() as usize;
+        let mut mat = zeros(n, n);
         let flat: Vec<f64> = raw.iter().flatten().copied().collect();
         let mut k = 0;
         if shape.starts_with('l') {
             for i in 0..n {
-                for j in 0..=i {
-                    if shape == "llower" && i == j { d[i][j] = 0.0; continue; }
-                    d[i][j] = flat[k]; d[j][i] = flat[k]; k += 1;
+                let end = if strict { i } else { i + 1 };
+                for j in 0..end {
+                    let v = flat.get(k).copied().unwrap_or(0.0);
+                    k += 1;
+                    mat[i][j] = v;
+                    mat[j][i] = v;
                 }
             }
         } else {
             for i in 0..n {
-                for j in i..n {
-                    if shape == "uupper" && i == j { d[i][j] = 0.0; continue; }
-                    d[i][j] = flat[k]; d[j][i] = flat[k]; k += 1;
+                let start = if strict { i + 1 } else { i };
+                for j in start..n {
+                    let v = flat.get(k).copied().unwrap_or(0.0);
+                    k += 1;
+                    mat[i][j] = v;
+                    mat[j][i] = v;
                 }
             }
         }
+        (n, mat)
+    };
+    if n == 0 {
+        return Err(rc_err(503, "empty matrix"));
     }
-    let rows: Vec<Vec<f64>> = d.clone();
-    let method_low = low.as_str();
-    let lname = if method_low.starts_with("s") { "single" }
-        else if method_low.starts_with("c") && method_low != "centroidlink" && method_low != "centroid" { "complete" }
-        else if method_low.starts_with("c") { "centroid" }
-        else if method_low.starts_with("med") { "median" }
-        else if method_low.starts_with("wa") { "waverage" }
-        else if method_low.starts_with("w") { "ward" }
-        else { "average" };
-    // For matrix input, use rows as dissimilarities directly: approximate via
-    // treating each row as coordinates is wrong; instead build merges from matrix.
-    let mut merges = Vec::new();
-    let mut active: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-    let mut cd = d.clone();
-    let mut ids: Vec<usize> = (0..n).collect();
-    let mut next_id = n;
-    while active.len() > 1 {
-        let m = active.len();
-        let mut best = (0usize, 1usize, f64::INFINITY);
-        for i in 0..m {
-            for j in (i + 1)..m {
-                if cd[i][j] < best.2 { best = (i, j, cd[i][j]); }
-            }
-        }
-        let (i, j, h) = best;
-        merges.push((ids[i], ids[j], h, active[i].len() + active[j].len()));
-        let mut new_active = Vec::new();
-        let mut new_ids = Vec::new();
-        let mut old_idx = Vec::new();
-        for k in 0..m {
-            if k == i || k == j { continue; }
-            new_active.push(active[k].clone());
-            new_ids.push(ids[k]);
-            old_idx.push(k);
-        }
-        let newlen = new_active.len() + 1;
-        let mut ncd = zeros(newlen, newlen);
-        for (a, &oa) in old_idx.iter().enumerate() {
-            for (b, &ob) in old_idx.iter().enumerate() {
-                ncd[a][b] = cd[oa][ob];
-            }
-            let di = cd[oa][i];
-            let dj = cd[oa][j];
-            let v = match lname {
-                "single" => di.min(dj),
-                "complete" => di.max(dj),
-                _ => (di + dj) / 2.0,
-            };
-            ncd[a][newlen - 1] = v;
-            ncd[newlen - 1][a] = v;
-        }
-        let mut merged = active[i].clone();
-        merged.extend(active[j].iter().copied());
-        new_active.push(merged);
-        new_ids.push(next_id);
-        next_id += 1;
-        active = new_active;
-        ids = new_ids;
-        cd = ncd;
-    }
+    let lname = normalize_linkage_method(&low);
+    let merges = linkage_from_dist(&d, &lname, false);
     let stored_name = name_opt.unwrap_or_else(|| "clustermat".to_string());
     let assign = assignments_at_k(n, &merges, 2);
     let ana = ClusterAnalysis {
         name: stored_name.clone(),
-        method: lname.to_string(),
+        method: lname,
         measure: "matrix".into(),
         similarity: false,
         n,
         obs_indices: (0..n).collect(),
         assign,
         k: 2,
-        merges,
-        tree_height: Vec::new(),
+        merges: merges.clone(),
+        tree_height: merges.iter().map(|m| m.2).collect(),
         varlist: Vec::new(),
+        data_rows: Vec::new(),
+        dist: d,
         labelvar,
         notes: Vec::new(),
         sse: 0.0,
     };
     store_analysis(interp, ana);
     if !quiet {
-        println!("Cluster analysis: {}", stored_name);
+        println!("Cluster analysis: {stored_name}");
     }
     Ok(())
 }
 
-fn exec_tree(interp: &Interpreter, after: &str, quiet: bool) {
-    let (main, _options) = split_comma(after.trim());
-    let name = main.trim().split_whitespace().next().unwrap_or("").to_string();
-    let ana_name = if name.is_empty() { interp.mv_state.cluster.last.clone() } else { Some(name) };
-    if let Some(nm) = ana_name {
-        if let Some(a) = interp.mv_state.cluster.analyses.get(&nm) {
-            if !quiet {
-                println!("Dendrogram for {} cluster analysis", a.name);
-                for (i, m) in a.merges.iter().enumerate() {
-                    println!("  {:4}  {:6}  {:6}  {:10.4}", i + 1, m.0, m.1, m.2);
+fn exec_tree(interp: &mut Interpreter, after: &str, quiet: bool) -> Result<(), String> {
+    let (main_raw, options) = split_comma(after.trim());
+    let (main, _qualifiers) = split_qualifiers(main_raw)?;
+    let name = main.split_whitespace().next().unwrap_or("").to_string();
+    let ana_name = if name.is_empty() {
+        interp.mv_state.cluster.last.clone()
+    } else {
+        Some(name)
+    }
+    .ok_or_else(|| rc_err(301, "last cluster analysis not found"))?;
+    let a = interp
+        .mv_state
+        .cluster
+        .analyses
+        .get(&ana_name)
+        .cloned()
+        .ok_or_else(|| rc_err(301, format!("cluster analysis {ana_name} not found")))?;
+    if a.merges.is_empty() {
+        return Err(rc_err(198, "dendrogram requires hierarchical cluster analysis"));
+    }
+    let opt_low = options.to_ascii_lowercase();
+    let horizontal = opt_low.contains("horiz");
+    let mut cut_val: Option<f64> = None;
+    let mut label_var: Option<String> = a.labelvar.clone();
+    for opt in split_option_tokens(options) {
+        if let Some(cv) = parse_paren_option(&opt, &["cutvalue", "cutval"]) {
+            cut_val = cv.trim().parse::<f64>().ok();
+        } else if let Some(cn) = parse_paren_option(&opt, &["cutnumber", "cutnum"]) {
+            if let Ok(k) = cn.trim().parse::<usize>() {
+                if k >= 1 && k <= a.n && !a.merges.is_empty() {
+                    let idx = a.n.saturating_sub(k).min(a.merges.len() - 1);
+                    cut_val = Some(a.merges[idx].2);
                 }
             }
+        } else if let Some(lv) = parse_paren_option(&opt, &["labels", "label"]) {
+            label_var = Some(lv.trim().to_string());
         }
     }
+    let leaf_labels: Vec<String> = if let (Some(ds), Some(lv)) = (interp.dataset.as_ref(), label_var.as_deref()) {
+        if let Ok(col) = ds.column_index(lv) {
+            a.obs_indices
+                .iter()
+                .map(|&r| match ds.rows.get(r).and_then(|row| row.get(col)) {
+                    Some(Cell::String(s)) => s.trim().to_string(),
+                    Some(Cell::Number(v)) => format!("{v}"),
+                    _ => format!("{}", r + 1),
+                })
+                .collect()
+        } else {
+            (1..=a.n).map(|i| format!("{i}")).collect()
+        }
+    } else {
+        (1..=a.n).map(|i| format!("{i}")).collect()
+    };
+    if !quiet {
+        println!("Dendrogram for {} cluster analysis ({}, {})", a.name, a.method, a.measure);
+    }
+    let svg = crate::mv_plots::render_dendrogram(
+        &format!("Dendrogram for {} cluster analysis", a.name),
+        &format!("{} linkage, {} dissimilarity", a.method, a.measure),
+        a.n,
+        &a.merges,
+        &leaf_labels,
+        horizontal,
+        cut_val,
+    );
+    super::mv_cmds::save_mv_svg(interp, svg, options, quiet)
 }
+
 pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) -> Result<(), String> {
     let (sub, after) = split_word(rest.trim());
     let had_comma = sub.ends_with(',');
     let sub = sub.trim_end_matches(',');
-    let after_owned = if had_comma { format!(",{}", after) } else { after.to_string() };
+    let after_owned = if had_comma { format!(",{after}") } else { after.to_string() };
     let after = after_owned.as_str();
     let low = sub.to_ascii_lowercase();
     match low.as_str() {
         "kmeans" | "kmean" | "k" => exec_kmeans(interp, after, false, quiet),
-        "kmedians" | "kmedian" | "kmed" | "kmediano" => exec_kmeans(interp, after, true, quiet),
+        "kmedians" | "kmedian" | "kmed" => exec_kmeans(interp, after, true, quiet),
         "generate" | "gen" | "g" => exec_generate(interp, after, quiet),
         "stop" | "st" => exec_stop(interp, after, quiet),
-        "list" | "li" | "l" => { exec_list(interp, after, quiet); Ok(()) }
-        "dir" | "directory" => { exec_dir(interp, quiet); Ok(()) }
-        "tree" | "tr" => { exec_tree(interp, after, quiet); Ok(()) }
-        "dendrogram" | "dend" => {
-            // Graph command; print a short bracket tree header if verbose.
-            if !quiet { println!("Dendrogram"); }
+        "list" | "li" | "l" => {
+            exec_list(interp, after, quiet);
             Ok(())
+        }
+        "dir" | "directory" => {
+            exec_dir(interp, quiet);
+            Ok(())
+        }
+        "tree" | "tr" | "dendrogram" | "dend" => {
+            exec_tree(interp, after, quiet)
         }
         "drop" | "delete" => {
             let (main, _opts) = split_comma(after.trim());
@@ -1103,41 +1308,210 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                 } else {
                     interp.mv_state.cluster.analyses.remove(nm);
                     interp.mv_state.cluster.order.retain(|x| x != nm);
+                    if interp.mv_state.cluster.last.as_deref() == Some(nm) {
+                        interp.mv_state.cluster.last = interp.mv_state.cluster.order.last().cloned();
+                    }
                 }
             }
             Ok(())
         }
-        "use" | "ren" | "rename" | "renamevar" | "query" | "set" | "note" | "notes"
-        | "parsedistance" | "measures" | "mycrosstab" | "mat" | "dir" => {
-            // Utilities used in the manual's programming examples.  Support the
-            // common display/query behaviour and accept the rest.
-            if low == "query" {
-                let mut r_map = HashMap::new();
-                let mut names = Vec::new();
-                for nm in &interp.mv_state.cluster.order {
-                    names.push(Cell::String(nm.clone()));
+        "use" => {
+            let nm = after.split_whitespace().next().unwrap_or("");
+            if interp.mv_state.cluster.analyses.contains_key(nm) {
+                interp.mv_state.cluster.last = Some(nm.to_string());
+                Ok(())
+            } else {
+                Err(rc_err(111, format!("cluster analysis {nm} not found")))
+            }
+        }
+        "ren" | "rename" => {
+            let toks: Vec<&str> = after.split_whitespace().collect();
+            if toks.len() < 2 {
+                return Err(rc_err(198, "cluster rename requires oldname newname"));
+            }
+            let (old, new) = (toks[0].to_string(), toks[1].to_string());
+            let mut ana = interp
+                .mv_state
+                .cluster
+                .analyses
+                .remove(&old)
+                .ok_or_else(|| rc_err(111, format!("cluster analysis {old} not found")))?;
+            ana.name = new.clone();
+            interp.mv_state.cluster.analyses.insert(new.clone(), ana);
+            for slot in &mut interp.mv_state.cluster.order {
+                if slot == &old {
+                    *slot = new.clone();
                 }
-                if let Some(last) = &interp.mv_state.cluster.last {
-                    r_map.insert("last".into(), Cell::String(last.clone()));
-                }
-                if !names.is_empty() {
-                    r_map.insert("names".into(), Cell::String(names.iter().filter_map(|c| if let Cell::String(s)=c {Some(s.clone())} else {None}).collect::<Vec<_>>().join(" ")));
-                }
-                interp.r_results = r_map;
-                if !quiet { println!("  Clusters"); }
-            } else if low == "measures" {
-                exec_measures(interp, after, quiet)?;
-                // cluster measures var..., compare(...) gen(...) ...
+            }
+            if interp.mv_state.cluster.last.as_deref() == Some(old.as_str()) {
+                interp.mv_state.cluster.last = Some(new);
             }
             Ok(())
         }
-        "s" | "single" | "singlelink" | "singlelinkage" | "slink" => exec_linkage(interp, "single", after, quiet),
-        "c" | "complete" | "completelink" | "completelinkage" | "clink" => exec_linkage(interp, "complete", after, quiet),
-        "a" | "average" | "averagelink" | "averagelinkage" | "alink" => exec_linkage(interp, "average", after, quiet),
-        "wa" | "waverage" | "waveragelink" | "waveragelinkage" => exec_linkage(interp, "waverage", after, quiet),
-        "centroid" | "centroidlink" | "centroidlinkage" => exec_linkage(interp, "centroid", after, quiet),
-        "median" | "medianlink" | "medianlinkage" | "m" => exec_linkage(interp, "median", after, quiet),
-        "ward" | "wards" | "wardslink" | "wardslinkage" | "wardlink" | "wardlinkage" | "w" => exec_linkage(interp, "ward", after, quiet),
+        "renamevar" => {
+            let toks: Vec<&str> = after.split_whitespace().collect();
+            if toks.len() < 2 {
+                return Err(rc_err(198, "cluster renamevar requires oldvar newvar"));
+            }
+            let (old, new) = (toks[0], toks[1]);
+            for ana in interp.mv_state.cluster.analyses.values_mut() {
+                for v in &mut ana.varlist {
+                    if v == old {
+                        *v = new.to_string();
+                    }
+                }
+            }
+            Ok(())
+        }
+        "note" | "notes" => {
+            let trimmed = after.trim();
+            if let Some(rest_drop) = trimmed.strip_prefix("drop ") {
+                let (nm_part, _) = split_qualifiers(rest_drop)?;
+                let nm = nm_part.split_whitespace().next().unwrap_or("");
+                if let Some(ana) = interp.mv_state.cluster.analyses.get_mut(nm) {
+                    ana.notes.clear();
+                }
+                return Ok(());
+            }
+            let glob_match = |pat: &str, name: &str| -> bool {
+                let p: Vec<char> = pat.chars().collect();
+                let s: Vec<char> = name.chars().collect();
+                let (mut pi, mut si) = (0usize, 0usize);
+                let (mut star_p, mut star_s) = (None, 0usize);
+                while si < s.len() {
+                    if pi < p.len() && (p[pi] == '?' || p[pi].eq_ignore_ascii_case(&s[si])) {
+                        pi += 1; si += 1;
+                    } else if pi < p.len() && p[pi] == '*' {
+                        star_p = Some(pi); pi += 1; star_s = si;
+                    } else if let Some(sp) = star_p {
+                        pi = sp + 1; star_s += 1; si = star_s;
+                    } else {
+                        return false;
+                    }
+                }
+                while pi < p.len() && p[pi] == '*' { pi += 1; }
+                pi == p.len()
+            };
+            if let Some((nm_pat, body)) = trimmed.split_once(':') {
+                let nm_pat = nm_pat.trim();
+                let body = body.trim();
+                let matched: Vec<String> = interp
+                    .mv_state
+                    .cluster
+                    .order
+                    .iter()
+                    .filter(|n| glob_match(nm_pat, n))
+                    .cloned()
+                    .collect();
+                if matched.is_empty() {
+                    return Err(rc_err(111, format!("cluster analysis {nm_pat} not found")));
+                }
+                if !body.is_empty() {
+                    for nm in matched {
+                        if let Some(ana) = interp.mv_state.cluster.analyses.get_mut(&nm) {
+                            ana.notes.push(body.to_string());
+                        }
+                    }
+                }
+            } else if !trimmed.is_empty() {
+                for pat in trimmed.split_whitespace() {
+                    let matched: Vec<String> = interp
+                        .mv_state
+                        .cluster
+                        .order
+                        .iter()
+                        .filter(|n| glob_match(pat, n))
+                        .cloned()
+                        .collect();
+                    for nm in matched {
+                        if let Some(ana) = interp.mv_state.cluster.analyses.get(&nm) {
+                            if !quiet {
+                                println!("{}:", ana.name);
+                                for (i, nt) in ana.notes.iter().enumerate() {
+                                    println!("  {}. {nt}", i + 1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        "set" => {
+            let toks: Vec<&str> = after.split_whitespace().collect();
+            if toks.len() >= 2 {
+                let nm = toks[0];
+                if let Some(ana) = interp.mv_state.cluster.analyses.get_mut(nm) {
+                    if let Some(inner) = parse_paren_option(toks[1], &["method"]) {
+                        ana.method = inner;
+                    } else if let Some(inner) = parse_paren_option(toks[1], &["measure"]) {
+                        ana.measure = normalize_measure(&inner);
+                    }
+                }
+            }
+            Ok(())
+        }
+        "query" => {
+            let qname = after.split_whitespace().next().unwrap_or("");
+            let mut r_map = HashMap::new();
+            let names: Vec<String> = interp.mv_state.cluster.order.clone();
+            if let Some(last) = &interp.mv_state.cluster.last {
+                r_map.insert("last".into(), Cell::String(last.clone()));
+            }
+            if !names.is_empty() {
+                r_map.insert("names".into(), Cell::String(names.join(" ")));
+            }
+            let target = if !qname.is_empty() {
+                Some(qname.to_string())
+            } else {
+                interp.mv_state.cluster.last.clone()
+            };
+            if let Some(tn) = target {
+                if let Some(ana) = interp.mv_state.cluster.analyses.get(&tn) {
+                    r_map.insert("name".into(), Cell::String(ana.name.clone()));
+                    r_map.insert("method".into(), Cell::String(ana.method.clone()));
+                    r_map.insert("measure".into(), Cell::String(ana.measure.clone()));
+                    r_map.insert("type".into(), Cell::String(if ana.merges.is_empty() { "partition" } else { "hierarchical" }.into()));
+                    r_map.insert("varlist".into(), Cell::String(ana.varlist.join(" ")));
+                    if !quiet {
+                        println!("  {}  method={}  measure={}", ana.name, ana.method, ana.measure);
+                    }
+                }
+            }
+            interp.r_results = r_map;
+            Ok(())
+        }
+        "parsedistance" => {
+            let m = normalize_measure(after.trim());
+            let mut r_map = HashMap::new();
+            r_map.insert("measure".into(), Cell::String(m.clone()));
+            r_map.insert("type".into(), Cell::String(if is_similarity_measure(&m) { "similarity" } else { "dissimilarity" }.into()));
+            r_map.insert("drange".into(), Cell::String("0 .".into()));
+            interp.r_results = r_map;
+            Ok(())
+        }
+        "measures" => exec_measures(interp, after, quiet),
+        "ward" | "wards" | "wardslink" | "wardslinkage" | "wardlink" | "wardlinkage" | "w" => {
+            exec_linkage(interp, "ward", after, quiet)
+        }
+        "wa" | "waverage" | "waveragelink" | "waveragelinkage" => {
+            exec_linkage(interp, "waverage", after, quiet)
+        }
+        "s" | "single" | "singlelink" | "singlelinkage" | "slink" => {
+            exec_linkage(interp, "single", after, quiet)
+        }
+        "c" | "complete" | "completelink" | "completelinkage" | "clink" => {
+            exec_linkage(interp, "complete", after, quiet)
+        }
+        "a" | "average" | "averagelink" | "averagelinkage" | "alink" => {
+            exec_linkage(interp, "average", after, quiet)
+        }
+        "centroid" | "centroidlink" | "centroidlinkage" => {
+            exec_linkage(interp, "centroid", after, quiet)
+        }
+        "median" | "medianlink" | "medianlinkage" | "m" => {
+            exec_linkage(interp, "median", after, quiet)
+        }
         other => Err(subcommand_err("cluster", other)),
     }
 }
@@ -1145,64 +1519,69 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
 fn exec_measures(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<(), String> {
     let (main, options) = split_comma(after.trim());
     let (var_part, qualifiers) = split_qualifiers(main)?;
-    let (names, obs, rows) = extract_rows(interp, &var_part, &qualifiers)?;
+    let (_names, obs, rows) = extract_rows(interp, &var_part, &qualifiers)?;
     let n = rows.len();
+    let ranges = compute_ranges(&rows);
     let mut gen_names: Vec<String> = Vec::new();
     let mut compare_idx: Vec<usize> = Vec::new();
     let mut measure = "L2".to_string();
     for opt in split_option_tokens(options) {
         let low = opt.to_ascii_lowercase();
         if let Some(inner) = parse_paren_option(&opt, &["gen", "generate"]) {
-            gen_names = inner.trim().split_whitespace().map(|s| s.to_string()).collect();
+            gen_names = inner.split_whitespace().map(|s| s.to_string()).collect();
         } else if let Some(inner) = parse_paren_option(&opt, &["compare", "comp"]) {
-            let spec = inner.trim();
-            for tok in spec.split_whitespace() {
+            for tok in inner.split_whitespace() {
                 if let Some((a, b)) = tok.split_once('/') {
                     let lo: usize = a.trim().parse().unwrap_or(1);
                     let hi: usize = b.trim().parse().unwrap_or(lo);
-                    for v in lo..=hi { if v >= 1 { compare_idx.push(v - 1); } }
+                    for v in lo..=hi {
+                        if v >= 1 {
+                            compare_idx.push(v - 1);
+                        }
+                    }
                 } else if let Ok(v) = tok.trim().parse::<usize>() {
-                    if v >= 1 { compare_idx.push(v - 1); }
+                    if v >= 1 {
+                        compare_idx.push(v - 1);
+                    }
                 }
             }
+        } else if let Some(inner) = parse_paren_option(&opt, &["measure", "meas"]) {
+            measure = normalize_measure(&inner);
         } else if low.contains("matching") || low == "match" {
             measure = "matching".to_string();
         } else if low == "l1" || low == "abs" || low == "absolute" {
             measure = "L1".to_string();
-        } else if low == "jaccard" {
-            measure = "jaccard".to_string();
+        } else if low.starts_with("jacc") {
+            measure = "Jaccard".to_string();
+        } else if low.starts_with("dice") {
+            measure = "Dice".to_string();
+        } else if low.starts_with("gower") {
+            measure = "Gower".to_string();
         }
     }
-    let _ = names;
-    let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?;
-    let nrows = ds.row_count();
-    let flat_rows = &rows;
+    let nrows = interp
+        .dataset
+        .as_ref()
+        .ok_or_else(|| rc_err(2000, "no data in memory"))?
+        .row_count();
     for (gi, gv) in gen_names.iter().enumerate() {
-        let comp = compare_idx.get(gi).copied();
         let mut vals = vec![Cell::Missing; nrows];
-        if let Some(ci) = comp {
+        if let Some(ci) = compare_idx.get(gi).copied() {
             if ci < n {
                 for i in 0..n {
-                    let d: f64 = match measure.as_str() {
-                        "matching" | "jaccard" => {
-                            let mut same = 0.0;
-                            let mut diff = 0.0;
-                            for (a, b) in flat_rows[i].iter().zip(flat_rows[ci].iter()) {
-                                if *a == *b { same += 1.0; } else { diff += 1.0; }
-                            }
-                            if measure == "jaccard" { if same > 0.0 { diff / (same + diff) } else { 1.0 } } else { diff / (same + diff).max(1.0) }
-                        }
-                        "L1" => flat_rows[i].iter().zip(flat_rows[ci].iter()).map(|(a, b)| (a - b).abs()).sum(),
-                        _ => flat_rows[i].iter().zip(flat_rows[ci].iter()).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt(),
-                    };
+                    let d = pair_dist(&rows[i], &rows[ci], &measure, &ranges);
                     let orig = obs.get(i).copied().unwrap_or(i);
-                    vals[orig] = Cell::Number(d);
+                    if orig < nrows {
+                        vals[orig] = Cell::Number(d);
+                    }
                 }
             }
         }
         let ds_mut = interp.dataset.as_mut().unwrap();
         if let Ok(c) = ds_mut.column_index(gv) {
-            for r in 0..nrows { ds_mut.rows[r][c] = vals[r].clone(); }
+            for r in 0..nrows {
+                ds_mut.rows[r][c] = vals[r].clone();
+            }
         } else {
             ds_mut.add_variable(gv.clone(), VariableType::Float, vals)?;
         }

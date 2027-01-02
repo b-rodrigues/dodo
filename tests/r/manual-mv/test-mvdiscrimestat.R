@@ -33,7 +33,6 @@ test_that("MV manual mvdiscrimestat: examples", {
     ),
     data = c("iris", "lawnmower2", "head")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

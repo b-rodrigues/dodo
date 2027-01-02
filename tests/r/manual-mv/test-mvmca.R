@@ -21,7 +21,9 @@ test_that("MV manual mvmca: examples", {
     ),
     data = c("issp93")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "Total inertia\\s*=", c(0.23775345), tol = 1e-4)
+  expect_manual_row_approx(res, "^\\s*Dim 1\\b", c(0.1686131, 70.92, 70.92), tol = 1e-2, occurrence = 1)
+  expect_manual_row_approx(res, "^\\s*Dim 2\\b", c(0.0586785, 24.68, 95.60), tol = 1e-2, occurrence = 1)
 })
 

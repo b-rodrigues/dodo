@@ -17,7 +17,6 @@ test_that("MV manual mvprocrustes: examples", {
     ),
     data = c("speed_survey")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

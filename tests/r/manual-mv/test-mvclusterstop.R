@@ -24,7 +24,6 @@ test_that("MV manual mvclusterstop: examples", {
     ),
     data = c("physed")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

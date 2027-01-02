@@ -16,14 +16,14 @@ test_that("MV manual mvdiscrimknn: examples", {
       "replace group = 3 if (y-2)^2 + (x+2)^2 <= 2",
       "local rp : di %12.10f 2+sqrt(2)",
       "local rm : di %12.10f 2-sqrt(2)",
-      "local functionplot (function y = sqrt(2-(x+2)^2) - 2, lpat(solid) range(-'rp' -'rm')) (function y = -sqrt(2-(x+2)^2) - 2, lpat(solid) range(-'rp' -'rm')) (function y = sqrt(2-(x-2)^2) + 2, lpat(solid) range(-'rm' 'rp')) (function y = -sqrt(2-(x-2)^2) + 2, lpat(solid) range(-'rm' 'rp')) (function y = sqrt(2-(x+2)^2) + 2, lpat(solid) range(-'rp' -'rm')) (function y = -sqrt(2-(x+2)^2) + 2, lpat(solid) range(-'rp' -'rm')) (function y = sqrt(2-(x-2)^2) - 2, lpat(solid) range( 'rm' 'rp')) (function y = -sqrt(2-(x-2)^2) - 2, lpat(solid) range( 'rm' 'rp'))",
+      "local functionplot (function y = sqrt(2-(x+2)^2) - 2, lpat(solid) range(-`rp' -`rm')) (function y = -sqrt(2-(x+2)^2) - 2, lpat(solid) range(-`rp' -`rm')) (function y = sqrt(2-(x-2)^2) + 2, lpat(solid) range(-`rm' `rp')) (function y = -sqrt(2-(x-2)^2) + 2, lpat(solid) range(-`rm' `rp')) (function y = sqrt(2-(x+2)^2) + 2, lpat(solid) range(-`rp' -`rm')) (function y = -sqrt(2-(x+2)^2) + 2, lpat(solid) range(-`rp' -`rm')) (function y = sqrt(2-(x-2)^2) - 2, lpat(solid) range( `rm' `rp')) (function y = -sqrt(2-(x-2)^2) - 2, lpat(solid) range( `rm' `rp'))",
       "local graphopts aspectratio(1) legend(order(1 \"Group 1\" 2 \"Group 2\" 3 \"Group 3\"))",
-      "twoway (scatter y x if group==1) (scatter y x if group==2) (scatter y x if group==3) 'functionplot' , 'graphopts' name(original, replace) title(\"Training data\")",
+      "twoway (scatter y x if group==1) (scatter y x if group==2) (scatter y x if group==3) `functionplot' , `graphopts' name(original, replace) title(\"Training data\")",
       "discrim lda x y, group(group) notable lootable priors(proportional)",
       "discrim qda x y, group(group) notable lootable priors(proportional)",
       "discrim knn x y, group(group) k(7) notable lootable priors(proportional)",
       "predict cknn, looclass",
-      "twoway (scatter y x if cknn==1 ) (scatter y x if cknn ==2) (scatter y x if cknn ==3) 'functionplot', 'graphopts' name(knn, replace) title(\"KNN LOO classification\")",
+      "twoway (scatter y x if cknn==1 ) (scatter y x if cknn ==2) (scatter y x if cknn ==3) `functionplot', `graphopts' name(knn, replace) title(\"KNN LOO classification\")",
       "use \"head.dta\", clear",
       "discrim knn wdim-jaw, k(5) group(group) mahalanobis",
       "estat errorrate",
@@ -41,7 +41,6 @@ test_that("MV manual mvdiscrimknn: examples", {
     ),
     data = c("head", "mushroom")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

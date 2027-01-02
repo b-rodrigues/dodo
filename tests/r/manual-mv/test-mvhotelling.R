@@ -24,7 +24,8 @@ test_that("MV manual mvhotelling: examples", {
     ),
     data = c("gasexp", "gasexp2")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "F\\(2,21\\)\\s*=\\s*3\\.4052")
+  expect_manual_output_match(res, "Prob > F\\(2,21\\)\\s*=\\s*0\\.0524")
 })
 

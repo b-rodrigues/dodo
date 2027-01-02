@@ -2164,7 +2164,7 @@ impl Interpreter {
                 (names, ests, ses, cov, rows_idx.len(), n_st, n_p, pop, sub_n, sub_pop)
             };
             let df_r = match design.dof {
-                Some(d) => d as f64,
+                Some(d) => d,
                 None => n_psu.saturating_sub(n_strata) as f64,
             };
             let est_label = if is_prop {
@@ -2680,7 +2680,7 @@ impl Interpreter {
 
             let k = param_names.len();
             let df_r = match design.dof {
-                Some(d) => d as f64,
+                Some(d) => d,
                 None => n_psu.saturating_sub(n_strata) as f64,
             };
             let tcrit = if df_r > 0.0 && df_r.is_finite() {

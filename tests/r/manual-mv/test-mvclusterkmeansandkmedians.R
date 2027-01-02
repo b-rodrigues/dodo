@@ -27,7 +27,6 @@ test_that("MV manual mvclusterkmeansandkmedians: examples", {
     ),
     data = c("physed", "wclub")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

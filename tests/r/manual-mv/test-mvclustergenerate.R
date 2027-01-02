@@ -29,7 +29,6 @@ test_that("MV manual mvclustergenerate: examples", {
     ),
     data = c("labtech", "homework")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

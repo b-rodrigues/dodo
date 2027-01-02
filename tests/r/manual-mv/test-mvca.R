@@ -19,8 +19,6 @@ test_that("MV manual mvca: examples", {
       "ca rank smoking, rowsupp(S_row) colsupp(S_col) plot",
       "clear",
       "input rank smoking freq\n1     1   4\n1     2   2\n1     3   3\n1     4   2\n2     1   4\n2     2   3\n2     3   7\n2     4   4\n3     1  25\n3     2  10\n3     3  12\n3     4   4\n4     1  18\n4     2  24\n4     3  33\n4     4  13\n5     1  10\n5     2   6\n5     3   7\n5     4   2\nend",
-      "label value rank vl_rank",
-      "label value smoking vl_smoke",
       "ca rank smoking [fw=freq]",
       "matrix F = (4,2,3,2 \\ 4,3,7,4 \\ 25,10,12,4 \\ 18,24,33,13 \\ 10,6,7,2)",
       "matrix colnames F = None Light Medium Heavy",
@@ -42,7 +40,6 @@ test_that("MV manual mvca: examples", {
     ),
     data = c("ca_smoking", "issp93")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

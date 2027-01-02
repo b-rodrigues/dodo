@@ -5,7 +5,7 @@
 test_that("MV manual mvrotatemat: examples", {
   res <- run_manual_example(
     c(
-      "matrix input L = ( 601   019   388    221 \\            Visual perception 372 -025    252    132 \\            Cubes 413 -117    388    144 \\            Paper form board 487 -100    254    192 \\            Flags 691 -304 -279      035 \\            General information 690 -409 -200     -076 \\            Paragraph comprehension 677 -409 -292      084 \\            Sentence completion 674 -189 -099      122 \\            Word classification 697 -454 -212     -080 \\            Word meaning 476   534 -486     092 \\            Addition 558   332 -142    -090 \\            Code 472   508 -139     256 \\            Counting dots 602   244   028    295 \\            Straight-curved capitals 423   058   015   -415 \\            Word recognition 394   089   097   -362 \\            Number recognition 510   095   347   -249 \\            Figure recognition 466   197 -004    -381 \\            Object-number 515   312   152   -147 \\            Number-figure 443   089   109   -150 \\            Figure-word 614 -118    126   -038 \\            Deduction 589   227   057    123 \\            Numerical puzzles 608 -107    127   -038 \\            Problem reasoning 687 -044    138    098 \\            Series completion 651   177 -212    -017 )            Arithmetic problems",
+      "matrix input L = ( 601   019   388    221 \\ 372 -025    252    132 \\ 413 -117    388    144 \\ 487 -100    254    192 \\ 691 -304 -279      035 \\ 690 -409 -200     -076 \\ 677 -409 -292      084 \\ 674 -189 -099      122 \\ 697 -454 -212     -080 \\ 476   534 -486     092 \\ 558   332 -142    -090 \\ 472   508 -139     256 \\ 602   244   028    295 \\ 423   058   015   -415 \\ 394   089   097   -362 \\ 510   095   347   -249 \\ 466   197 -004    -381 \\ 515   312   152   -147 \\ 443   089   109   -150 \\ 614 -118    126   -038 \\ 589   227   057    123 \\ 608 -107    127   -038 \\ 687 -044    138    098 \\ 651   177 -212    -017 )",
       "matrix colnames L = F1 F2 F3 F4",
       "matrix rownames L = visual     cubes      board flags      general    paragraph sentence   wordclas   wordmean add        code       dots capitals   wordrec    numbrec figrec     obj-num    num-fig fig-word   deduct     numpuzz reason     series     arith",
       "matrix L = L/1000",
@@ -25,7 +25,6 @@ test_that("MV manual mvrotatemat: examples", {
     ),
     data = character()
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

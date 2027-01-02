@@ -22,7 +22,6 @@ test_that("MV manual mvcapostestimation: examples", {
     ),
     data = c("ca_smoking")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

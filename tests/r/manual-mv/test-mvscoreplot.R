@@ -15,7 +15,6 @@ test_that("MV manual mvscoreplot: examples", {
     ),
     data = c("renpainters")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

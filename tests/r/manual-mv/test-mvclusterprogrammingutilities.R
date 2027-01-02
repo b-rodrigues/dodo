@@ -13,9 +13,9 @@ test_that("MV manual mvclusterprogrammingutilities: examples", {
       "cluster dir",
       "cluster query",
       "return list",
-      "local clusnames 'r(names)'",
-      "foreach cname of local clusnames {\ncluster query 'cname'\nif \"'r(method)'\" == \"kmeans\" {\nlocal kmeancls 'kmeancls' 'cname'\n}\n}",
-      "di \"{tab}Cluster analyses using kmeans: 'kmeancls'\"",
+      "local clusnames `r(names)'",
+      "foreach cname of local clusnames {\ncluster query `cname'\nif \"`r(method)'\" == \"kmeans\" {\nlocal kmeancls `kmeancls' `cname'\n}\n}",
+      "di \"{tab}Cluster analyses using kmeans: `kmeancls'\"",
       "cluster set myclus, addname type(madeup) method(fake) similarity(who knows)",
       "cluster query",
       "return list",
@@ -56,7 +56,6 @@ test_that("MV manual mvclusterprogrammingutilities: examples", {
     ),
     data = c("auto", "clprogxmpl1", "clprogxmpl2")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

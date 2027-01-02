@@ -12,7 +12,6 @@ test_that("MV manual mvdiscrimqda: examples", {
     ),
     data = c("rootstock")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

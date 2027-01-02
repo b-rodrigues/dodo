@@ -16,13 +16,14 @@ test_that("MV manual mvfactor: examples", {
       "matrix C = (1.000, 0.943,     0.771 \\ 0.943, 1.000,     0.605 \\ 0.771, 0.605,     1.000)",
       "factormat C, n(979) names(visual hearing taste) fac(1) ipf",
       "matrix Cup = (1.000, 0.943, 0.771, 1.000, 0.605, 1.000)",
-      "matrix Cup = (1.000, 0.943, 0.771, 1.000, 0.605, 1.000)",
       "factormat Cup, n(979) shape(upper) fac(2) names(visual hearing taste)",
       "matrix Clow = (1.000, 0.943, 1.000, 0.771, 0.605, 1.000)"
     ),
     data = c("bg2")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "^\\s*Factor1\\b", c(0.85389, 0.31282, 1.0310, 1.0310), tol = 1e-3, occurrence = 1)
+  expect_manual_row_approx(res, "^\\s*Factor2\\b", c(0.54107, 0.51786, 0.6533, 1.6844), tol = 1e-3, occurrence = 1)
+  expect_manual_row_approx(res, "^\\s*bg2cost1\\b", c(0.2470, 0.3670, -0.0446, 0.8023), tol = 1e-3, occurrence = 2)
 })
 

@@ -7,11 +7,11 @@ test_that("MV manual mvmcapostestimationplots: examples", {
     c(
       "use \"issp93.dta\"",
       "mca A-D, method(joint)",
-      "mcaprojection, norm(principal)"
+      "mcaprojection, norm(principal) saving(\"mcaproj.svg\", replace)"
     ),
     data = c("issp93")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_plot_saved(res, "mcaproj.svg")
 })
 

@@ -5,6 +5,10 @@
 test_that("MV manual mvclusternotes: examples", {
   res <- run_manual_example(
     c(
+      "use \"auto.dta\", clear",
+      "cluster singlelinkage mpg weight in 1/15, measure(L1) name(sngabs)",
+      "cluster singlelinkage mpg weight in 1/15, measure(L2) name(sngeuc)",
+      "cluster kmeans mpg weight in 1/15, k(3) measure(L1) name(kmn3abs)",
       "cluster dir",
       "cluster note sngabs : I used single linkage with absolute value distance",
       "cluster note sngeuc : Euclidean distance and single linkage",
@@ -20,9 +24,8 @@ test_that("MV manual mvclusternotes: examples", {
       "cluster note drop sngeuc in 2/3",
       "cluster notes kmn3abs s*"
     ),
-    data = character()
+    data = c("auto")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

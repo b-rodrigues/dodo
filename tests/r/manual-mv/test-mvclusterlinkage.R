@@ -33,7 +33,6 @@ test_that("MV manual mvclusterlinkage: examples", {
     ),
     data = c("labtech", "homework", "wclub")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

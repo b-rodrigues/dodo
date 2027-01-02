@@ -16,7 +16,6 @@ test_that("MV manual mvclusterdendrogram: examples", {
     ),
     data = c("labtech")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

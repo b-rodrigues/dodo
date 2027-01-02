@@ -22,7 +22,6 @@ test_that("MV manual mvdiscrimlda: examples", {
     ),
     data = c("twogroup", "iris")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

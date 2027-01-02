@@ -691,10 +691,10 @@ pub fn parse_menl_command(rest: &str, default_level: f64) -> Result<ParsedMenl, 
             if !cur.trim().is_empty() {
                 toks.push(cur.trim().to_string());
             }
-            if toks.len() % 2 != 0 {
+            if !toks.len().is_multiple_of(2) {
                 return Err(rc_err(198, format!("invalid initial({inner}) specification")));
             }
-            for pair in toks.chunks_exact(2) {
+            for pair in toks.as_chunks::<2>().0 {
                 let raw_name = pair[0].trim();
                 let name = raw_name
                     .strip_prefix('{')
@@ -3092,10 +3092,8 @@ pub fn fit_menl_model(
                 {
                     return Err(rc_err(198, format!("initial() value for '{k}' must be positive")));
                 }
-                if kl.starts_with("corr(") || kl == "rho" {
-                    if v <= -1.0 || v >= 1.0 {
-                        return Err(rc_err(198, format!("initial() correlation '{k}' must be in (-1, 1)")));
-                    }
+                if (kl.starts_with("corr(") || kl == "rho") && (v <= -1.0 || v >= 1.0) {
+                    return Err(rc_err(198, format!("initial() correlation '{k}' must be in (-1, 1)")));
                 }
                 init_var_map.insert(kl, v);
                 continue;

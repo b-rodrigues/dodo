@@ -15,7 +15,10 @@ test_that("MV manual mvmvtestnormality: examples", {
     ),
     data = c("iris")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_output_match(res, "Mardia mSkewness\\s*=\\s*3\\.079721\\s+chi2\\(20\\)\\s*=\\s*27\\.860\\s+Prob>chi2\\s*=\\s*0\\.1128")
+  expect_manual_output_match(res, "Mardia mKurtosis\\s*=\\s*26\\.53766\\s+chi2\\(1\\)\\s*=\\s*1\\.677\\s+Prob>chi2\\s*=\\s*0\\.1953")
+  expect_manual_output_match(res, "Henze-Zirkler\\s*=\\s*0\\.9488453\\s+chi2\\(1\\)\\s*=\\s*2\\.707\\s+Prob>chi2\\s*=\\s*0\\.0999")
+  expect_manual_output_match(res, "Doornik-Hansen\\s+chi2\\(8\\)\\s*=\\s*24\\.414\\s+Prob>chi2\\s*=\\s*0\\.0020")
 })
 

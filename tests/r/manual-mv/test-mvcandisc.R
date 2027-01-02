@@ -6,7 +6,6 @@ test_that("MV manual mvcandisc: examples", {
   res <- run_manual_example(
     c(
       "use \"head.dta\"",
-      "use \"head.dta\"",
       "candisc wdim circum fbeye eyehd earhd jaw, group(group)",
       "estat grsummarize",
       "label language short, new",
@@ -18,7 +17,8 @@ test_that("MV manual mvcandisc: examples", {
     ),
     data = c("head")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "Number of obs\\s*=", c(90), tol = 0)
+  expect_manual_row_approx(res, "Groups\\s*=", c(3), tol = 0)
 })
 

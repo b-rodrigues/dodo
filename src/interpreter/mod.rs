@@ -73,6 +73,7 @@ mod xt;
 mod lasso_cmds;
 mod meta_cmds;
 mod mv_cmds;
+mod mv_factor;
 mod mv_models;
 mod mv_cluster;
 mod mv_ca;
@@ -382,6 +383,7 @@ pub(super) struct StoredEclass {
     pub(super) meta_reg: Option<crate::meta::regress::MetaRegResult>,
     pub(super) meta_me: Option<crate::meta::meregress::MetaMeResult>,
     pub(super) meta_mv: Option<crate::meta::mvregress::MetaMvResult>,
+    pub(in crate::interpreter) mv_state: crate::interpreter::mv_cmds::MvState,
 }
 
 #[derive(Debug, Clone)]
@@ -411,15 +413,6 @@ struct SvyDesign {
     dof: Option<f64>,
     stages: Vec<SvyStage>,
     pweight_is_overall: bool,
-}
-
-#[derive(Clone)]
-struct FactorModel {
-    var_names: Vec<String>,
-    means: Vec<f64>,
-    sds: Vec<f64>,
-    scoring: Vec<Vec<f64>>,
-    n_factors: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -537,7 +530,6 @@ pub struct Interpreter {
     last_demandsys: Option<DemandsysState>,
     last_ivqr: Option<IvqrState>,
     e_sample: Option<Vec<bool>>,
-    last_factor: Option<FactorModel>,
     mv_state: mv_cmds::MvState,
     last_bma: Option<crate::bma::BmaResult>,
     last_lasso: Option<crate::lasso::LassoState>,
@@ -777,7 +769,6 @@ impl Interpreter {
             last_demandsys: None,
             last_ivqr: None,
             e_sample: None,
-            last_factor: None,
             mv_state: mv_cmds::MvState::default(),
             last_bma: None,
             last_lasso: None,
@@ -1980,7 +1971,7 @@ impl Interpreter {
                     self.data_changed = true;
                 }
                 "label" | "la" | "lab" => {
-                    let sub = rest.trim_start().split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                    let sub = rest.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
                     let display_only = matches!(
                         sub.as_str(),
                         "list" | "li" | "l" | "dir" | "directory" | "bookmark" | "bookmarks"
@@ -3816,11 +3807,11 @@ impl Interpreter {
                 Ok(Flow::Normal)
             }
             "factor" => {
-                self.exec_factor(rest, quiet)?;
+                mv_factor::exec_factor_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "factormat" => {
-                self.exec_factormat(rest, quiet)?;
+                mv_factor::exec_factormat_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
             "alpha" => {
@@ -3891,7 +3882,7 @@ impl Interpreter {
                 mv_discrim::exec_candisc_cmd(self, rest, quiet)?;
                 Ok(Flow::Normal)
             }
-            "biplot" | "loadingplot" | "scoreplot" | "screeplot" | "scree" | "cabiplot" | "caprojection" | "mcaplot" | "mcaprojection" | "mdsconfig" | "mdsshepard" | "mdsshepard" | "procoverlay" | "plotcmd" => {
+            "biplot" | "loadingplot" | "scoreplot" | "screeplot" | "scree" | "cabiplot" | "caprojection" | "mcaplot" | "mcaprojection" | "mdsconfig" | "mdsshepard" | "procoverlay" => {
                 mv_cmds::exec_mv_plot(self, command, rest, quiet)?;
                 Ok(Flow::Normal)
             }

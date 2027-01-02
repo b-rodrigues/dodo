@@ -29,7 +29,8 @@ test_that("MV manual mvmvtestmeans: examples", {
     ),
     data = c("milktruck", "turnip", "metabolic")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "Hotelling T2\\s*=", c(35.25), tol = 0.05)
+  expect_manual_row_approx(res, "Wilks' lambda", c(0.1596), tol = 0.002)
 })
 

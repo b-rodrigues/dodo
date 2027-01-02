@@ -19,7 +19,6 @@ test_that("MV manual mvmdspostestimation: examples", {
     ),
     data = c("morse_long")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
 })
 

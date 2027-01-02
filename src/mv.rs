@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop, clippy::too_many_arguments, clippy::type_complexity, dead_code)]
 //! Shared numerical helpers for Stata's multivariate statistics commands.
 //!
 //! The routines here deliberately keep to dense `Vec<Vec<f64>>` matrices so
@@ -39,6 +40,11 @@ pub fn transpose(a: &[Vec<f64>]) -> Mat {
 pub fn matmul(a: &[Vec<f64>], b: &[Vec<f64>]) -> Mat {
     let r = a.len();
     let k = a.first().map_or(0, Vec::len);
+    assert!(
+        b.len() >= k,
+        "matmul dimension mismatch: a is {r}x{k}, b has {} rows",
+        b.len()
+    );
     let c = b.first().map_or(0, Vec::len);
     let mut out = zeros(r, c);
     for i in 0..r {
@@ -124,7 +130,7 @@ pub fn cholesky_jitter(a: &[Vec<f64>]) -> Mat {
     let base = a.to_vec();
     for k in 0..8 {
         let mut m = base.clone();
-        let eps = if k == 0 { 0.0 } else { 1e-10 * 10f64.powi(k as i32) };
+        let eps = if k == 0 { 0.0 } else { 1e-10 * 10f64.powi(k) };
         for i in 0..n {
             m[i][i] += eps;
         }
@@ -144,7 +150,8 @@ pub fn solve_lower(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
         for j in 0..i {
             s -= l[i][j] * x[j];
         }
-        x[i] = s / l[i][i];
+        let d = l[i][i];
+        x[i] = if d.abs() > 1e-300 { s / d } else { f64::NAN };
     }
     x
 }
@@ -158,7 +165,8 @@ pub fn solve_upper(l: &[Vec<f64>], b: &[f64]) -> Vec<f64> {
         for j in (i + 1)..n {
             s -= l[i][j] * x[j];
         }
-        x[i] = s / l[i][i];
+        let d = l[i][i];
+        x[i] = if d.abs() > 1e-300 { s / d } else { f64::NAN };
     }
     x
 }
@@ -197,14 +205,155 @@ pub fn det(a: &[Vec<f64>]) -> f64 {
     sign * (0..n).map(|i| m[i][i]).product::<f64>()
 }
 
+/// Compute `(sign, log|det(a)|)` via LU with partial pivoting without
+/// multiplying pivots into a single `f64` (avoids overflow/underflow).
+pub fn log_abs_det(a: &[Vec<f64>]) -> (f64, f64) {
+    let n = a.len();
+    if n == 0 {
+        return (1.0, 0.0);
+    }
+    let mut m = a.to_vec();
+    let mut sign = 1.0;
+    let mut log_abs = 0.0;
+    for col in 0..n {
+        let mut piv = col;
+        let mut maxv = m[col][col].abs();
+        for r in (col + 1)..n {
+            let av = m[r][col].abs();
+            if av > maxv {
+                maxv = av;
+                piv = r;
+            }
+        }
+        if maxv < 1e-300 || !maxv.is_finite() {
+            return (0.0, f64::NEG_INFINITY);
+        }
+        if piv != col {
+            m.swap(piv, col);
+            sign = -sign;
+        }
+        let d = m[col][col];
+        if d < 0.0 {
+            sign = -sign;
+        }
+        log_abs += d.abs().ln();
+        for r in (col + 1)..n {
+            let f = m[r][col] / d;
+            for c in col..n {
+                m[r][c] -= f * m[col][c];
+            }
+        }
+    }
+    (sign, log_abs)
+}
+
+/// Natural log of `det(a)` for positive-determinant matrices.
+/// Returns `f64::NEG_INFINITY` for singular matrices and `f64::NAN` when `det(a) < 0`.
 pub fn log_det(a: &[Vec<f64>]) -> f64 {
-    let d = det(a);
-    if d > 0.0 {
-        d.ln()
-    } else if d < 0.0 {
-        (d.abs()).ln()
+    let (sign, log_abs) = log_abs_det(a);
+    if sign > 0.0 {
+        log_abs
+    } else if sign < 0.0 {
+        f64::NAN
     } else {
         f64::NEG_INFINITY
+    }
+}
+
+/// Natural log of `det(a)` for symmetric positive-definite matrices via Cholesky.
+/// Returns `None` if `a` is not positive definite.
+pub fn log_det_pd(a: &[Vec<f64>]) -> Option<f64> {
+    let l = cholesky(a)?;
+    let mut s = 0.0;
+    for (i, row) in l.iter().enumerate() {
+        s += row[i].ln();
+    }
+    Some(2.0 * s)
+}
+
+/// Complete a partial set of orthonormal columns in `u` (`rows x cols`, `cols <= rows`)
+/// so that every column has unit norm and columns are mutually orthogonal.
+fn complete_orthonormal_cols(u: &mut Mat, rows: usize, cols: usize, valid: &[bool]) {
+    for j in 0..cols {
+        if valid[j] {
+            continue;
+        }
+        let mut chosen = false;
+        for cand in 0..rows {
+            let mut v = vec![0.0; rows];
+            v[cand] = 1.0;
+            for pass in 0..2 {
+                let _ = pass;
+                for prev in 0..cols {
+                    if prev == j || (!valid[prev] && prev > j) {
+                        continue;
+                    }
+                    let dot: f64 = (0..rows).map(|i| v[i] * u[i][prev]).sum();
+                    for i in 0..rows {
+                        v[i] -= dot * u[i][prev];
+                    }
+                }
+            }
+            let norm: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if norm > 1e-8 {
+                for i in 0..rows {
+                    u[i][j] = v[i] / norm;
+                }
+                chosen = true;
+                break;
+            }
+        }
+        if !chosen && j < rows {
+            u[j][j] = 1.0;
+        }
+    }
+}
+
+/// Thin SVD `A = U * diag(s) * V^T` with rank-complete orthonormal bases
+/// (so `U^T U = I` and `V^T V = I` even when `A` is rank-deficient).
+pub fn svd_rect(a: &Mat) -> (Mat, Vec<f64>, Mat) {
+    let rows = a.len();
+    let cols = a.first().map_or(0, Vec::len);
+    if rows == 0 || cols == 0 {
+        return (eye(rows), vec![], eye(cols));
+    }
+    if rows >= cols {
+        let at = transpose(a);
+        let ata = matmul(&at, a);
+        let (evals, v) = eigen_symmetric(&ata);
+        let s: Vec<f64> = evals.iter().map(|&x| x.max(0.0).sqrt()).collect();
+        let av = matmul(a, &v);
+        let mut u = zeros(rows, cols);
+        let mut valid = vec![false; cols];
+        for j in 0..cols {
+            if s[j] > 1e-12 {
+                for i in 0..rows {
+                    u[i][j] = av[i][j] / s[j];
+                }
+                valid[j] = true;
+            }
+        }
+        complete_orthonormal_cols(&mut u, rows, cols, &valid);
+        let vt = transpose(&v);
+        (u, s, vt)
+    } else {
+        let aat = matmul(a, &transpose(a));
+        let (evals, u) = eigen_symmetric(&aat);
+        let s: Vec<f64> = evals.iter().map(|&x| x.max(0.0).sqrt()).collect();
+        let atu = matmul(&transpose(a), &u);
+        let mut v = zeros(cols, rows);
+        let mut valid = vec![false; rows];
+        for j in 0..rows {
+            if s[j] > 1e-12 {
+                for i in 0..cols {
+                    v[i][j] = atu[i][j] / s[j];
+                }
+                valid[j] = true;
+            }
+        }
+        complete_orthonormal_cols(&mut v, cols, rows, &valid);
+        let vt = transpose(&v);
+        (u, s, vt)
     }
 }
 
@@ -333,17 +482,8 @@ pub fn z_crit(level_percent: f64) -> f64 {
     crate::regression::normal_inv_cdf(0.5 + level_percent / 200.0)
 }
 
-fn timestamp_placeholder() {}
-
-/// Chi-square CDF via survival function from the regression module.
-pub fn chi2_cdf(x: f64, df: f64) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    1.0 - chi2_sf(x, df)
-}
-
-/// Chi-square quantile by bisection using `chi2_cdf`.
+/// Chi-square quantile by bisection using survival function `chi2_sf`
+/// (avoids cancellation when `p` is close to 1).
 pub fn chi2_ppf(p: f64, df: f64) -> f64 {
     if p <= 0.0 {
         return 0.0;
@@ -351,9 +491,10 @@ pub fn chi2_ppf(p: f64, df: f64) -> f64 {
     if p >= 1.0 {
         return f64::INFINITY;
     }
+    let tail = 1.0 - p;
     let mut lo = 0.0;
     let mut hi = (df + 20.0 * (df.sqrt() + 1.0)).max(1.0);
-    while chi2_cdf(hi, df) < p {
+    while chi2_sf(hi, df) > tail {
         hi *= 2.0;
         if hi > 1e12 {
             break;
@@ -361,7 +502,7 @@ pub fn chi2_ppf(p: f64, df: f64) -> f64 {
     }
     for _ in 0..200 {
         let mid = 0.5 * (lo + hi);
-        if chi2_cdf(mid, df) < p {
+        if chi2_sf(mid, df) > tail {
             lo = mid;
         } else {
             hi = mid;
@@ -470,11 +611,76 @@ pub fn fmt(x: f64, digits: usize) -> String {
     }
 }
 
-/// Convert flat matrix to StataMatrix.
+/// Convert row-major dense matrix to StataMatrix with dimension validation.
 pub fn to_stata_matrix(r: usize, c: usize, data: &[Vec<f64>]) -> crate::matrix::StataMatrix {
+    assert!(
+        data.len() >= r,
+        "to_stata_matrix: expected at least {r} rows, got {}",
+        data.len()
+    );
     let mut flat = Vec::with_capacity(r * c);
-    for row in data.iter().take(r) {
+    for (i, row) in data.iter().take(r).enumerate() {
+        assert!(
+            row.len() == c,
+            "to_stata_matrix: row {i} has length {}, expected {c}",
+            row.len()
+        );
         flat.extend_from_slice(row);
     }
     crate::matrix::StataMatrix::new(r, c, flat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svd_rect_reconstructs_rectangular_matrix() {
+        let a = vec![vec![3.0, 2.0, 2.0], vec![2.0, 3.0, -2.0]];
+        let (u, s, vt) = svd_rect(&a);
+        let mut s_mat = zeros(u[0].len(), vt.len());
+        for (i, &sv) in s.iter().enumerate() {
+            s_mat[i][i] = sv;
+        }
+        let rec = matmul(&matmul(&u, &s_mat), &vt);
+        for i in 0..a.len() {
+            for j in 0..a[0].len() {
+                assert!((a[i][j] - rec[i][j]).abs() < 1e-8);
+            }
+        }
+    }
+
+    #[test]
+    fn log_det_rejects_negative_det_and_matches_pd() {
+        let pd = vec![vec![4.0, 1.0], vec![1.0, 3.0]];
+        let expected = (11.0_f64).ln();
+        assert!((log_det(&pd) - expected).abs() < 1e-10);
+        assert!((log_det_pd(&pd).unwrap() - expected).abs() < 1e-10);
+        let neg = vec![vec![1.0, 0.0], vec![0.0, -2.0]];
+        assert!(log_det(&neg).is_nan());
+        assert!(log_det_pd(&neg).is_none());
+    }
+
+    #[test]
+    fn chi2_ppf_inverts_chi2_sf() {
+        for &df in &[1.0, 5.0, 12.0] {
+            for &p in &[0.5, 0.9, 0.95, 0.99] {
+                let x = chi2_ppf(p, df);
+                let cdf = 1.0 - crate::regression::chi2_sf(x, df);
+                assert!((cdf - p).abs() < 1e-5, "df={df} p={p} got={cdf}");
+            }
+        }
+    }
+
+    #[test]
+    fn generalized_eigen_handles_spd_pair() {
+        let h = vec![vec![6.0, 2.0], vec![2.0, 4.0]];
+        let e = vec![vec![2.0, 0.0], vec![0.0, 2.0]];
+        let (vals, _) = generalized_eigen_symmetric(&h, &e);
+        // Eigenvalues of E^-1 H = [[3, 1], [1, 2]] are (5 +/- sqrt(5))/2
+        let l1 = 0.5 * (5.0 + 5.0_f64.sqrt());
+        let l2 = 0.5 * (5.0 - 5.0_f64.sqrt());
+        assert!((vals[0] - l1).abs() < 1e-9);
+        assert!((vals[1] - l2).abs() < 1e-9);
+    }
 }

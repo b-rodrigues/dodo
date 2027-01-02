@@ -1,8 +1,8 @@
-# Shared helpers for Multilevel Mixed-Effects Reference Manual example tests.
+# Shared helpers for Multivariate Statistics Reference Manual example tests.
 #
 # Tests in this directory are intentionally independent from the main oracle
 # suite in tests/r/testthat/: they encode the examples printed in the Stata 19
-# Multilevel Mixed-Effects Reference Manual and are expected to fail while
+# Multivariate Statistics Reference Manual and are expected to fail while
 # Dodo lacks a command or disagrees with the manual. Nothing here should be
 # weakened to make Dodo pass.
 

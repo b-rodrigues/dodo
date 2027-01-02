@@ -15,7 +15,9 @@ test_that("MV manual mvmvtestcorrelations: examples", {
     ),
     data = c("milktruck", "genderpsych")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "Lawley chi2\\(2\\)", c(7.75), tol = 0.05)
+  expect_manual_row_approx(res, "Jennrich chi2\\(3\\)", c(4.55), tol = 0.05)
+  expect_manual_row_approx(res, "Jennrich chi2\\(6\\)", c(5.01), tol = 0.05)
 })
 

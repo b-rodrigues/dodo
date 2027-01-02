@@ -19,7 +19,8 @@ test_that("MV manual mvmvtestcovariances: examples", {
     ),
     data = c("milktruck", "genderpsych")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_row_approx(res, "Modified LR chi2", c(14.5606), tol = 0.01, label = "Box M modified LR")
+  expect_manual_row_approx(res, "Box F\\(10,", c(18377.7, 1.35, 0.1950), tol = 0.5, label = "Box F")
 })
 

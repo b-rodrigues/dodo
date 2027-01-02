@@ -8,13 +8,15 @@ test_that("MV manual mvmdspostestimationplots: examples", {
       "use \"morse_long.dta\"",
       "generate sim = freqsame/100",
       "mdslong sim, id(digit1 digit2) s2d(standard) noplot",
-      "mdsconfig, title(Morse code digit dissimilarity) subtitle(Data: Rothkopf 1957)",
-      "mdsshepard",
+      "mdsconfig, title(Morse code digit dissimilarity) subtitle(Data: Rothkopf 1957) saving(\"mdsconfig.svg\", replace)",
+      "mdsshepard, saving(\"mdsshepard.svg\", replace)",
       "mdsshepard, separate"
     ),
     data = c("morse_long")
   )
-  on.exit(unlink(res$workdir, recursive = TRUE), add = TRUE)
   expect_identical(res$status, 0L, info = res$output)
+  expect_manual_plot_saved(res, "mdsconfig.svg")
+  expect_manual_plot_saved(res, "mdsshepard.svg")
+  expect_manual_plots_distinct(res, c("mdsconfig.svg", "mdsshepard.svg"))
 })
 
