@@ -304,3 +304,121 @@ test_that("MV R oracle: review regression checks (MANOVA Type III, PCA rotate/ob
   expect_manual_plot_saved(res, "bip.svg")
   expect_match(res$output, "STER_CMD=discrim")
 })
+
+test_that("MV R oracle: iteration-3 fixes (.ster manova/discrim, JCA inertia, propcompare/kmeans, MDS power scale, discrim logistic/list, oblique PCA/scoreplot, cluster rename)", {
+  res <- run_manual_example(
+    c(
+      # 1. .ster persistence with None in Vec<Option<usize>> (MANOVA term_error_idx) + postestimation after estimates use
+      "use \"jaw.dta\", clear",
+      "manova y1 y2 y3 = gender fracture gender#fracture",
+      "estimates save \"manova_test.ster\", replace",
+      "estimates clear",
+      "estimates use \"manova_test.ster\"",
+      "manovatest gender",
+      "di \"STER_MAN_W=\" r(stat)[1,1]",
+      "mvreg, notable",
+      # 2. JCA on issp93.dta: exact total inertia, Dim 1/2, and unscaled subinertia summing to e(inertia)
+      "use \"issp93.dta\", clear",
+      "mca A-D, method(joint)",
+      "matrix JEV = e(Ev)",
+      "estat subinertia",
+      "matrix JSUB = r(inertia_sub)",
+      "scalar jsub_sum = 0",
+      "forvalues i = 1/4 {",
+      "  forvalues j = 1/4 {",
+      "    scalar jsub_sum = jsub_sum + JSUB[`i',`j']",
+      "  }",
+      "}",
+      "di \"JCA_TOT=\" e(inertia) \" JCA_EV1=\" JEV[1,1] \" JCA_EV2=\" JEV[1,2] \" JCA_SUBSUM=\" jsub_sum",
+      # 3. Continuous binary similarity (propcompare) in cluster measures & matrix dissimilarity
+      "use \"clprogxmpl2.dta\", clear",
+      "cluster measures a* in 1/10, compare(11 12) gen(c1 c2) matching propcompare",
+      "summarize c1 c2",
+      "di \"PC_C1_1=\" c1[1] \" PC_C2_1=\" c2[1] \" PC_N=\" r(N)",
+      "matrix dissimilarity DP = a* in 1/12, matching propcompare",
+      "di \"DP_1_11=\" DP[1,11] \" DP_1_12=\" DP[1,12]",
+      # 4. Modern MDS transform(power) scale invariance (dist vs 1000*dist)
+      "use \"auto.dta\", clear",
+      "mds price mpg weight length in 1/10, id(make) method(modern) loss(stress) transform(power) noplot",
+      "di \"MDSP_A1=\" e(alpha) \" MDSP_C1=\" e(critval)",
+      "replace price = price * 1000",
+      "replace mpg = mpg * 1000",
+      "replace weight = weight * 1000",
+      "replace length = length * 1000",
+      "mds price mpg weight length in 1/10, id(make) method(modern) loss(stress) transform(power) noplot",
+      "di \"MDSP_A2=\" e(alpha) \" MDSP_C2=\" e(critval)",
+      # 5. discrim logistic estat errorrate, pp priors(equal) differs from proportional
+      "use \"senile.dta\", clear",
+      "discrim logistic sim pc, group(sf) priors(proportional) notable nolog",
+      "estat errorrate, pp",
+      "di \"LOG_EP_PROP=\" r(erate_est)[1,3]",
+      "estat errorrate, pp priors(equal)",
+      "di \"LOG_EP_EQ=\" r(erate_est)[1,3]",
+      # 6. discrim qda estat list in 21, varlist (out-of-sample observation)
+      "use \"skulls.dta\", clear",
+      "discrim qda x1 x2 x3 x4, group(predynastic) notable",
+      "input",
+      ". 127 129 95 51",
+      "end",
+      "estat list in 21, varlist",
+      # 7. Oblique PCA omits Cumulative, scoreplot works after oblique PCA and factor
+      "use \"audiometric.dta\", clear",
+      "pca lft* rght*, comp(2)",
+      "rotate, oblimin oblique",
+      "scoreplot, saving(\"obl_score.svg\", replace)",
+      "factor lft* rght*, factors(2)",
+      "scoreplot, saving(\"fac_score.svg\", replace)",
+      # 8. cluster renamevar prefix + wildcard cluster rename
+      "use \"auto.dta\", clear",
+      "cluster kmeans price mpg in 1/15, k(2) name(cl_a) gen(g_a)",
+      "cluster kmeans price mpg in 1/15, k(2) name(cl_b) gen(g_b)",
+      "cluster rename cl_* mycl_",
+      "cluster query",
+      "di \"CL_NAMES=\" r(names)",
+      "cluster renamevar g_ grp_, prefix",
+      "summarize grp_a grp_b",
+      "di \"GRP_N=\" r(N)"
+    ),
+    data = c("jaw", "issp93", "clprogxmpl2", "auto", "senile", "skulls", "audiometric")
+  )
+  expect_identical(res$status, 0L, info = res$output)
+
+  # 1. MANOVA .ster roundtrip preserved term_error_idx and allowed manovatest after estimates use
+  expect_manual_num_approx(res, "STER_MAN_W", 0.7151, tol = 1e-3)
+
+  # 2. JCA exact Stata 19 values on issp93.dta
+  expect_manual_num_approx(res, "JCA_TOT", 0.18242477, tol = 1e-6)
+  expect_manual_num_approx(res, "JCA_EV1", 0.0990910, tol = 1e-6)
+  expect_manual_num_approx(res, "JCA_EV2", 0.0650329, tol = 1e-6)
+  expect_manual_num_approx(res, "JCA_SUBSUM", manual_num(res, "JCA_TOT"), tol = 1e-6)
+
+  # 3. propcompare continuous similarity (not binarized!) & matches matrix dissimilarity
+  c1_1 <- manual_num(res, "PC_C1_1")
+  c2_1 <- manual_num(res, "PC_C2_1")
+  expect_manual_num_approx(res, "PC_N", 10, tol = 0)
+  expect_true(is.finite(c1_1) && c1_1 > 0 && c1_1 < 1)
+  expect_true(is.finite(c2_1) && c2_1 > 0 && c2_1 < 1)
+  expect_manual_num_approx(res, "DP_1_11", c1_1, tol = 1e-6)
+  expect_manual_num_approx(res, "DP_1_12", c2_1, tol = 1e-6)
+
+  # 4. MDS transform(power) scale invariance
+  expect_manual_num_approx(res, "MDSP_A1", manual_num(res, "MDSP_A2"), tol = 1e-2)
+  expect_manual_num_approx(res, "MDSP_C1", manual_num(res, "MDSP_C2"), tol = 1e-3)
+
+  # 5. discrim logistic priors(equal) changes posterior error rate
+  ep_prop <- manual_num(res, "LOG_EP_PROP")
+  ep_eq <- manual_num(res, "LOG_EP_EQ")
+  expect_true(is.finite(ep_prop) && is.finite(ep_eq) && abs(ep_prop - ep_eq) > 1e-3)
+
+  # 6. estat list in 21 prints obs 21 with predictor values
+  expect_match(res$output, "\\b21\\s+127\\.0000\\s+129\\.0000")
+
+  # 7. Oblique PCA omits Cumulative & scoreplots saved
+  expect_match(res$output, "rotated components are correlated")
+  expect_manual_plot_saved(res, "obl_score.svg")
+  expect_manual_plot_saved(res, "fac_score.svg")
+
+  # 8. Wildcard cluster rename preserved suffixes on ALL matches & renamevar prefix renamed dataset vars
+  expect_match(res$output, "CL_NAMES=.*mycl_a.*mycl_b")
+  expect_manual_num_approx(res, "GRP_N", 15, tol = 0)
+})

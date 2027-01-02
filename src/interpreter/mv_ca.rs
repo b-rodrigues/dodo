@@ -1225,7 +1225,7 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
     }
     let mass: Vec<f64> = col_w.iter().map(|&cw| cw / (total_w * q as f64)).collect();
 
-    let (phi_raw, std_raw, c_raw, total_b, col_in_raw) = burt_eigen(&burt)?;
+    let (phi_raw, std_raw, _c_raw, _total_b, col_in_raw) = burt_eigen(&burt)?;
     let n_modes_all = phi_raw.len();
     let max_dim = n_cats.saturating_sub(q).min(n_modes_all);
     let dim_use = if max_dim == 0 { 0 } else { dim.max(1).min(max_dim) };
@@ -1243,9 +1243,6 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         let mut b_cur = burt.clone();
         let mut b_prev;
         let mut converged = false;
-        let mut cur_phi = phi_raw.clone();
-        let mut cur_std = std_raw.clone();
-        let mut cur_c = c_raw.clone();
         for it in 1..=max_iter {
             b_prev = b_cur.clone();
             let (p_it, a_it, c_it, tb_it, _) = burt_eigen(&b_cur)?;
@@ -1271,9 +1268,6 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                     }
                 }
             }
-            cur_phi = p_it;
-            cur_std = a_it;
-            cur_c = c_it;
             if show_log && !quiet {
                 println!("Iteration {it}: max diff = {max_diff:.8}");
             }
@@ -1283,74 +1277,45 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
             }
         }
         let _ = converged;
-        // Compute subinertia matrix (q x q) from converged modified Burt matrix b_cur,
-        // INCLUDING diagonal blocks (v1 == v2) per Greenacre (2006) & Stata 19 `estat subinertia`.
-        let jca_scale = (q as f64) / ((q - 1) as f64);
+        // Recompute eigendecomposition on the final converged modified Burt matrix b_cur
+        // so cur_phi, cur_std, cur_c, and tb_cur are strictly consistent with b_cur.
+        let (cur_phi, cur_std, cur_c, tb_cur, _) = burt_eigen(&b_cur)?;
+        // Compute unscaled subinertia matrix (q x q) from converged modified Burt matrix b_cur,
+        // including diagonal blocks (v1 == v2) per Greenacre (2006) & Stata 19 `[MV] mca`.
+        // Total inertia of the modified Burt matrix equals sum_{v1, v2} sub_m[v1][v2] = sum_t phi_t^2.
         let mut sub_m = zeros(q, q);
-        let mut raw_off = 0.0;
+        let mut total_in = 0.0;
         for v1 in 0..q {
             for v2 in 0..q {
                 let mut blk = 0.0;
                 for &h in &var_cats[v1] {
                     for &k in &var_cats[v2] {
-                        let p_hk = b_cur[h][k] / total_b;
+                        let p_hk = b_cur[h][k] / tb_cur;
                         let e_hk = cur_c[h] * cur_c[k];
-                        let d_hk = (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
-                        blk += d_hk;
-                        if v1 != v2 {
-                            raw_off += d_hk;
-                        }
+                        blk += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
                     }
                 }
-                sub_m[v1][v2] = blk / ((q * q) as f64) * jca_scale * (q as f64);
+                sub_m[v1][v2] = blk;
+                total_in += blk;
             }
         }
-        // Rescale off-diagonal total to Greenacre's JCA inertia while preserving block ratios.
-        let _ = raw_off;
-        let off_raw_orig: f64 = {
-            let mut s = 0.0;
-            for h in 0..n_cats {
-                for k in 0..n_cats {
-                    if cat_var[h] != cat_var[k] {
-                        let p_hk = burt[h][k] / total_b;
-                        let e_hk = mass[h] * mass[k];
-                        s += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
-                    }
-                }
-            }
-            s
-        };
-        total_inertia = jca_scale * off_raw_orig;
-        let mut sub_sum = 0.0;
-        for v1 in 0..q {
-            for v2 in 0..q {
-                sub_sum += sub_m[v1][v2];
-            }
-        }
-        let scale_sub = if sub_sum > 0.0 { total_inertia / sub_sum } else { 1.0 };
-        for v1 in 0..q {
-            for v2 in 0..q {
-                sub_m[v1][v2] *= scale_sub;
-            }
-        }
+        total_inertia = total_in;
         subinertia = Some(sub_m);
         // Principal inertias for JCA are phi_t^2 (for the f fitted axes)
         phi = cur_phi;
         std_coord = cur_std;
         ev = phi.iter().take(dim_use).map(|&pt| pt * pt).collect();
-        // Column inertias from off-diagonal blocks
+        // Column inertias from converged modified Burt matrix b_cur
         col_inertia = (0..n_cats)
             .map(|h| {
                 let mut s = 0.0;
                 for k in 0..n_cats {
-                    if cat_var[h] != cat_var[k] {
-                        let p_hk = burt[h][k] / total_b;
-                        let e_hk = mass[h] * mass[k];
-                        s += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
-                    }
+                    let p_hk = b_cur[h][k] / tb_cur;
+                    let e_hk = cur_c[h] * cur_c[k];
+                    s += (p_hk - e_hk) * (p_hk - e_hk) / e_hk.max(1e-30);
                 }
                 if total_inertia > 0.0 {
-                    jca_scale * s / total_inertia
+                    s / total_inertia
                 } else {
                     0.0
                 }

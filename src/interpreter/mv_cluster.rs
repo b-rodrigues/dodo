@@ -210,23 +210,34 @@ fn pair_dist(a: &[f64], b: &[f64], measure: &str, ranges: &[f64]) -> f64 {
             if na > 0.0 && nb > 0.0 { 1.0 - dot / (na * nb) } else { 1.0 }
         }
         "matching" | "Jaccard" | "Dice" => {
+            // Continuous contingency counts for proportions in [0, 1] (reduces identically
+            // to binary counts on {0, 1} inputs; avoids binarizing kmeans centroids or propcompare).
             let mut aa = 0.0;
-            let mut ab = 0.0;
+            let mut bc = 0.0;
             for i in 0..p {
-                let x = a[i] != 0.0;
-                let y = b[i] != 0.0;
-                if x && y {
-                    aa += 1.0;
-                } else if x != y {
-                    ab += 1.0;
-                }
+                let px = if a[i] == 0.0 {
+                    0.0
+                } else if (0.0..=1.0).contains(&a[i]) {
+                    a[i]
+                } else {
+                    1.0
+                };
+                let py = if b[i] == 0.0 {
+                    0.0
+                } else if (0.0..=1.0).contains(&b[i]) {
+                    b[i]
+                } else {
+                    1.0
+                };
+                aa += px * py;
+                bc += px * (1.0 - py) + (1.0 - px) * py;
             }
             if measure == "Jaccard" {
-                if aa + ab > 0.0 { 1.0 - aa / (aa + ab) } else { 0.0 }
+                if aa + bc > 0.0 { 1.0 - aa / (aa + bc) } else { 0.0 }
             } else if measure == "Dice" {
-                if 2.0 * aa + ab > 0.0 { 1.0 - 2.0 * aa / (2.0 * aa + ab) } else { 0.0 }
+                if 2.0 * aa + bc > 0.0 { 1.0 - 2.0 * aa / (2.0 * aa + bc) } else { 0.0 }
             } else if p > 0 {
-                ab / p as f64
+                bc / p as f64
             } else {
                 0.0
             }
@@ -1493,8 +1504,9 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                     return Err(rc_err(111, format!("cluster analysis {old_pat} not found")));
                 }
                 let prefix = old_pat.trim_end_matches('*').trim_end_matches('?');
+                let multi_match = matched.len() > 1;
                 for old in matched {
-                    let target = if old_pat.contains('*') && !prefix.is_empty() && old.len() > prefix.len() && interp.mv_state.cluster.order.iter().filter(|n| cluster_glob_match(&old_pat, n)).count() > 1 {
+                    let target = if old_pat.contains('*') && !prefix.is_empty() && old.len() > prefix.len() && multi_match {
                         format!("{new_name}{}", &old[prefix.len()..])
                     } else {
                         new_name.clone()
@@ -1563,9 +1575,6 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
             for tn in target_names {
                 if let Some(ana) = interp.mv_state.cluster.analyses.get_mut(&tn) {
                     if prefix_mode {
-                        if ana.name.starts_with(old) {
-                            // Also keep varlist entries updated with prefix swap
-                        }
                         for v in &mut ana.varlist {
                             if let Some(rest_v) = v.strip_prefix(old) {
                                 *v = format!("{new}{rest_v}");
@@ -1584,15 +1593,38 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                                 *v = new.to_string();
                             }
                         }
+                        for k in ana.tags.keys().cloned().collect::<Vec<_>>() {
+                            if let Some(val) = ana.tags.get_mut(&k) {
+                                if val == old {
+                                    *val = new.to_string();
+                                }
+                            }
+                        }
                     }
                 }
             }
-            if !prefix_mode {
+            if prefix_mode {
                 if let Some(ds) = interp.dataset.as_mut() {
-                    if let Ok(ci) = ds.column_index(old) {
-                        if ds.column_index(new).is_err() {
-                            ds.variables[ci].name = new.to_string();
+                    let renames: Vec<(usize, String)> = ds
+                        .variables
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(ci, var)| {
+                            var.name
+                                .strip_prefix(old)
+                                .map(|rest_v| (ci, format!("{new}{rest_v}")))
+                        })
+                        .collect();
+                    for (ci, target_name) in renames {
+                        if ds.column_index(&target_name).is_err() {
+                            ds.variables[ci].name = target_name;
                         }
+                    }
+                }
+            } else if let Some(ds) = interp.dataset.as_mut() {
+                if let Ok(ci) = ds.column_index(old) {
+                    if ds.column_index(new).is_err() {
+                        ds.variables[ci].name = new.to_string();
                     }
                 }
             }
@@ -1854,12 +1886,13 @@ pub(super) fn exec_cluster(interp: &mut Interpreter, rest: &str, quiet: bool) ->
 fn exec_measures(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<(), String> {
     let (main, options) = split_comma(after.trim());
     let (var_part, qualifiers) = split_qualifiers(main)?;
-    let (_names, obs, rows) = extract_rows(interp, &var_part, &qualifiers)?;
+    let (names, obs, rows) = extract_rows(interp, &var_part, &qualifiers)?;
     let n = rows.len();
     let ranges = compute_ranges(&rows);
     let mut gen_names: Vec<String> = Vec::new();
     let mut compare_idx: Vec<usize> = Vec::new();
     let mut measure = "L2".to_string();
+    let mut force_dissim = false;
     for opt in split_option_tokens(options) {
         let low = opt.to_ascii_lowercase();
         if let Some(inner) = parse_paren_option(&opt, &["gen", "generate"]) {
@@ -1882,6 +1915,10 @@ fn exec_measures(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
             }
         } else if let Some(inner) = parse_paren_option(&opt, &["measure", "meas"]) {
             measure = normalize_measure(&inner);
+        } else if low == "dissimilarity" || low == "dissim" {
+            force_dissim = true;
+        } else if low == "propcompare" || low == "propcomp" || low == "allbinary" || low == "allbin" || low == "similarity" || low == "sim" {
+            // propcompare is handled continuously by pair_dist for [0,1] values
         } else if low.contains("matching") || low == "match" {
             measure = "matching".to_string();
         } else if low == "l1" || low == "abs" || low == "absolute" {
@@ -1892,23 +1929,48 @@ fn exec_measures(interp: &mut Interpreter, after: &str, _quiet: bool) -> Result<
             measure = "Dice".to_string();
         } else if low.starts_with("gower") {
             measure = "Gower".to_string();
+        } else if let Some(bm) = try_parse_bare_measure(&opt) {
+            measure = bm;
         }
     }
-    let nrows = interp
+    let ds_ref = interp
         .dataset
         .as_ref()
-        .ok_or_else(|| rc_err(2000, "no data in memory"))?
-        .row_count();
+        .ok_or_else(|| rc_err(2000, "no data in memory"))?;
+    let nrows = ds_ref.row_count();
+    let col_idx: Vec<usize> = names
+        .iter()
+        .map(|nm| ds_ref.column_index(nm))
+        .collect::<Result<_, _>>()?;
+    // Extract compare rows from the full dataset by 1-based obs index (compare() can reference obs outside if/in).
+    let cmp_rows: Vec<Option<Vec<f64>>> = compare_idx
+        .iter()
+        .map(|&ci| {
+            if ci < nrows {
+                let mut v = Vec::with_capacity(col_idx.len());
+                for &c in &col_idx {
+                    if let Some(x) = ds_ref.rows[ci][c].as_number() {
+                        v.push(x);
+                    } else {
+                        return None;
+                    }
+                }
+                Some(v)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let return_sim = is_similarity_measure(&measure) && !force_dissim;
     for (gi, gv) in gen_names.iter().enumerate() {
         let mut vals = vec![Cell::Missing; nrows];
-        if let Some(ci) = compare_idx.get(gi).copied() {
-            if ci < n {
-                for i in 0..n {
-                    let d = pair_dist(&rows[i], &rows[ci], &measure, &ranges);
-                    let orig = obs.get(i).copied().unwrap_or(i);
-                    if orig < nrows {
-                        vals[orig] = Cell::Number(d);
-                    }
+        if let Some(Some(ref cmp_row)) = cmp_rows.get(gi) {
+            for i in 0..n {
+                let d = pair_dist(&rows[i], cmp_row, &measure, &ranges);
+                let out_v = if return_sim { 1.0 - d } else { d };
+                let orig = obs.get(i).copied().unwrap_or(i);
+                if orig < nrows {
+                    vals[orig] = Cell::Number(out_v);
                 }
             }
         }

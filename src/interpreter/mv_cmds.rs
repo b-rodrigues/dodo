@@ -33,6 +33,40 @@ pub(super) struct MvState {
     pub(super) last_discrim: Option<super::mv_discrim::DiscrimFit>,
 }
 
+impl MvState {
+    pub(super) fn is_empty(&self) -> bool {
+        self.last_factor_fit.is_none()
+            && self.last_pca.is_none()
+            && self.last_canon.is_none()
+            && self.last_manova.is_none()
+            && self.last_procrustes.is_none()
+            && self.cluster.analyses.is_empty()
+            && self.last_ca.is_none()
+            && self.last_mca.is_none()
+            && self.last_mds.is_none()
+            && self.last_discrim.is_none()
+    }
+}
+
+/// TOML-safe serde for `Vec<Option<usize>>`: encodes `None` as `-1` and `Some(v)` as `v as i64`,
+/// since TOML arrays do not support `null` elements.
+pub(super) mod opt_usize_vec_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[Option<usize>], s: S) -> Result<S::Ok, S::Error> {
+        let encoded: Vec<i64> = v.iter().map(|o| o.map_or(-1, |x| x as i64)).collect();
+        encoded.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Option<usize>>, D::Error> {
+        let raw = Vec::<i64>::deserialize(d)?;
+        Ok(raw
+            .into_iter()
+            .map(|x| if x < 0 { None } else { Some(x as usize) })
+            .collect())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Shared data extraction helpers
 // ---------------------------------------------------------------------------
@@ -2727,8 +2761,11 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
                 } else {
                     f.evecs.iter().map(|r| r.iter().copied().take(f.f_retained.max(1)).collect()).collect()
                 };
+                // Use Stata's OLS projection weights B = L (L'L)^+ (matches `predict` for both orthogonal and oblique rotations).
+                let (ltl_inv, _) = super::mv_models::pinv_symmetric(&matmul(&transpose(&lmat), &lmat));
+                let b_score = matmul(&lmat, &ltl_inv);
                 let cols: Vec<usize> = f.names.iter().filter_map(|nm| ds.column_index(nm).ok()).collect();
-                let k = lmat.first().map_or(0, Vec::len);
+                let k = b_score.first().map_or(0, Vec::len);
                 let i1 = d1.min(k.saturating_sub(1));
                 let i2 = d2.min(k.saturating_sub(1));
                 let mut pts = Vec::new();
@@ -2743,17 +2780,18 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
                             ok = false; break;
                         }
                     }
-                    if ok && x.len() == lmat.len() {
-                        let s1: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i1]).sum();
-                        let s2: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i2]).sum();
+                    if ok && x.len() == b_score.len() {
+                        let s1: f64 = (0..x.len()).map(|j| x[j] * b_score[j][i1]).sum();
+                        let s2: f64 = (0..x.len()).map(|j| x[j] * b_score[j][i2]).sum();
                         pts.push((s1, s2, format!("{}", ri + 1), 0));
                     }
                 }
                 (pts, "Score plot")
             } else if let Some(ref f) = interp.mv_state.last_factor_fit {
-                let lmat = f.active_l(norot);
+                let score_mode = if opt_low.contains("bart") { "bartlett" } else { "regression" };
+                let wmat = super::mv_factor::compute_scoring_matrix(f, score_mode, norot)?;
                 let cols: Vec<usize> = f.names.iter().filter_map(|nm| ds.column_index(nm).ok()).collect();
-                let k = lmat.first().map_or(0, Vec::len);
+                let k = wmat.first().map_or(0, Vec::len);
                 let i1 = d1.min(k.saturating_sub(1));
                 let i2 = d2.min(k.saturating_sub(1));
                 let mut pts = Vec::new();
@@ -2767,9 +2805,9 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
                             ok = false; break;
                         }
                     }
-                    if ok && x.len() == lmat.len() {
-                        let s1: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i1]).sum();
-                        let s2: f64 = (0..x.len()).map(|j| x[j] * lmat[j][i2]).sum();
+                    if ok && x.len() == wmat.len() {
+                        let s1: f64 = (0..x.len()).map(|j| x[j] * wmat[j][i1]).sum();
+                        let s2: f64 = (0..x.len()).map(|j| x[j] * wmat[j][i2]).sum();
                         pts.push((s1, s2, format!("{}", ri + 1), 0));
                     }
                 }
@@ -2811,7 +2849,10 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
             let show_table = opt_low.contains("table");
             let xneg = opt_low.contains("xneg");
             let yneg = opt_low.contains("yneg");
-            let negcol = opt_low.contains("negcol");
+            let negcol = split_option_tokens(options).iter().any(|o| {
+                let l = o.to_ascii_lowercase();
+                l == "negcol" || l == "negco"
+            });
             let mut alpha = if use_mahal { 0.0_f64 } else { 0.5_f64 };
             let mut stretch = 1.0_f64;
             let mut rowlabel_var: Option<String> = None;
@@ -3703,13 +3744,22 @@ pub(super) fn exec_rotate_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
                 "Principal components ({class_str} {crit_name}, {})",
                 if kaiser { "Kaiser on" } else { "Kaiser off" }
             );
-            println!("      Component        Variance     Difference           Proportion    Cumulative");
-            let mut cum = 0.0;
-            for j in 0..k {
-                let diff = if j + 1 < k { format!("{:.6}", ev_rot[j] - ev_rot[j + 1]) } else { ".".to_string() };
-                let prop = if trace > 0.0 { ev_rot[j] / trace } else { 0.0 };
-                cum += prop;
-                println!("      {:>9}      {:>10.5}     {:>10}           {:>9.4}     {:>9.4}", cnames[j], ev_rot[j], diff, prop, cum);
+            if class_str == "oblique" {
+                println!("      Component        Variance     Proportion");
+                for j in 0..k {
+                    let prop = if trace > 0.0 { ev_rot[j] / trace } else { 0.0 };
+                    println!("      {:>9}      {:>10.5}     {:>9.4}", cnames[j], ev_rot[j], prop);
+                }
+                println!("  (Note: rotated components are correlated)");
+            } else {
+                println!("      Component        Variance     Difference           Proportion    Cumulative");
+                let mut cum = 0.0;
+                for j in 0..k {
+                    let diff = if j + 1 < k { format!("{:.6}", ev_rot[j] - ev_rot[j + 1]) } else { ".".to_string() };
+                    let prop = if trace > 0.0 { ev_rot[j] / trace } else { 0.0 };
+                    cum += prop;
+                    println!("      {:>9}      {:>10.5}     {:>10}           {:>9.4}     {:>9.4}", cnames[j], ev_rot[j], diff, prop, cum);
+                }
             }
             println!();
         }

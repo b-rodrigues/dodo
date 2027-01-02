@@ -20773,6 +20773,14 @@ impl SterEntry {
             .map(toml::Value::try_from)
             .transpose()
             .map_err(|e| format!("estimates save (regression): {e}"))?;
+        let mv_state = if snap.mv_state.is_empty() {
+            None
+        } else {
+            Some(
+                toml::Value::try_from(&snap.mv_state)
+                    .map_err(|e| format!("estimates save (mv_state): {e}"))?,
+            )
+        };
         Ok(Self {
             scalars,
             strings,
@@ -20784,7 +20792,7 @@ impl SterEntry {
             meta_reg: snap.meta_reg.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             meta_me: snap.meta_me.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             meta_mv: snap.meta_mv.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
-            mv_state: toml::Value::try_from(&snap.mv_state).ok(),
+            mv_state,
         })
     }
 
@@ -25820,6 +25828,19 @@ mod xt_ster_tests {
         assert_eq!(ana.method, "ward");
         assert_eq!(ana.notes, vec!["note1".to_string()]);
         assert_eq!(ana.merges.len(), 2);
+
+        // Verify Vec<Option<usize>> with None elements (e.g. ManovaFit::term_error_idx,
+        // DiscrimFit::class_resub/class_loo) survives TOML SterEntry round-trip.
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct OptVecHolder {
+            #[serde(with = "super::mv_cmds::opt_usize_vec_serde")]
+            items: Vec<Option<usize>>,
+        }
+        let h = OptVecHolder { items: vec![None, Some(0), Some(3), None] };
+        let tv = toml::Value::try_from(&h).expect("OptVecHolder -> toml::Value");
+        let ts = toml::to_string(&tv).expect("toml::to_string");
+        let parsed: OptVecHolder = toml::from_str(&ts).expect("toml::from_str");
+        assert_eq!(parsed, h);
     }
 }
 

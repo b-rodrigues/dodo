@@ -46,7 +46,9 @@ pub(super) struct DiscrimFit {
     pub obs_indices: Vec<usize>,
     pub obs_weights: Vec<f64>,
     pub group_assign: Vec<usize>,
+    #[serde(with = "super::mv_cmds::opt_usize_vec_serde")]
     pub class_resub: Vec<Option<usize>>,
+    #[serde(with = "super::mv_cmds::opt_usize_vec_serde")]
     pub class_loo: Vec<Option<usize>>,
     pub prob_resub: Vec<Vec<f64>>,
     pub prob_loo: Vec<Vec<f64>>,
@@ -1985,6 +1987,23 @@ pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bo
                     &fit.train_rows, which == "loo", &fit.knn_measure, &fit.ties,
                     fit.knn_whiten.as_ref(), &fit.knn_ranges, &interp.rng_state,
                 ),
+                "logistic" => {
+                    let tot_w: f64 = fit.obs_weights.iter().sum::<f64>().max(1e-30);
+                    let mut gc = vec![0.0; k];
+                    for (i, &g) in fit.train_groups.iter().enumerate() {
+                        if g < k {
+                            gc[g] += fit.obs_weights.get(i).copied().unwrap_or(1.0);
+                        }
+                    }
+                    let props: Vec<f64> = gc.iter().map(|&c| c / tot_w).collect();
+                    if which == "loo" {
+                        let (_, inv_h) = multinomial_logit_fit(&fit.train_rows, &fit.obs_weights, &fit.train_groups, k, None, 100);
+                        let pkind = if eval_priors.iter().all(|&x| (x - eval_priors[0]).abs() < 1e-12) { "equal" } else { "matrix" };
+                        logit_loo_predict(&fit.train_rows, &fit.obs_weights, &fit.train_groups, &fit.logistic_beta, &inv_h, k, pkind, &eval_priors, &fit.ties, &interp.rng_state)
+                    } else {
+                        logit_predict(&fit.train_rows, &fit.logistic_beta, k, &eval_priors, &props, &fit.ties, &interp.rng_state)
+                    }
+                }
                 _ => {
                     let c = if which == "loo" { fit.class_loo.clone() } else { fit.class_resub.clone() };
                     let pr = if which == "loo" { fit.prob_loo.clone() } else { fit.prob_resub.clone() };
@@ -2469,23 +2488,135 @@ pub(super) fn exec_discrim_estat(interp: &mut Interpreter, rest: &str, quiet: bo
         s if s.starts_with("list") => {
             let use_loo = opt_low.contains("loo");
             let mis_only = opt_low.contains("misclass");
+            let show_vars = opt_low.contains("varlist") || opt_low.split(|c: char| !c.is_ascii_alphabetic()).any(|t| t == "var");
+            let which = if use_loo { "loo" } else { "resub" };
+            let (_keep_idx, eval_priors, cls_all, pr_all) = eval_subset_and_priors(interp, which)?;
+            let mut row_to_fit: HashMap<usize, usize> = HashMap::new();
+            for (i, &rr) in fit.obs_indices.iter().enumerate() {
+                row_to_fit.insert(rr, i);
+            }
+            // Select dataset rows: respect [if] [in] (including out-of-sample rows!), otherwise estimation sample.
+            let ds_opt = interp.dataset.as_ref();
+            let target_rows: Vec<usize> = if has_qual {
+                let ds = ds_opt.ok_or_else(|| rc_err(2000, "no data in memory"))?;
+                let mask = interp.selected_mask(ds, &qualifiers)?;
+                (0..ds.row_count()).filter(|&r| mask[r]).collect()
+            } else {
+                fit.obs_indices.clone()
+            };
+            // Precompute out-of-sample model artifacts only if needed
+            let has_oos = target_rows.iter().any(|r| !row_to_fit.contains_key(r));
+            let lda_inv = if has_oos && matches!(fit.kind.as_str(), "lda" | "candisc") {
+                Some(inverse(&fit.pooled_cov).unwrap_or_else(|_| eye(p)))
+            } else {
+                None
+            };
+            let qda_parts = if has_oos && fit.kind == "qda" {
+                let inv_c: Vec<Mat> = (0..k).map(|g| inverse(&fit.group_cov[g]).unwrap_or_else(|_| eye(p))).collect();
+                let ld: Vec<f64> = (0..k).map(|g| log_det(&fit.group_cov[g])).collect();
+                Some((inv_c, ld))
+            } else {
+                None
+            };
+            let sample_props: Vec<f64> = if has_oos && fit.kind == "logistic" {
+                let tot_w: f64 = fit.obs_weights.iter().sum::<f64>().max(1e-30);
+                let mut gc = vec![0.0; k];
+                for (i, &g) in fit.train_groups.iter().enumerate() {
+                    if g < k { gc[g] += fit.obs_weights.get(i).copied().unwrap_or(1.0); }
+                }
+                gc.iter().map(|&c| c / tot_w).collect()
+            } else {
+                Vec::new()
+            };
+            let grp_col = ds_opt.and_then(|ds| ds.column_index(&fit.group_var).ok());
             if !quiet {
-                print!("       Obs      True    Class.");
+                print!("       Obs");
+                if show_vars {
+                    for vn in &fit.names {
+                        print!("  {:>8}", vn);
+                    }
+                }
+                print!("      True    Class.");
                 for g in 0..k { print!("  {:>8}", fit.group_names[g]); }
                 println!();
-                for i in 0..fit.n {
-                    let obs = fit.obs_indices.get(i).copied().unwrap_or(i) + 1;
-                    let trueg = fit.group_assign[i];
-                    let cls_src = if use_loo { &fit.class_loo } else { &fit.class_resub };
-                    let pr_src = if use_loo { &fit.prob_loo } else { &fit.prob_resub };
-                    let pred_opt = cls_src.get(i).and_then(|x| *x);
-                    let mis = pred_opt.map(|g| g != trueg).unwrap_or(true);
+                for rrow in target_rows {
+                    let obs = rrow + 1;
+                    let (true_opt, pred_opt, probs_row, x_opt): (Option<usize>, Option<usize>, Vec<f64>, Option<Vec<f64>>) =
+                        if let Some(&i) = row_to_fit.get(&rrow) {
+                            let tg = fit.group_assign.get(i).copied();
+                            let pg = cls_all.get(i).and_then(|x| *x);
+                            let pr = pr_all.get(i).cloned().unwrap_or_default();
+                            let xv = fit.train_rows.get(i).cloned();
+                            (tg, pg, pr, xv)
+                        } else if let Some(ds) = ds_opt {
+                            let tg = grp_col.and_then(|gc| {
+                                ds.rows[rrow][gc].as_number().and_then(|v| {
+                                    fit.groups.iter().position(|&gv| (gv - v).abs() < 1e-12)
+                                })
+                            });
+                            let xv = eval_terms_row(ds, rrow, &fit.terms);
+                            let (pg, pr) = if let Some(ref x) = xv {
+                                if use_loo {
+                                    (None, vec![f64::NAN; k])
+                                } else {
+                                    match fit.kind.as_str() {
+                                        "lda" | "candisc" => {
+                                            let sc = lda_scores(x, &fit.means, lda_inv.as_ref().unwrap(), &eval_priors);
+                                            (argmax_with_ties(&sc, &fit.ties, &interp.rng_state), softmax_probs(&sc))
+                                        }
+                                        "qda" => {
+                                            let (ref inv_c, ref ld) = qda_parts.as_ref().unwrap();
+                                            let sc = qda_scores(x, &fit.means, inv_c, ld, &eval_priors);
+                                            (argmax_with_ties(&sc, &fit.ties, &interp.rng_state), softmax_probs(&sc))
+                                        }
+                                        "logistic" => {
+                                            let (_, pr) = logit_predict_one(x, &fit.logistic_beta, k, &eval_priors, &sample_props);
+                                            (argmax_with_ties(&pr, &fit.ties, &interp.rng_state), pr)
+                                        }
+                                        "knn" => {
+                                            let (c_v, p_v) = knn_predict(
+                                                &fit.train_rows, &fit.obs_weights, &fit.train_groups, fit.knn_k, k, &eval_priors,
+                                                std::slice::from_ref(x), false, &fit.knn_measure, &fit.ties,
+                                                fit.knn_whiten.as_ref(), &fit.knn_ranges, &interp.rng_state,
+                                            );
+                                            (c_v.into_iter().next().unwrap_or(None), p_v.into_iter().next().unwrap_or_else(|| vec![f64::NAN; k]))
+                                        }
+                                        _ => (None, vec![f64::NAN; k]),
+                                    }
+                                }
+                            } else {
+                                (None, vec![f64::NAN; k])
+                            };
+                            (tg, pg, pr, xv)
+                        } else {
+                            continue;
+                        };
+                    let mis = match (true_opt, pred_opt) {
+                        (Some(tg), Some(pg)) => tg != pg,
+                        (Some(_), None) => true,
+                        (None, _) => false,
+                    };
                     if mis_only && !mis { continue; }
+                    print!("  {:>6}", obs);
+                    if show_vars {
+                        if let Some(ref x) = x_opt {
+                            for &xv in x {
+                                print!("  {:>8.4}", xv);
+                            }
+                        } else {
+                            for _ in 0..p {
+                                print!("         .");
+                            }
+                        }
+                    }
+                    let true_str = true_opt.map(|g| fit.group_names[g].clone()).unwrap_or_else(|| ".".into());
                     let shown = pred_opt.map(|g| fit.group_names[g].clone()).unwrap_or_else(|| ".".into());
-                    print!("  {:>6}  {:>9}  {:>9}", obs, fit.group_names[trueg], shown);
-                    if let Some(pr) = pr_src.get(i) {
-                        for &pv in pr {
+                    print!("  {:>9}  {:>9}", true_str, shown);
+                    for &pv in &probs_row {
+                        if pv.is_finite() {
                             print!("  {:>8.4}", pv);
+                        } else {
+                            print!("         .");
                         }
                     }
                     println!();

@@ -466,13 +466,102 @@ fn isotonic_disparities(dist: &Mat, fitted: &Mat, w: &Mat) -> Mat {
     disp
 }
 
-fn power_disparities(dist: &Mat, alpha: f64) -> Mat {
+/// Power disparities `s * (dist / d_ref)^alpha`, with `s` chosen to optimally align
+/// scale with `fitted` under `loss` so 1D optimization over `alpha` is scale-free.
+fn power_disparities_scaled(dist: &Mat, fitted: &Mat, w: &Mat, alpha: f64, loss: &str) -> Mat {
     let n = dist.len();
+    let mut w_sum = 0.0;
+    let mut wd2_orig = 0.0;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let wij = w[i][j];
+            w_sum += wij;
+            wd2_orig += wij * dist[i][j] * dist[i][j];
+        }
+    }
+    let d_ref = if w_sum > 0.0 && wd2_orig > 0.0 {
+        (wd2_orig / w_sum).sqrt().max(1e-12)
+    } else {
+        1.0
+    };
     let mut out = zeros(n, n);
     for i in 0..n {
-        for j in 0..n {
-            if i != j {
-                out[i][j] = dist[i][j].max(0.0).powf(alpha);
+        for j in (i + 1)..n {
+            let v = (dist[i][j].max(0.0) / d_ref).powf(alpha);
+            out[i][j] = v;
+            out[j][i] = v;
+        }
+    }
+    let scale = match loss {
+        "stress" => {
+            let mut bd = 0.0;
+            let mut dd = 0.0;
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let wij = w[i][j];
+                    bd += wij * fitted[i][j] * out[i][j];
+                    dd += wij * out[i][j] * out[i][j];
+                }
+            }
+            if dd > 1e-30 && bd > 0.0 { bd / dd } else { 1.0 }
+        }
+        "nstress" => {
+            let mut bb = 0.0;
+            let mut bd = 0.0;
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let wij = w[i][j];
+                    bb += wij * fitted[i][j] * fitted[i][j];
+                    bd += wij * fitted[i][j] * out[i][j];
+                }
+            }
+            if bd > 1e-30 && bb > 0.0 { bb / bd } else { 1.0 }
+        }
+        "sstress" => {
+            let mut b2d2 = 0.0;
+            let mut d4 = 0.0;
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let wij = w[i][j];
+                    let b2 = fitted[i][j] * fitted[i][j];
+                    let d2 = out[i][j] * out[i][j];
+                    b2d2 += wij * b2 * d2;
+                    d4 += wij * d2 * d2;
+                }
+            }
+            if d4 > 1e-30 && b2d2 > 0.0 { (b2d2 / d4).sqrt() } else { 1.0 }
+        }
+        "nsstress" => {
+            let mut b4 = 0.0;
+            let mut b2d2 = 0.0;
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let wij = w[i][j];
+                    let b2 = fitted[i][j] * fitted[i][j];
+                    let d2 = out[i][j] * out[i][j];
+                    b4 += wij * b2 * b2;
+                    b2d2 += wij * b2 * d2;
+                }
+            }
+            if b2d2 > 1e-30 && b4 > 0.0 { (b4 / b2d2).sqrt() } else { 1.0 }
+        }
+        _ => {
+            let mut bb = 0.0;
+            let mut dd = 0.0;
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let wij = w[i][j];
+                    bb += wij * fitted[i][j] * fitted[i][j];
+                    dd += wij * out[i][j] * out[i][j];
+                }
+            }
+            if dd > 1e-30 && bb > 0.0 { (bb / dd).sqrt() } else { 1.0 }
+        }
+    };
+    if scale.is_finite() && scale > 0.0 {
+        for i in 0..n {
+            for j in 0..n {
+                out[i][j] *= scale;
             }
         }
     }
@@ -694,31 +783,31 @@ fn run_modern_mds(
         let disp_next = if is_mono {
             isotonic_disparities(dist, &fitted_next, w)
         } else if is_power {
-            // 1D golden-section search for alpha in [0.05, 5.0]
+            // 1D golden-section search for alpha in [0.05, 5.0] using scale-profiled disparities.
             let phi = 0.5 * (5.0_f64.sqrt() - 1.0);
             let mut a = 0.05_f64;
             let mut b = 5.0_f64;
             let mut c = b - phi * (b - a);
             let mut d = a + phi * (b - a);
-            let mut fc = eval_mds_loss(&power_disparities(dist, c), &fitted_next, w, loss);
-            let mut fd = eval_mds_loss(&power_disparities(dist, d), &fitted_next, w, loss);
+            let mut fc = eval_mds_loss(&power_disparities_scaled(dist, &fitted_next, w, c, loss), &fitted_next, w, loss);
+            let mut fd = eval_mds_loss(&power_disparities_scaled(dist, &fitted_next, w, d, loss), &fitted_next, w, loss);
             for _ in 0..18 {
                 if fc < fd {
                     b = d;
                     d = c;
                     fd = fc;
                     c = b - phi * (b - a);
-                    fc = eval_mds_loss(&power_disparities(dist, c), &fitted_next, w, loss);
+                    fc = eval_mds_loss(&power_disparities_scaled(dist, &fitted_next, w, c, loss), &fitted_next, w, loss);
                 } else {
                     a = c;
                     c = d;
                     fc = fd;
                     d = a + phi * (b - a);
-                    fd = eval_mds_loss(&power_disparities(dist, d), &fitted_next, w, loss);
+                    fd = eval_mds_loss(&power_disparities_scaled(dist, &fitted_next, w, d, loss), &fitted_next, w, loss);
                 }
             }
             alpha = 0.5 * (a + b);
-            power_disparities(dist, alpha)
+            power_disparities_scaled(dist, &fitted_next, w, alpha, loss)
         } else {
             disp.clone()
         };

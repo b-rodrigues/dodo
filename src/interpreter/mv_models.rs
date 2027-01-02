@@ -513,22 +513,39 @@ fn print_pca_fit(
     if use_rot {
         let rev = fit.rot_ev.as_deref().unwrap_or(&fit.evals);
         let k = rev.len().min(f);
-        println!("      Component        Variance     Difference           Proportion    Cumulative");
-        println!();
-        let mut cum = 0.0;
-        for j in 0..k {
-            let ev = rev[j];
-            let diff = if j + 1 < k { format!("{:.6}", ev - rev[j + 1]) } else { ".".to_string() };
-            let prop = if fit.trace > 0.0 { ev / fit.trace } else { 0.0 };
-            cum += prop;
-            println!(
-                "           Comp{:<2}      {:>10}     {:>10}           {:>9.4}     {:>9.4}",
-                j + 1,
-                fmt(ev, 6),
-                diff,
-                prop,
-                cum
-            );
+        let is_oblique = fit.rot_class.as_deref() == Some("oblique");
+        if is_oblique {
+            println!("      Component        Variance           Proportion");
+            println!();
+            for j in 0..k {
+                let ev = rev[j];
+                let prop = if fit.trace > 0.0 { ev / fit.trace } else { 0.0 };
+                println!(
+                    "           Comp{:<2}      {:>10}           {:>9.4}",
+                    j + 1,
+                    fmt(ev, 6),
+                    prop
+                );
+            }
+            println!("  (Note: rotated components are correlated)");
+        } else {
+            println!("      Component        Variance     Difference           Proportion    Cumulative");
+            println!();
+            let mut cum = 0.0;
+            for j in 0..k {
+                let ev = rev[j];
+                let diff = if j + 1 < k { format!("{:.6}", ev - rev[j + 1]) } else { ".".to_string() };
+                let prop = if fit.trace > 0.0 { ev / fit.trace } else { 0.0 };
+                cum += prop;
+                println!(
+                    "           Comp{:<2}      {:>10}     {:>10}           {:>9.4}     {:>9.4}",
+                    j + 1,
+                    fmt(ev, 6),
+                    diff,
+                    prop,
+                    cum
+                );
+            }
         }
         println!();
         println!("      Rotated components");
@@ -1614,6 +1631,7 @@ pub(super) struct ManovaFit {
     pub term_cols: Vec<Vec<usize>>,
     #[serde(default)]
     pub term_eff_cols: Vec<Vec<usize>>,
+    #[serde(with = "super::mv_cmds::opt_usize_vec_serde")]
     pub term_error_idx: Vec<Option<usize>>,
     pub b: Mat,
     pub param_names: Vec<String>,
@@ -1647,7 +1665,7 @@ pub(super) struct ManovaFit {
 
 /// Rank-revealing symmetric Moore-Penrose pseudoinverse via eigendecomposition.
 /// Returns `(pinv, rank)`.
-fn pinv_symmetric(a: &Mat) -> (Mat, usize) {
+pub(super) fn pinv_symmetric(a: &Mat) -> (Mat, usize) {
     let n = a.len();
     if n == 0 {
         return (Vec::new(), 0);
@@ -3415,6 +3433,8 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
             measure = "correlation".to_string();
         } else if low == "jaccard" || low == "jacc" {
             measure = "jaccard".to_string();
+        } else if low == "dice" {
+            measure = "dice".to_string();
         } else if low == "cosine" || low == "cos" {
             measure = "cosine".to_string();
         } else if low == "similarity" || low == "sim" {
@@ -3423,7 +3443,7 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
             return Err(format!("matrix dissimilarity option is not implemented: {opt}"));
         }
     }
-    let _ = (allbinary, propcompare);
+    let _ = allbinary;
     let ds = interp.dataset.as_ref().ok_or_else(|| "no data in memory".to_string())?.clone();
     let mask = interp.selected_mask(&ds, &qualifiers)?;
     let selected_rows: Vec<usize> = mask.iter().enumerate().filter_map(|(i, &b)| if b { Some(i) } else { None }).collect();
@@ -3449,7 +3469,7 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
                 var_names.push(ds.variables[c].name.clone());
             }
         }
-        let d = compute_dissimilarity(&var_rows, &measure, oneminus);
+        let d = compute_dissimilarity(&var_rows, &measure, oneminus, propcompare);
         let k = var_rows.len();
         interp.matrices.insert(name, with_names(to_stata(k, k, &d), &var_names, &var_names));
         return Ok(());
@@ -3470,13 +3490,13 @@ pub(super) fn exec_matrix_dissimilarity(interp: &mut Interpreter, rest: &str, _q
             row_names.push(format!("obs{}", r + 1));
         }
     }
-    let d = compute_dissimilarity(&rows, &measure, oneminus);
+    let d = compute_dissimilarity(&rows, &measure, oneminus, propcompare);
     let k = rows.len();
     interp.matrices.insert(name, with_names(to_stata(k, k, &d), &row_names, &row_names));
     Ok(())
 }
 
-fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool) -> Mat {
+fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool, propcompare: bool) -> Mat {
     let n = rows.len();
     let p = rows.first().map_or(0, Vec::len);
     let mut d = zeros(n, n);
@@ -3505,26 +3525,42 @@ fn compute_dissimilarity(rows: &[Vec<f64>], measure: &str, oneminus: bool) -> Ma
                     }
                     s
                 }
-                "jaccard" => {
-                    let mut both = 0.0;
-                    let mut either = 0.0;
+                "jaccard" | "matching" | "dice" => {
+                    let mut aa = 0.0;
+                    let mut bc = 0.0;
+                    let mut dd = 0.0;
                     for k in 0..p {
-                        let a = rows[i][k] != 0.0;
-                        let b = rows[j][k] != 0.0;
-                        if a && b { both += 1.0; }
-                        if a || b { either += 1.0; }
+                        let (px, py) = if propcompare {
+                            let x = if rows[i][k] == 0.0 {
+                                0.0
+                            } else if (0.0..=1.0).contains(&rows[i][k]) {
+                                rows[i][k]
+                            } else {
+                                1.0
+                            };
+                            let y = if rows[j][k] == 0.0 {
+                                0.0
+                            } else if (0.0..=1.0).contains(&rows[j][k]) {
+                                rows[j][k]
+                            } else {
+                                1.0
+                            };
+                            (x, y)
+                        } else {
+                            (
+                                if rows[i][k] != 0.0 { 1.0 } else { 0.0 },
+                                if rows[j][k] != 0.0 { 1.0 } else { 0.0 },
+                            )
+                        };
+                        aa += px * py;
+                        bc += px * (1.0 - py) + (1.0 - px) * py;
+                        dd += (1.0 - px) * (1.0 - py);
                     }
-                    let sim = if either > 0.0 { both / either } else { 0.0 };
-                    if oneminus { 1.0 - sim } else { sim }
-                }
-                "matching" => {
-                    let mut matches = 0.0;
-                    for k in 0..p {
-                        let a = rows[i][k] != 0.0;
-                        let b = rows[j][k] != 0.0;
-                        if a == b { matches += 1.0; }
-                    }
-                    let sim = if p > 0 { matches / p as f64 } else { 0.0 };
+                    let sim = match measure {
+                        "jaccard" => if aa + bc > 0.0 { aa / (aa + bc) } else { 0.0 },
+                        "dice" => if 2.0 * aa + bc > 0.0 { 2.0 * aa / (2.0 * aa + bc) } else { 0.0 },
+                        _ => if p > 0 { (aa + dd) / p as f64 } else { 0.0 },
+                    };
                     if oneminus { 1.0 - sim } else { sim }
                 }
                 "gower" => {
