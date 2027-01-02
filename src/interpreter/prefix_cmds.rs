@@ -4407,7 +4407,7 @@ impl Interpreter {
             }
             if let Some(ref stub) = store_stub {
                 let sname = format!("{stub}{b_num}");
-                let snap = StoredEclass {
+                let snap = StoredEclass::new(StoredEclassData {
                     e_results: self.e_results.clone(),
                     e_matrices: self.e_matrices.clone(),
                     b_coefs: self.b_coefs.clone(),
@@ -4432,7 +4432,9 @@ impl Interpreter {
                     meta_reg: None,
                     meta_me: None,
                     meta_mv: None,
-                };
+                    mv_state: crate::interpreter::mv_cmds::MvState::default(),
+                    spatial_model: None,
+                });
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);
             }

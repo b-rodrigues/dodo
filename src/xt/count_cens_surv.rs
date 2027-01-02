@@ -1958,6 +1958,7 @@ fn ln_pq_w(a: f64, ln_a: f64, w: f64) -> (f64, f64) {
 }
 
 /// `(ln P(a, x), ln Q(a, x))` for the regularized incomplete gamma functions.
+#[allow(dead_code)]
 pub fn ln_gamma_pq(a: f64, ln_x: f64) -> (f64, f64) {
     let ln_a = a.ln();
     ln_pq_w(a, ln_a, ln_x - ln_a)
@@ -2221,10 +2222,7 @@ pub fn fit_xtstreg(
     init.push(-0.5); // sigma2_u ~ 0.61
     let rule = gh_rule(n_quad);
     let mut scales_s = col_rms_scales(x_mat);
-    for _ in 0..n_aux {
-        scales_s.push(1.0);
-    }
-    scales_s.push(1.0);
+    scales_s.extend(std::iter::repeat_n(1.0, n_aux + 1));
     let (raw_theta, nh, ll, adapts, conv) = optimize_1d_re(
         panels.len(),
         &init,

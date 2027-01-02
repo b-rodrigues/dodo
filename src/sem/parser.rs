@@ -160,13 +160,12 @@ fn find_trailing_qualifier(s: &str) -> Option<usize> {
             b'(' => depth += 1,
             b')' => depth = depth.saturating_sub(1),
             b'[' if depth == 0 => return Some(i),
-            _ if depth == 0 => {
-                if (i == 0 || bytes[i - 1].is_ascii_whitespace())
+            _ if depth == 0
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace())
                     && (starts_with_kw(&s[i..], "if") || starts_with_kw(&s[i..], "in"))
-                {
+                => {
                     return Some(i);
                 }
-            }
             _ => {}
         }
     }
@@ -371,11 +370,10 @@ fn find_selector_colon(s: &str) -> Option<usize> {
                 }
                 return None;
             }
-            '<' | '-' if depth == 0 => {
-                if s[i..].starts_with("<-") || s[i..].starts_with("->") {
+            '<' | '-' if depth == 0
+                && (s[i..].starts_with("<-") || s[i..].starts_with("->")) => {
                     return None;
                 }
-            }
             _ => {}
         }
     }
@@ -657,25 +655,25 @@ fn parse_eq_options(opts_str: &str, eq: &mut EqFamilyOptions) -> Result<(), Stri
                 eq.link = Some(GsemLink::Log);
             }
             _ => {
-                if let Some(val) = opt_arg(&opt, &["family", "fam", "f"]) {
+                if let Some(val) = opt_arg(opt, &["family", "fam", "f"]) {
                     eq.family = Some(parse_family_spec(&val, eq)?);
-                } else if let Some(val) = opt_arg(&opt, &["link", "lin", "l"]) {
+                } else if let Some(val) = opt_arg(opt, &["link", "lin", "l"]) {
                     eq.link = Some(parse_link_spec(&val)?);
-                } else if let Some(val) = opt_arg(&opt, &["exposure", "expos", "exp"]) {
+                } else if let Some(val) = opt_arg(opt, &["exposure", "expos", "exp"]) {
                     eq.exposure = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["offset", "off"]) {
+                } else if let Some(val) = opt_arg(opt, &["offset", "off"]) {
                     eq.offset = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["lcensored", "lcens", "lcen"]) {
+                } else if let Some(val) = opt_arg(opt, &["lcensored", "lcens", "lcen"]) {
                     eq.lcensored = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["rcensored", "rcens", "rcen"]) {
+                } else if let Some(val) = opt_arg(opt, &["rcensored", "rcens", "rcen"]) {
                     eq.rcensored = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["udepvar", "udep"]) {
+                } else if let Some(val) = opt_arg(opt, &["udepvar", "udep"]) {
                     eq.udepvar = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["failure", "fail"]) {
+                } else if let Some(val) = opt_arg(opt, &["failure", "fail"]) {
                     eq.failure = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["ltruncated", "ltrunc"]) {
+                } else if let Some(val) = opt_arg(opt, &["ltruncated", "ltrunc"]) {
                     eq.ltruncated = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["baseoutcome", "base"]) {
+                } else if let Some(val) = opt_arg(opt, &["baseoutcome", "base"]) {
                     if let Ok(b) = val.trim().parse::<i64>() {
                         eq.base_outcome = Some(b);
                     }
@@ -879,7 +877,7 @@ fn parse_sem_options(opts_str: &str, spec: &mut SemModelSpec) -> Result<(), Stri
                 spec.global_eq_opts.link = Some(GsemLink::Identity);
             }
             _ => {
-                if let Some(val) = opt_arg(&opt, &["method", "meth", "met"]) {
+                if let Some(val) = opt_arg(opt, &["method", "meth", "met"]) {
                     spec.method = match val.trim().to_ascii_lowercase().as_str() {
                         "ml" => SemMethod::Ml,
                         "mlmv" => {
@@ -889,104 +887,104 @@ fn parse_sem_options(opts_str: &str, spec: &mut SemModelSpec) -> Result<(), Stri
                         "adf" => SemMethod::Adf,
                         other => return Err(rc_err(198, format!("unknown sem method '{other}'"))),
                     };
-                } else if let Some(val) = opt_arg(&opt, &["vce"]) {
+                } else if let Some(val) = opt_arg(opt, &["vce"]) {
                     spec.vce = parse_vce_spec(&val)?;
-                } else if let Some(val) = opt_arg(&opt, &["latent", "lat"]) {
+                } else if let Some(val) = opt_arg(opt, &["latent", "lat"]) {
                     for v in val.split_whitespace() {
                         if !v.is_empty() {
                             spec.latent_vars.push(v.to_string());
                         }
                     }
-                } else if let Some(val) = opt_arg(&opt, &["cov", "covariance"]) {
+                } else if let Some(val) = opt_arg(opt, &["cov", "covariance"]) {
                     parse_cov_option(&val, spec)?;
-                } else if let Some(val) = opt_arg(&opt, &["var", "variance"]) {
+                } else if let Some(val) = opt_arg(opt, &["var", "variance"]) {
                     parse_var_option(&val, spec)?;
-                } else if let Some(val) = opt_arg(&opt, &["means", "mean"]) {
+                } else if let Some(val) = opt_arg(opt, &["means", "mean"]) {
                     parse_mean_option(&val, spec)?;
-                } else if let Some(val) = opt_arg(&opt, &["covstructure", "covstruct", "covstr", "covs"]) {
+                } else if let Some(val) = opt_arg(opt, &["covstructure", "covstruct", "covstr", "covs"]) {
                     parse_covstructure_option(&val, spec)?;
-                } else if let Some(val) = opt_arg(&opt, &["reliability", "reliab", "rel"]) {
+                } else if let Some(val) = opt_arg(opt, &["reliability", "reliab", "rel"]) {
                     parse_reliability_option(&val, spec)?;
-                } else if let Some(val) = opt_arg(&opt, &["constraints", "constraint", "constr", "cons"]) {
+                } else if let Some(val) = opt_arg(opt, &["constraints", "constraint", "constr", "cons"]) {
                     for tok in val.split_whitespace() {
                         if let Ok(id) = tok.parse::<i64>() {
                             spec.constraint_ids.push(id);
                         }
                     }
-                } else if let Some(val) = opt_arg(&opt, &["group", "gr"]) {
+                } else if let Some(val) = opt_arg(opt, &["group", "gr"]) {
                     spec.group_var = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["ginvariant", "ginvar", "ginv"]) {
+                } else if let Some(val) = opt_arg(opt, &["ginvariant", "ginvar", "ginv"]) {
                     let list: Vec<String> = val
                         .split_whitespace()
                         .map(|s| s.to_ascii_lowercase())
                         .collect();
                     spec.ginvariant = Some(list);
-                } else if let Some(val) = opt_arg(&opt, &["lclass", "lcl"]) {
+                } else if let Some(val) = opt_arg(opt, &["lclass", "lcl"]) {
                     parse_lclass_option(&val, spec)?;
-                } else if let Some(val) = opt_arg(&opt, &["lcinvariant", "lcinvar", "lcinv"]) {
+                } else if let Some(val) = opt_arg(opt, &["lcinvariant", "lcinvar", "lcinv"]) {
                     let list: Vec<String> = val
                         .split_whitespace()
                         .map(|s| s.to_ascii_lowercase())
                         .collect();
                     spec.lcinvariant = Some(list);
-                } else if let Some(val) = opt_arg(&opt, &["select", "sel"]) {
+                } else if let Some(val) = opt_arg(opt, &["select", "sel"]) {
                     for tok in val.split_whitespace() {
                         if let Ok(g) = tok.parse::<i64>() {
                             spec.select_groups.push(g);
                         }
                     }
-                } else if let Some(val) = opt_arg(&opt, &["from"]) {
+                } else if let Some(val) = opt_arg(opt, &["from"]) {
                     spec.from_spec = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["family", "fam"]) {
+                } else if let Some(val) = opt_arg(opt, &["family", "fam"]) {
                     spec.global_eq_opts.family = Some(parse_family_spec(&val, &mut spec.global_eq_opts)?);
-                } else if let Some(val) = opt_arg(&opt, &["link", "lin"]) {
+                } else if let Some(val) = opt_arg(opt, &["link", "lin"]) {
                     spec.global_eq_opts.link = Some(parse_link_spec(&val)?);
-                } else if let Some(val) = opt_arg(&opt, &["exposure", "expos"]) {
+                } else if let Some(val) = opt_arg(opt, &["exposure", "expos"]) {
                     spec.global_eq_opts.exposure = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["offset", "off"]) {
+                } else if let Some(val) = opt_arg(opt, &["offset", "off"]) {
                     spec.global_eq_opts.offset = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["lcensored", "lcens"]) {
+                } else if let Some(val) = opt_arg(opt, &["lcensored", "lcens"]) {
                     spec.global_eq_opts.lcensored = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["rcensored", "rcens"]) {
+                } else if let Some(val) = opt_arg(opt, &["rcensored", "rcens"]) {
                     spec.global_eq_opts.rcensored = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["udepvar", "udep"]) {
+                } else if let Some(val) = opt_arg(opt, &["udepvar", "udep"]) {
                     spec.global_eq_opts.udepvar = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["failure", "fail"]) {
+                } else if let Some(val) = opt_arg(opt, &["failure", "fail"]) {
                     spec.global_eq_opts.failure = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["ltruncated", "ltrunc"]) {
+                } else if let Some(val) = opt_arg(opt, &["ltruncated", "ltrunc"]) {
                     spec.global_eq_opts.ltruncated = Some(val.trim().to_string());
-                } else if let Some(val) = opt_arg(&opt, &["intmethod", "intmeth", "intm"]) {
+                } else if let Some(val) = opt_arg(opt, &["intmethod", "intmeth", "intm"]) {
                     spec.intmethod = match val.trim().to_ascii_lowercase().as_str() {
                         "mvaghermite" | "mvagh" | "mv" => IntMethod::Mvaghermite,
                         "ghermite" | "gherm" | "gh" => IntMethod::Ghermite,
                         "laplace" | "lap" => IntMethod::Laplace,
                         other => return Err(rc_err(198, format!("unknown intmethod '{other}'"))),
                     };
-                } else if let Some(val) = opt_arg(&opt, &["intpoints", "intp"]) {
+                } else if let Some(val) = opt_arg(opt, &["intpoints", "intp"]) {
                     if let Ok(p) = val.trim().parse::<usize>() {
                         spec.intpoints = Some(p);
                     }
-                } else if let Some(val) = opt_arg(&opt, &["startvalues", "startval", "startv"]) {
+                } else if let Some(val) = opt_arg(opt, &["startvalues", "startval", "startv"]) {
                     parse_startvalues_option(&val, &mut spec.startvalues)?;
-                } else if let Some(val) = opt_arg(&opt, &["emopts", "emopt"]) {
+                } else if let Some(val) = opt_arg(opt, &["emopts", "emopt"]) {
                     parse_emopts_option(&val, &mut spec.emopts)?;
-                } else if let Some(val) = opt_arg(&opt, &["iterate", "iter"]) {
+                } else if let Some(val) = opt_arg(opt, &["iterate", "iter"]) {
                     if let Ok(it) = val.trim().parse::<usize>() {
                         spec.iterate = Some(it);
                     }
-                } else if let Some(val) = opt_arg(&opt, &["tolerance", "tol"]) {
+                } else if let Some(val) = opt_arg(opt, &["tolerance", "tol"]) {
                     if let Ok(v) = val.trim().parse::<f64>() {
                         spec.tolerance = Some(v);
                     }
-                } else if let Some(val) = opt_arg(&opt, &["ltolerance", "ltol"]) {
+                } else if let Some(val) = opt_arg(opt, &["ltolerance", "ltol"]) {
                     if let Ok(v) = val.trim().parse::<f64>() {
                         spec.ltolerance = Some(v);
                     }
-                } else if let Some(val) = opt_arg(&opt, &["level", "lev", "l"]) {
+                } else if let Some(val) = opt_arg(opt, &["level", "lev", "l"]) {
                     if let Ok(v) = val.trim().parse::<f64>() {
                         spec.level = v;
                     }
-                } else if let Some(val) = opt_arg(&opt, &["baseoutcome", "base"]) {
+                } else if let Some(val) = opt_arg(opt, &["baseoutcome", "base"]) {
                     if let Ok(b) = val.trim().parse::<i64>() {
                         spec.global_eq_opts.base_outcome = Some(b);
                     }
@@ -1118,7 +1116,7 @@ fn parse_covstructure_option(val: &str, spec: &mut SemModelSpec) -> Result<(), S
 
 fn parse_reliability_option(val: &str, spec: &mut SemModelSpec) -> Result<(), String> {
     let toks: Vec<&str> = val.split_whitespace().collect();
-    if toks.len() < 2 || toks.len() % 2 != 0 {
+    if toks.len() < 2 || !toks.len().is_multiple_of(2) {
         return Err(rc_err(198, "reliability() requires var # pairs"));
     }
     let mut i = 0;

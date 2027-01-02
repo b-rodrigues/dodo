@@ -1185,7 +1185,7 @@ fn are_factor_levels_nested(factor: &[usize], n_levels: usize, outer: &[PanelKey
 /// n_g minus connected components of the panel-by-level bipartite graph.
 fn absorb_panel_df_u(panel_factor: &[usize], n_g: usize, factor: &[usize], levels: usize) -> usize {
     let mut parent: Vec<usize> = (0..n_g + levels).collect();
-    fn find(p: &mut Vec<usize>, mut a: usize) -> usize {
+    fn find(p: &mut [usize], mut a: usize) -> usize {
         while p[a] != a {
             p[a] = p[p[a]];
             a = p[a];
@@ -1504,10 +1504,9 @@ pub fn fit_xtreg_fe_engine(
         Some((ef, el)) if ef.len() == 1 => absorb_panel_df_u(&panel_factor, n_g, &ef[0], el[0]),
         _ => n_g.saturating_sub(1),
     };
-    let f_u_absorb_fixed = if !nouitest && extra_factors.is_some() {
+    let f_u_absorb_fixed = if let (false, Some((ef, el))) = (nouitest, extra_factors) {
         let df_u = df_u_eff;
         if df_u > 0 && rss > 0.0 && df_r_conv > 0 {
-            let (ef, el) = extra_factors.unwrap();
             let active: Vec<usize> = kept_slope.iter().copied().filter(|&j| !omitted[j]).collect();
             let (y_p, _, _) = apm_halperin_residual(y, ef, el, 1e-10, 2000);
             let cols_p: Vec<Vec<f64>> = active

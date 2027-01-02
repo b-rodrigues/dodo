@@ -222,7 +222,7 @@ pub fn estat_sd(
     }
     r_mat.insert(
         "b".to_string(),
-        mat2d_to_stata(&vec![vals], vec!["y1".to_string()], names.clone()),
+        mat2d_to_stata(&[vals], vec!["y1".to_string()], names.clone()),
     );
     r_mat.insert("V".to_string(), mat2d_to_stata(&v_mat, names.clone(), names));
     (r_sc, r_mat)
@@ -292,7 +292,7 @@ pub fn estat_lcprob(
     if !quiet {
         println!("------------------------------------------------------------------------------");
     }
-    r_mat.insert("b".to_string(), mat2d_to_stata(&vec![vals], vec!["y1".to_string()], cnames.clone()));
+    r_mat.insert("b".to_string(), mat2d_to_stata(&[vals], vec!["y1".to_string()], cnames.clone()));
     r_mat.insert("V".to_string(), mat2d_to_stata(&vmat, cnames.clone(), cnames));
     (r_sc, r_mat)
 }
@@ -385,7 +385,7 @@ pub fn estat_lcmean(
     for i in 0..k {
         vmat[i][i] = ses[i] * ses[i];
     }
-    r_mat.insert("b".to_string(), mat2d_to_stata(&vec![vals], vec!["y1".to_string()], cnames.clone()));
+    r_mat.insert("b".to_string(), mat2d_to_stata(&[vals], vec!["y1".to_string()], cnames.clone()));
     r_mat.insert("V".to_string(), mat2d_to_stata(&vmat, cnames.clone(), cnames));
     (r_sc, r_mat)
 }

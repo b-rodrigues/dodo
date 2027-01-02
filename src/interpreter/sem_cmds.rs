@@ -232,6 +232,7 @@ impl Interpreter {
         self.last_sem = Some(fit.clone());
         self.last_gsem = None;
         self.last_fmm = None;
+        self.spatial.last_model = None;
         let rtab = build_sem_r_table(&fit, &spec);
         self.r_matrices.insert("table".to_string(), rtab);
         if !quiet {
@@ -484,6 +485,7 @@ impl Interpreter {
         self.last_gsem = Some(fit.clone());
         self.last_sem = None;
         self.last_fmm = None;
+        self.spatial.last_model = None;
         let rtab = build_gsem_r_table(&fit, &spec);
         self.r_matrices.insert("table".to_string(), rtab);
         if !quiet {
@@ -633,9 +635,11 @@ impl Interpreter {
         let mut mode = "xb";
         for opt in split_option_tokens(opts) {
             let low = opt.to_ascii_lowercase();
-            if low.starts_with("latent") || low.starts_with("lat") {
-                mode = "latent";
-            } else if low.starts_with("xblatent") || low.starts_with("xbl") {
+            if low.starts_with("latent")
+                || low.starts_with("lat")
+                || low.starts_with("xblatent")
+                || low.starts_with("xbl")
+            {
                 mode = "latent";
             } else if low == "xb" {
                 mode = "xb";

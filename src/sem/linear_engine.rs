@@ -275,12 +275,8 @@ pub(crate) fn eval_group_matrices(
 
     // Extract observed (oy followed by ox)
     let mut mu = vec![0.0; p_obs];
-    for i in 0..n_oy {
-        mu[i] = mu_y[i];
-    }
-    for j in 0..n_ox {
-        mu[n_oy + j] = kappa[j];
-    }
+    mu[..n_oy].copy_from_slice(&mu_y[..n_oy]);
+    mu[n_oy..(n_ox + n_oy)].copy_from_slice(&kappa[..n_ox]);
 
     let mut sigma = vec![vec![0.0; p_obs]; p_obs];
     for i in 0..n_oy {
@@ -765,7 +761,7 @@ pub(crate) fn maximize_bfgs_with_polish<F: Fn(&[f64]) -> Option<f64>>(
     // Inverse negative Hessian approximation H (initialized to scaled identity)
     let mut h_inv = vec![vec![0.0; n]; n];
     let gnorm0 = g.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let init_scale = if gnorm0 > 1e-6 { (1.0 / gnorm0).min(1.0).max(1e-4) } else { 1.0 };
+    let init_scale = if gnorm0 > 1e-6 { (1.0 / gnorm0).clamp(1e-4, 1.0) } else { 1.0 };
     for i in 0..n {
         h_inv[i][i] = init_scale;
     }
@@ -1022,9 +1018,9 @@ fn build_reparam(
             row[i] = 1.0;
             row[m] = fixed_map[&r];
             cns_rows.push(row);
-        } else if !rep_to_free.contains_key(&r) {
+        } else if let std::collections::hash_map::Entry::Vacant(e) = rep_to_free.entry(r) {
             let fi = free_cols.len();
-            rep_to_free.insert(r, fi);
+            e.insert(fi);
             free_cols.push(i);
         } else {
             let mut row = vec![0.0; m + 1];
@@ -1710,11 +1706,10 @@ pub fn fit_linear_sem(
         let mut lat_has_user_norm: HashSet<String> = HashSet::new();
         for vs in &spec.var_specs {
             let (base, is_err) = strip_e_prefix(&vs.var);
-            if !is_err && (ly_vars.contains(&base.to_string()) || lx_vars.contains(&base.to_string())) {
-                if matches!(vs.constraint, ParamConstraint::Fixed(_)) {
+            if !is_err && (ly_vars.contains(&base.to_string()) || lx_vars.contains(&base.to_string()))
+                && matches!(vs.constraint, ParamConstraint::Fixed(_)) {
                     lat_has_user_norm.insert(base.to_string());
                 }
-            }
         }
         for (_, _lhs, rhs, cns, _) in &path_edges {
             if matches!(cns, ParamConstraint::Fixed(_)) && (ly_vars.contains(rhs) || lx_vars.contains(rhs)) {
@@ -3057,9 +3052,7 @@ pub fn fit_linear_sem(
         let mat_name = from_s.split(',').next().unwrap_or("").trim();
         if let Some(m) = lookup_mat(mat_name) {
             if m.rows == 1 && m.cols == params.len() {
-                for j in 0..m.cols {
-                    init_vals[j] = m.data[j];
-                }
+                init_vals[..m.cols].copy_from_slice(&m.data[..m.cols]);
             }
         }
     }

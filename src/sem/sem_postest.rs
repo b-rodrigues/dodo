@@ -71,14 +71,14 @@ fn nc_chi2_cdf(x: f64, df: f64, ncp: f64) -> f64 {
 fn ln_gamma(z: f64) -> f64 {
     // Lanczos approximation (g=7, n=9)
     const COEF: [f64; 9] = [
-        0.99999999999980993,
+        0.999_999_999_999_809_9,
         676.5203681218851,
         -1259.1392167224028,
-        771.32342877765313,
-        -176.61502916214059,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
         12.507343278686905,
         -0.13857109526572012,
-        9.9843695780195716e-6,
+        9.984_369_578_019_572e-6,
         1.5056327351493116e-7,
     ];
     if z < 0.5 {
@@ -509,7 +509,7 @@ pub fn estat_framework(
         r_mat.insert("Psi".to_string(), mat2d_to_stata(&gm.psi, en.clone(), en.clone()));
         r_mat.insert(
             "alpha".to_string(),
-            mat2d_to_stata(&vec![gm.alpha.clone()], vec!["y1".to_string()], en.clone()),
+            mat2d_to_stata(std::slice::from_ref(&gm.alpha), vec!["y1".to_string()], en.clone()),
         );
     }
     if !en.is_empty() && !ex.is_empty() {
@@ -519,14 +519,14 @@ pub fn estat_framework(
         r_mat.insert("Phi".to_string(), mat2d_to_stata(&gm.phi, ex.clone(), ex.clone()));
         r_mat.insert(
             "kappa".to_string(),
-            mat2d_to_stata(&vec![gm.kappa.clone()], vec!["y1".to_string()], ex.clone()),
+            mat2d_to_stata(std::slice::from_ref(&gm.kappa), vec!["y1".to_string()], ex.clone()),
         );
     }
     if show_fitted || !ob.is_empty() {
         r_mat.insert("Sigma".to_string(), mat2d_to_stata(&gm.sigma, ob.clone(), ob.clone()));
         r_mat.insert(
             "mu".to_string(),
-            mat2d_to_stata(&vec![gm.mu.clone()], vec!["y1".to_string()], ob.clone()),
+            mat2d_to_stata(std::slice::from_ref(&gm.mu), vec!["y1".to_string()], ob.clone()),
         );
     }
 
@@ -599,7 +599,7 @@ pub fn estat_residuals(
     );
     r_mat.insert(
         "res_mean".to_string(),
-        mat2d_to_stata(&vec![res_mean.clone()], vec!["y1".to_string()], fit.obs_vars.clone()),
+        mat2d_to_stata(&[res_mean.clone()], vec!["y1".to_string()], fit.obs_vars.clone()),
     );
     r_mat.insert(
         "nres_cov".to_string(),
@@ -664,11 +664,11 @@ pub fn estat_stable(
     r_sc.insert("modulus".to_string(), Cell::Number(max_mod));
     r_mat.insert(
         "Re".to_string(),
-        mat2d_to_stata(&vec![re], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
+        mat2d_to_stata(&[re], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
     );
     r_mat.insert(
         "Im".to_string(),
-        mat2d_to_stata(&vec![im], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
+        mat2d_to_stata(&[im], vec!["y1".to_string()], (1..=n).map(|i| format!("c{i}")).collect()),
     );
     (r_sc, r_mat)
 }
@@ -922,9 +922,9 @@ pub fn estat_teffects(
         }
     }
 
-    r_mat.insert("direct".to_string(), mat2d_to_stata(&vec![d0], vec!["y1".to_string()], cnames.clone()));
-    r_mat.insert("indirect".to_string(), mat2d_to_stata(&vec![ind0], vec!["y1".to_string()], cnames.clone()));
-    r_mat.insert("total".to_string(), mat2d_to_stata(&vec![t0], vec!["y1".to_string()], cnames.clone()));
+    r_mat.insert("direct".to_string(), mat2d_to_stata(&[d0], vec!["y1".to_string()], cnames.clone()));
+    r_mat.insert("indirect".to_string(), mat2d_to_stata(&[ind0], vec!["y1".to_string()], cnames.clone()));
+    r_mat.insert("total".to_string(), mat2d_to_stata(&[t0], vec!["y1".to_string()], cnames.clone()));
     r_mat.insert("V_direct".to_string(), mat2d_to_stata(&vd, cnames.clone(), cnames.clone()));
     r_mat.insert("V_indirect".to_string(), mat2d_to_stata(&vi, cnames.clone(), cnames.clone()));
     r_mat.insert("V_total".to_string(), mat2d_to_stata(&vt, cnames, vec!["y1".to_string()]));

@@ -1,3 +1,10 @@
+#![allow(
+    clippy::needless_range_loop,
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    dead_code
+)]
+
 pub mod gsem_engine;
 pub mod gsem_postest;
 pub mod linear_engine;

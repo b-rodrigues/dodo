@@ -17,14 +17,14 @@ const LN_2PI: f64 = 1.8378770664093453;
 #[inline]
 fn ln_gamma(z: f64) -> f64 {
     const COEF: [f64; 9] = [
-        0.99999999999980993,
+        0.999_999_999_999_809_9,
         676.5203681218851,
         -1259.1392167224028,
-        771.32342877765313,
-        -176.61502916214059,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
         12.507343278686905,
         -0.13857109526572012,
-        9.9843695780195716e-6,
+        9.984_369_578_019_572e-6,
         1.5056327351493116e-7,
     ];
     if z < 0.5 {
@@ -264,8 +264,8 @@ fn expand_rhs_factor_term(
             }
             if plow == "i" || plow.starts_with("ib") {
                 let levels = distinct_int_levels(ds, &v, sample_rows);
-                let base = if plow.starts_with("ib") {
-                    plow[2..].parse::<i64>().ok().unwrap_or_else(|| levels.first().copied().unwrap_or(0))
+                let base = if let Some(rest) = plow.strip_prefix("ib") {
+                    rest.parse::<i64>().ok().unwrap_or_else(|| levels.first().copied().unwrap_or(0))
                 } else {
                     levels.first().copied().unwrap_or(0)
                 };
@@ -792,7 +792,7 @@ pub fn fit_gsem(
             .link
             .clone()
             .or_else(|| spec.global_eq_opts.link.clone())
-            .unwrap_or_else(|| match eff_fam {
+            .unwrap_or(match eff_fam {
                 GsemFamily::Gaussian => GsemLink::Identity,
                 GsemFamily::Bernoulli | GsemFamily::Binomial { .. } | GsemFamily::Ordinal | GsemFamily::Multinomial => GsemLink::Logit,
                 _ => GsemLink::Log,
@@ -849,11 +849,9 @@ pub fn fit_gsem(
             let ud_v = path.opts.udepvar.clone().or_else(|| spec.global_eq_opts.udepvar.clone());
             let fl_v = path.opts.failure.clone().or_else(|| spec.global_eq_opts.failure.clone());
             let lt_v = path.opts.ltruncated.clone().or_else(|| spec.global_eq_opts.ltruncated.clone());
-            for ov in [&exp_v, &off_v, &lc_v, &rc_v, &ud_v, &fl_v, &lt_v] {
-                if let Some(name) = ov {
-                    if ds_vars.contains(name) {
-                        needed_vars.insert(name.clone());
-                    }
+            for name in [&exp_v, &off_v, &lc_v, &rc_v, &ud_v, &fl_v, &lt_v].into_iter().flatten() {
+                if ds_vars.contains(name) {
+                    needed_vars.insert(name.clone());
                 }
             }
             // Expand `i.y` for multinomial logit to one equation per non-base outcome!
@@ -921,9 +919,7 @@ pub fn fit_gsem(
                             outcome_levels.first().copied().unwrap_or(0)
                         }
                     });
-                let n_cuts_or_eqs = if matches!(eff_fam, GsemFamily::Ordinal) {
-                    outcome_levels.len().saturating_sub(1)
-                } else if matches!(eff_fam, GsemFamily::Multinomial) {
+                let n_cuts_or_eqs = if matches!(eff_fam, GsemFamily::Ordinal | GsemFamily::Multinomial) {
                     outcome_levels.len().saturating_sub(1)
                 } else {
                     0
@@ -1124,10 +1120,10 @@ pub fn fit_gsem(
     // Build reparameterization theta = T * free + c
     let (t_mat, c_vec, mut free_theta) = build_simple_reparam(&params, &cns_labels, &init_theta);
 
-    let int_pts = spec.intpoints.unwrap_or(7).max(3).min(31);
+    let int_pts = spec.intpoints.unwrap_or(7).clamp(3, 31);
     let (gh_nodes, gh_weights) = gauss_hermite_standard_normal(int_pts);
     // Use 7 mean-variance adaptive points for 1D continuous latent models by default (matches Stata 19 mvaghermite)
-    let int_pts_1d = spec.intpoints.unwrap_or(7).max(3).min(31);
+    let int_pts_1d = spec.intpoints.unwrap_or(7).clamp(3, 31);
     let (gh1_nodes, gh1_weights) = gauss_hermite_standard_normal(int_pts_1d);
 
     // Build per-observation group index
@@ -1520,8 +1516,8 @@ pub fn fit_gsem(
         }
         (u, cur_ll, total_iters, conv)
     } else if n_classes > 1 && spec.startvalues.method == "randomid" {
-        let draws = spec.startvalues.draws.unwrap_or(5).max(5).min(10);
-        let mut rng = spec.startvalues.seed.unwrap_or(15) as u64 ^ 0x9E3779B97F4A7C15;
+        let draws = spec.startvalues.draws.unwrap_or(5).clamp(5, 10);
+        let mut rng = spec.startvalues.seed.unwrap_or(15) ^ 0x9E3779B97F4A7C15;
         let next_u = |s: &mut u64| -> f64 {
             *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (((*s >> 33) as f64) / (u32::MAX as f64)) - 0.5
@@ -3242,9 +3238,7 @@ fn eval_gsem_gaussian_woodbury_ll(
                     continue;
                 }
                 let mut mu = eval_eq_eta(gc, theta, i) + ed.off[i].unwrap_or(0.0);
-                for v in &mut z_row {
-                    *v = 0.0;
-                }
+                z_row.fill(0.0);
                 for lt in &gc.latent_terms {
                     let mult = lt.mult.as_ref().map(|m| m[i]).unwrap_or(1.0);
                     let lam = theta[lt.param_idx] * mult;
@@ -5038,7 +5032,7 @@ pub fn print_gsem_result(fit: &GsemFitResult, opts: &SemModelSpec) {
             let (dlo, dhi) = if opts.eform && !pm.is_cons && !pm.is_aux { (lo.exp(), hi.exp()) } else { (lo, hi) };
             format!("{:>10.7} {:>7.2} {:>6.3} {:>11.7} {:>11.7}", disp_se, z, pv, dlo, dhi)
         };
-        let row_lbl = if pm.is_aux { &pm.col } else { &pm.col };
+        let row_lbl = &pm.col;
         if opts.coeflegend {
             println!("{:>18} | {:>11.7}  _b[{}]", row_lbl, disp_b, pm.name);
         } else {

@@ -7130,10 +7130,8 @@ pub fn fit_glmm_model(
             }
             let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
             let mut b = 1.0_f64;
-            for rw_opt in re_weights_by_eq {
-                if let Some(rw) = rw_opt {
-                    b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
-                }
+            for rw in re_weights_by_eq.iter().flatten() {
+                b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
             }
             pop += a * b;
         }
@@ -7268,10 +7266,8 @@ pub fn fit_glmm_model(
                 .map(|&r| {
                     let a = fe_weights_opt.and_then(|v| v.get(r).and_then(|x| *x)).unwrap_or(1.0);
                     let mut b = 1.0_f64;
-                    for rw_opt in re_weights_by_eq {
-                        if let Some(rw) = rw_opt {
-                            b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
-                        }
+                    for rw in re_weights_by_eq.iter().flatten() {
+                        b *= rw.get(r).and_then(|x| *x).unwrap_or(1.0);
                     }
                     a * b
                 })

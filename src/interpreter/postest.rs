@@ -123,7 +123,7 @@ impl Interpreter {
             return self.exec_sem_margins(rest, quiet);
         }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "gsem")
-            && self.e_results.get("cmd2").is_none()
+            && !self.e_results.contains_key("cmd2")
             && self.last_gsem.is_some()
         {
             return self.exec_gsem_margins(rest, quiet);
@@ -6245,6 +6245,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_estat(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if let Some(crate::dataset::Cell::String(cmd)) = self.e_results.get("cmd").cloned() {
+            if matches!(cmd.as_str(), "pca" | "canon" | "procrustes" | "factor" | "discrim" | "candisc" | "ca" | "camat" | "mca" | "mds" | "mdslong" | "mdsmat") {
+                return crate::interpreter::mv_models::exec_mv_estat(self, rest, quiet);
+            }
+        }
         let is_irt = self.active_irt().is_some();
         if self.exec_cm_estat(rest, quiet)? {
             return Ok(());
@@ -6255,7 +6260,7 @@ impl Interpreter {
         let is_sem = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "sem")
             && self.last_sem.is_some();
         let is_gsem = matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "gsem")
-            && self.e_results.get("cmd2").is_none()
+            && !self.e_results.contains_key("cmd2")
             && self.last_gsem.is_some();
         if let Some(Cell::String(cmd)) = self.e_results.get("estat_cmd") {
             let cmd = cmd.trim().to_string();
@@ -13470,6 +13475,103 @@ impl Interpreter {
         if raw_tokens.is_empty() {
             return Err("testparm requires a varlist".to_string());
         }
+        if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "pca") {
+            let v_sm = self.e_matrices.get("V").cloned()
+                .ok_or_else(|| rc_err(321, "testparm after pca requires vce(normal)"))?;
+            let b_sm = self.e_matrices.get("b").cloned()
+                .ok_or_else(|| rc_err(321, "testparm after pca requires vce(normal)"))?;
+            if let Some(fit) = self.mv_state.last_pca.clone() {
+                let eq_name = options
+                    .split(',')
+                    .flat_map(|part| part.split_whitespace())
+                    .find_map(|tok| {
+                        let low = tok.to_ascii_lowercase();
+                        low.strip_prefix("eq(").or_else(|| low.strip_prefix("equation(")).map(|s| {
+                            s.trim_end_matches(')').to_string()
+                        })
+                    })
+                    .unwrap_or_else(|| "Comp1".to_string());
+                let eq_disp = if eq_name.to_ascii_lowercase().starts_with("comp") {
+                    format!("Comp{}", &eq_name[4..])
+                } else {
+                    eq_name.clone()
+                };
+                let mut names: Vec<String> = Vec::new();
+                for tok in &raw_tokens {
+                    let tl = tok.to_ascii_lowercase();
+                    if tl.contains('*') || tl.contains('?') {
+                        let prefix = tl.trim_end_matches('*').trim_end_matches('?');
+                        for nm in &fit.names {
+                            if nm.to_ascii_lowercase().starts_with(prefix) && !names.contains(nm) {
+                                names.push(nm.clone());
+                            }
+                        }
+                    } else {
+                        for nm in &fit.names {
+                            if nm.eq_ignore_ascii_case(tok) && !names.contains(nm) {
+                                names.push(nm.clone());
+                            }
+                        }
+                    }
+                }
+                if names.is_empty() {
+                    return Err(rc_err(111, "no matching parameters found for testparm"));
+                }
+                let idx_for = |nm: &str| -> Option<usize> {
+                    b_sm.col_names.iter().enumerate().position(|(i, cn)| {
+                        let eq = b_sm.col_eqs.get(i).map(|s| s.as_str()).unwrap_or("");
+                        eq.eq_ignore_ascii_case(&eq_disp) && cn.eq_ignore_ascii_case(nm)
+                    })
+                };
+                let param_idxs: Vec<usize> = names.iter().filter_map(|nm| idx_for(nm)).collect();
+                let nb = b_sm.cols;
+                let b_vec: Vec<f64> = (0..nb).map(|j| b_sm.get(0, j)).collect();
+                let v_mat: Vec<Vec<f64>> = (0..nb)
+                    .map(|i| (0..nb).map(|j| v_sm.get(i, j)).collect())
+                    .collect();
+                let mut r_mat: Vec<Vec<f64>> = Vec::new();
+                if equal_opt && param_idxs.len() >= 2 {
+                    let base = param_idxs[0];
+                    for (k, &pi) in param_idxs.iter().skip(1).enumerate() {
+                        if !quiet {
+                            println!(" ({:>2})    - [{}]{} + [{}]{} = 0", k + 1, eq_disp, names[0], eq_disp, names[k + 1]);
+                        }
+                        let mut row = vec![0.0; nb];
+                        row[base] = -1.0;
+                        row[pi] = 1.0;
+                        r_mat.push(row);
+                    }
+                } else {
+                    for (k, &pi) in param_idxs.iter().enumerate() {
+                        if !quiet {
+                            println!(" ({:>2})    [{}]{} = 0", k + 1, eq_disp, names[k]);
+                        }
+                        let mut row = vec![0.0; nb];
+                        row[pi] = 1.0;
+                        r_mat.push(row);
+                    }
+                }
+                let q = r_mat.len();
+                if q == 0 {
+                    return Err(rc_err(111, "no matching parameters found for testparm"));
+                }
+                let rb = crate::mv::matvec(&r_mat, &b_vec);
+                let rvrt = crate::mv::matmul(&crate::mv::matmul(&r_mat, &v_mat), &crate::mv::transpose(&r_mat));
+                let inv_rvrt = crate::mv::inverse(&rvrt)
+                    .map_err(|_| rc_err(498, "variance matrix of test constraints is singular"))?;
+                let chi2: f64 = rb.iter().zip(&crate::mv::matvec(&inv_rvrt, &rb)).map(|(a, b)| a * b).sum();
+                let p_val = crate::regression::chi2_sf(chi2, q as f64);
+                if !quiet {
+                    println!("                   chi2({:>2}) = {:>9.2}", q, chi2);
+                    println!("                 Prob > chi2 = {:>9.4}", p_val);
+                }
+                self.r_results.clear();
+                self.r_results.insert("chi2".to_string(), Cell::Number(chi2));
+                self.r_results.insert("df".to_string(), Cell::Number(q as f64));
+                self.r_results.insert("p".to_string(), Cell::Number(p_val));
+                return Ok(());
+            }
+        }
         let reg = self.active_regression_or_eclass()?;
         let param_names: Vec<String> = reg
             .param_names()
@@ -16359,6 +16461,11 @@ impl Interpreter {
     }
 
     pub(super) fn exec_predict(&mut self, rest: &str) -> Result<(), String> {
+        if let Some(crate::dataset::Cell::String(cmd)) = self.e_results.get("cmd").cloned() {
+            if let Some(res) = crate::interpreter::mv_models::exec_predict_mv(self, &cmd, rest) {
+                return res;
+            }
+        }
         if self.active_me().is_some() {
             return self.exec_predict_me(rest);
         }
@@ -16382,7 +16489,7 @@ impl Interpreter {
             return self.exec_sem_predict(rest);
         }
         if matches!(self.e_results.get("cmd"), Some(Cell::String(c)) if c == "gsem")
-            && self.e_results.get("cmd2").is_none()
+            && !self.e_results.contains_key("cmd2")
             && self.last_gsem.is_some()
         {
             return self.exec_gsem_predict(rest);
@@ -16500,7 +16607,10 @@ impl Interpreter {
             let pred_prog = pred_prog.trim().to_string();
             // Built-in estimators set e(predict) to Stata's standard ado name (e.g. areg_p, regres_p)
             // for metadata parity; fall through to Dodo's built-in predictor unless a user program exists.
-            let is_builtin_p = matches!(pred_prog.as_str(), "areg_p" | "regres_p" | "regress_p");
+            let is_builtin_p = matches!(
+                pred_prog.as_str(),
+                "areg_p" | "regres_p" | "regress_p" | "factor_p" | "pcapredict" | "ca_p" | "capredict" | "mcapredict" | "mdspredict" | "discrim_predict" | "manova_p"
+            );
             if !pred_prog.is_empty() && (!is_builtin_p || self.programs.contains_key(&pred_prog)) {
                 let cmd = format!("{pred_prog} {rest}");
                 self.exec_command_line(&cmd, self.options.quiet)?;
@@ -16509,7 +16619,7 @@ impl Interpreter {
         }
         if let Some(Cell::String(cmd)) = self.e_results.get("cmd") {
             if cmd == "factor" {
-                return self.exec_predict_factor(rest);
+                return crate::interpreter::mv_factor::exec_predict_factor_cmd(self, rest);
             }
             if cmd == "mlexp" {
                 return self.exec_predict_mlexp(rest);
@@ -19254,32 +19364,11 @@ impl Interpreter {
                             return Err(rc_err(301, "last estimates not found"));
                         }
                     } else if let Some(reg) = self.stored_estimates.get(name) {
-                        let snap = self.stored_eclass.get(name).cloned().unwrap_or_else(|| StoredEclass {
-                            e_results: reg.to_e_results(),
-                            e_matrices: HashMap::new(),
-                            b_coefs: Some(reg.coef_map()),
-                            se_coefs: Some(reg.se_map()),
-                            regression: Some(reg.clone()),
-                            e_sample: Some(reg.sample_mask.clone()),
-                            bayes: None,
-                            lasso: None,
-                            arima: None,
-                            capm: None,
-                            arch: None,
-                            irt: None,
-                            fmm: None,
-                            sem: None,
-                            gsem: None,
-                            choice_model: None,
-                            dsge: None,
-                            erm: None,
-                            me: None,
-                            mi_est_cache: None,
-                            xt_state: XtEstState::default(),
-                            meta_reg: None,
-                            meta_me: None,
-                            meta_mv: None,
-                        });
+                        let snap = self
+                            .stored_eclass
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| StoredEclass::from_regression(reg));
                         out_names.push(name.clone());
                         regs.push((name.clone(), name.clone(), reg.clone(), snap));
                     } else {
@@ -19865,6 +19954,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -19910,6 +20000,7 @@ impl Interpreter {
                         self.last_meta_reg = None;
                         self.last_meta_me = None;
                         self.last_meta_mv = None;
+                        self.spatial.last_model = None;
                         self.e_results.clear();
                         self.e_matrices.clear();
                         self.b_coefs = None;
@@ -19941,6 +20032,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                 } else {
                     self.last_regression = None;
                     self.last_me = None;
@@ -19950,6 +20042,7 @@ impl Interpreter {
                     self.last_meta_reg = None;
                     self.last_meta_me = None;
                     self.last_meta_mv = None;
+                    self.spatial.last_model = None;
                     self.e_results.clear();
                     self.e_matrices.clear();
                     self.b_coefs = None;
@@ -20206,32 +20299,9 @@ impl Interpreter {
                         Some(saved.clone())
                     } else {
                         self.stored_eclass.get(&name).cloned().or_else(|| {
-                            self.stored_estimates.get(&name).map(|reg| StoredEclass {
-                                e_results: reg.to_e_results(),
-                                e_matrices: HashMap::new(),
-                                b_coefs: Some(reg.coef_map()),
-                                se_coefs: Some(reg.se_map()),
-                                regression: Some(reg.clone()),
-                                e_sample: Some(reg.sample_mask.clone()),
-                                bayes: None,
-                                lasso: None,
-                                arima: None,
-                                capm: None,
-                                arch: None,
-                                irt: None,
-                                fmm: None,
-                                sem: None,
-                                gsem: None,
-                                choice_model: None,
-                                dsge: None,
-                                erm: None,
-                                me: None,
-                                mi_est_cache: None,
-                                xt_state: XtEstState::default(),
-                                meta_reg: None,
-                                meta_me: None,
-                                meta_mv: None,
-                            })
+                            self.stored_estimates
+                                .get(&name)
+                                .map(StoredEclass::from_regression)
                         })
                     };
                     let Some(snap) = snap_opt else {
@@ -20475,6 +20545,7 @@ impl Interpreter {
         Ok(())
     }
 
+    #[inline(never)]
     fn snapshot_eclass(&self) -> StoredEclass {
         let mut e_results = self.e_results.clone();
         let mut e_matrices = self.e_matrices.clone();
@@ -20519,7 +20590,7 @@ impl Interpreter {
                 );
             }
         }
-        StoredEclass {
+        StoredEclass::new(StoredEclassData {
             e_results,
             e_matrices,
             b_coefs: self.b_coefs.clone(),
@@ -20551,7 +20622,7 @@ impl Interpreter {
             gsem: if matches!(
                 self.e_results.get("cmd"),
                 Some(Cell::String(s)) if s == "gsem"
-            ) && self.e_results.get("cmd2").is_none()
+            ) && !self.e_results.contains_key("cmd2")
             {
                 self.last_gsem.clone()
             } else {
@@ -20591,10 +20662,21 @@ impl Interpreter {
             } else {
                 None
             },
-        }
+            mv_state: self.mv_state.clone(),
+            spatial_model: if matches!(
+                self.e_results.get("cmd"),
+                Some(Cell::String(s)) if s == "spregress" || s == "spivregress"
+            ) {
+                self.spatial.last_model.clone()
+            } else {
+                None
+            },
+        })
     }
 
+    #[inline(never)]
     pub(super) fn restore_eclass(&mut self, snap: StoredEclass) {
+        let snap = snap.0;
         self.e_results = snap.e_results;
         self.e_matrices = snap.e_matrices;
         self.b_coefs = snap.b_coefs;
@@ -20619,6 +20701,8 @@ impl Interpreter {
         self.last_meta_reg = snap.meta_reg;
         self.last_meta_me = snap.meta_me;
         self.last_meta_mv = snap.meta_mv;
+        self.mv_state = snap.mv_state;
+        self.spatial.last_model = snap.spatial_model;
     }
 }
 
@@ -20650,6 +20734,8 @@ struct SterEntry {
     meta_me: Option<toml::Value>,
     #[serde(default)]
     meta_mv: Option<toml::Value>,
+    #[serde(default)]
+    mv_state: Option<toml::Value>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20715,6 +20801,14 @@ impl SterEntry {
             .map(toml::Value::try_from)
             .transpose()
             .map_err(|e| format!("estimates save (regression): {e}"))?;
+        let mv_state = if snap.mv_state.is_empty() {
+            None
+        } else {
+            Some(
+                toml::Value::try_from(&snap.mv_state)
+                    .map_err(|e| format!("estimates save (mv_state): {e}"))?,
+            )
+        };
         Ok(Self {
             scalars,
             strings,
@@ -20726,6 +20820,7 @@ impl SterEntry {
             meta_reg: snap.meta_reg.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             meta_me: snap.meta_me.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
             meta_mv: snap.meta_mv.as_ref().and_then(|m| toml::Value::try_from(m).ok()),
+            mv_state,
         })
     }
 
@@ -20862,7 +20957,7 @@ impl SterEntry {
         let e_sample = e_sample
             .or_else(|| meta_me.as_ref().map(|m| m.sample_mask.clone()))
             .or_else(|| meta_mv.as_ref().map(|m| m.sample_mask.clone()));
-        StoredEclass {
+        StoredEclass::new(StoredEclassData {
             e_results,
             e_matrices,
             b_coefs,
@@ -20887,7 +20982,13 @@ impl SterEntry {
             meta_reg,
             meta_me,
             meta_mv,
-        }
+            mv_state: self
+                .mv_state
+                .as_ref()
+                .and_then(|v| v.clone().try_into().ok())
+                .unwrap_or_default(),
+            spatial_model: None,
+        })
     }
 }
 
@@ -25656,7 +25757,7 @@ mod xt_ster_tests {
             base_outcome: None,
             extra_e: HashMap::new(),
         };
-        let snap = StoredEclass {
+        let snap = StoredEclass::new(StoredEclassData {
             e_results: [("cmd".to_string(), Cell::String("xtreg".to_string()))].into_iter().collect(),
             e_matrices: HashMap::new(),
             b_coefs: None,
@@ -25670,6 +25771,8 @@ mod xt_ster_tests {
             arch: None,
             irt: None,
             fmm: None,
+            sem: None,
+            gsem: None,
             choice_model: None,
             dsge: None,
             erm: None,
@@ -25679,15 +25782,15 @@ mod xt_ster_tests {
             meta_reg: None,
             meta_me: None,
             meta_mv: None,
-            sem: None,
-            gsem: None,
-        };
+            mv_state: crate::interpreter::mv_cmds::MvState::default(),
+            spatial_model: None,
+        });
         let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
         let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");
         let ster_parsed: SterEntry = toml::from_str(&ster_toml).expect("parse SterEntry");
         let snap2 = ster_parsed.to_snapshot();
         assert_eq!(snap2.e_sample, Some(vec![true, false, true]));
-        let reg2 = snap2.regression.expect("FittedRegression restored from SterEntry");
+        let reg2 = snap2.0.regression.expect("FittedRegression restored from SterEntry");
         assert_eq!(reg2.depvar_name, "y");
         assert_eq!(reg2.coefs, vec![1.5, -0.5]);
         assert_eq!(reg2.df_a, Some(3));
@@ -25696,6 +25799,86 @@ mod xt_ster_tests {
             reg2.extra_e.get("cmd").and_then(|c| if let Cell::String(s) = c { Some(s.as_str()) } else { None }),
             Some("xtreg")
         );
+    }
+
+    #[test]
+    fn ster_entry_roundtrips_mv_state() {
+        let mut mv_state = crate::interpreter::mv_cmds::MvState::default();
+        mv_state.cluster.order = vec!["c1".to_string()];
+        mv_state.cluster.last = Some("c1".to_string());
+        mv_state.cluster.analyses.insert(
+            "c1".to_string(),
+            crate::interpreter::mv_cluster::ClusterAnalysis {
+                name: "c1".to_string(),
+                method: "ward".to_string(),
+                measure: "L2".to_string(),
+                similarity: false,
+                n: 3,
+                obs_indices: vec![0, 1, 2],
+                assign: vec![1, 1, 2],
+                k: 2,
+                merges: vec![(0, 1, 0.5, 2), (2, 3, 1.5, 3)],
+                tree_height: vec![0.5, 1.5],
+                varlist: vec!["x".to_string()],
+                data_rows: vec![vec![1.0], vec![1.5], vec![3.0]],
+                dist: vec![vec![0.0, 0.5, 2.0], vec![0.5, 0.0, 1.5], vec![2.0, 1.5, 0.0]],
+                labelvar: None,
+                notes: vec!["note1".to_string()],
+                sse: 0.125,
+                custom_type: Some("hierarchical".to_string()),
+                tags: std::collections::BTreeMap::new(),
+                gen_vars: Vec::new(),
+            },
+        );
+        let snap = StoredEclass::new(StoredEclassData {
+            e_results: HashMap::new(),
+            e_matrices: HashMap::new(),
+            b_coefs: None,
+            se_coefs: None,
+            regression: None,
+            e_sample: None,
+            bayes: None,
+            lasso: None,
+            arima: None,
+            capm: None,
+            arch: None,
+            irt: None,
+            fmm: None,
+            sem: None,
+            gsem: None,
+            choice_model: None,
+            dsge: None,
+            erm: None,
+            me: None,
+            mi_est_cache: None,
+            xt_state: XtEstState::default(),
+            meta_reg: None,
+            meta_me: None,
+            meta_mv: None,
+            mv_state,
+            spatial_model: None,
+        });
+        let ster = SterEntry::from_snapshot(&snap).expect("from_snapshot");
+        let ster_toml = toml::to_string(&ster).expect("serialize SterEntry");
+        let ster_parsed: SterEntry = toml::from_str(&ster_toml).expect("parse SterEntry");
+        let snap2 = ster_parsed.to_snapshot();
+        let ana = snap2.mv_state.cluster.analyses.get("c1").expect("cluster c1 restored");
+        assert_eq!(ana.method, "ward");
+        assert_eq!(ana.notes, vec!["note1".to_string()]);
+        assert_eq!(ana.merges.len(), 2);
+
+        // Verify Vec<Option<usize>> with None elements (e.g. ManovaFit::term_error_idx,
+        // DiscrimFit::class_resub/class_loo) survives TOML SterEntry round-trip.
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct OptVecHolder {
+            #[serde(with = "super::mv_cmds::opt_usize_vec_serde")]
+            items: Vec<Option<usize>>,
+        }
+        let h = OptVecHolder { items: vec![None, Some(0), Some(3), None] };
+        let tv = toml::Value::try_from(&h).expect("OptVecHolder -> toml::Value");
+        let ts = toml::to_string(&tv).expect("toml::to_string");
+        let parsed: OptVecHolder = toml::from_str(&ts).expect("toml::from_str");
+        assert_eq!(parsed, h);
     }
 }
 
