@@ -903,6 +903,10 @@ fn sp_fmt_num(v: f64) -> String {
 
 fn sp_qualifiers(rest: &str) -> Result<(String, Qualifiers), String> {
     let (main, quals) = parser::split_qualifiers(rest)?;
+    match parser::split_weight_clause(&main) {
+        Ok((_, Some(_))) | Err(_) => return Err(rc_err(101, "weights not allowed")),
+        Ok((_, None)) => {}
+    }
     Ok((main, quals))
 }
 
@@ -951,10 +955,13 @@ fn read_shp_polygons(path: &Path) -> Result<Vec<ShpPolygon>, String> {
     let mut off = 100usize;
     while off + 8 <= data.len() {
         let _rec_num = shp_read_i32_be(&data[off..off + 4]);
-        let content_words = shp_read_i32_be(&data[off + 4..off + 8]) as usize;
-        let content_len = content_words.saturating_mul(2);
+        let content_words_raw = shp_read_i32_be(&data[off + 4..off + 8]);
+        if content_words_raw < 2 {
+            break;
+        }
+        let content_len = (content_words_raw as usize).saturating_mul(2);
         off += 8;
-        if off + content_len > data.len() || content_len < 4 {
+        if content_len > data.len().saturating_sub(off) {
             break;
         }
         let c = &data[off..off + content_len];
@@ -1051,7 +1058,9 @@ struct DbfField {
     dec: usize,
 }
 
-fn read_dbf(path: &Path) -> Result<(Vec<DbfField>, Vec<Vec<Cell>>), String> {
+type DbfRows = Vec<Option<Vec<Cell>>>;
+
+fn read_dbf(path: &Path) -> Result<(Vec<DbfField>, DbfRows), String> {
     let data = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if data.len() < 32 {
         return Err(format!("{}: invalid DBF file", path.display()));
@@ -1087,6 +1096,7 @@ fn read_dbf(path: &Path) -> Result<(Vec<DbfField>, Vec<Vec<Cell>>), String> {
         let rec = &data[rec_pos..rec_pos + record_len];
         rec_pos += record_len;
         if rec.first().copied() == Some(b'*') {
+            rows.push(None);
             continue;
         }
         let mut row = Vec::with_capacity(fields.len());
@@ -1129,7 +1139,7 @@ fn read_dbf(path: &Path) -> Result<(Vec<DbfField>, Vec<Vec<Cell>>), String> {
             row.push(cell);
             fpos += f.len;
         }
-        rows.push(row);
+        rows.push(Some(row));
     }
     Ok((fields, rows))
 }
@@ -1184,11 +1194,19 @@ impl Interpreter {
         }
 
         let polys = read_shp_polygons(&shp_path)?;
-        let (fields, dbf_rows) = read_dbf(&dbf_path)?;
-        let n = polys.len();
-        if dbf_rows.len() < n {
-            return Err(rc_err(198, format!("shapefile has {n} shapes but DBF has {} records", dbf_rows.len())));
+        let (fields, dbf_rows_opt) = read_dbf(&dbf_path)?;
+        if dbf_rows_opt.len() < polys.len() {
+            return Err(rc_err(198, format!("shapefile has {} shapes but DBF has {} records", polys.len(), dbf_rows_opt.len())));
         }
+        let mut kept_polys: Vec<ShpPolygon> = Vec::with_capacity(polys.len());
+        let mut dbf_rows: Vec<Vec<Cell>> = Vec::with_capacity(polys.len());
+        for (poly, opt_row) in polys.into_iter().zip(dbf_rows_opt) {
+            if let Some(row) = opt_row {
+                kept_polys.push(poly);
+                dbf_rows.push(row);
+            }
+        }
+        let n = kept_polys.len();
         if !quiet {
             println!("  (importing .shp file)");
             println!("  (importing .dbf file)");
@@ -1217,8 +1235,8 @@ impl Interpreter {
             Ok(())
         };
         let ids_vals: Vec<Cell> = (0..n).map(|i| Cell::Number((i + 1) as f64)).collect();
-        add_var("_ID", VariableType::Int, "%12.0g", "Spatial-unit ID", ids_vals)?;
-        let centroids: Vec<(f64, f64)> = polys.iter().map(polygon_centroid).collect();
+        add_var("_ID", VariableType::Long, "%12.0g", "Spatial-unit ID", ids_vals)?;
+        let centroids: Vec<(f64, f64)> = kept_polys.iter().map(polygon_centroid).collect();
         add_var(
             "_CX",
             VariableType::Double,
@@ -1287,14 +1305,14 @@ impl Interpreter {
 
         // Build translated shapefile dataset.
         let mut shp_vars = vec![
-            VariableMeta { name: "_ID".to_string(), storage_type: VariableType::Int, format: "%12.0g".to_string(), label: String::new(), value_label: String::new() },
+            VariableMeta { name: "_ID".to_string(), storage_type: VariableType::Long, format: "%12.0g".to_string(), label: String::new(), value_label: String::new() },
             VariableMeta { name: "_X".to_string(), storage_type: VariableType::Double, format: "%10.0g".to_string(), label: String::new(), value_label: String::new() },
             VariableMeta { name: "_Y".to_string(), storage_type: VariableType::Double, format: "%10.0g".to_string(), label: String::new(), value_label: String::new() },
             VariableMeta { name: "rec_header".to_string(), storage_type: VariableType::LongString, format: "%9s".to_string(), label: String::new(), value_label: String::new() },
             VariableMeta { name: "shape_order".to_string(), storage_type: VariableType::Long, format: "%12.0g".to_string(), label: String::new(), value_label: String::new() },
         ];
         let mut shp_rows: Vec<Vec<Cell>> = Vec::new();
-        for (pi, poly) in polys.iter().enumerate() {
+        for (pi, poly) in kept_polys.iter().enumerate() {
             let id = (pi + 1) as f64;
             let mut order = 1i64;
             let mut parts: Vec<&Vec<(f64, f64)>> = poly.parts.iter().collect();
@@ -1869,11 +1887,30 @@ impl Interpreter {
         let sub = sub.to_ascii_lowercase();
         match sub.as_str() {
             "create" => self.spmatrix_create(arg, quiet),
-            "dir" | "list" => self.spmatrix_dir(quiet),
-            "clear" => { self.spatial.mats.clear(); self.spatial.order.clear(); Ok(()) }
+            "dir" | "list" => {
+                if !arg.trim().is_empty() {
+                    return Err(rc_err(198, format!("invalid syntax: {}", arg.trim())));
+                }
+                self.spmatrix_dir(quiet)
+            }
+            "clear" => {
+                if !arg.trim().is_empty() {
+                    return Err(rc_err(198, format!("invalid syntax: {}", arg.trim())));
+                }
+                self.spatial.mats.clear();
+                self.spatial.order.clear();
+                Ok(())
+            }
             "drop" => {
-                let name = arg.trim().to_string();
-                if name.is_empty() { return Err(rc_err(198, "spmatrix drop requires a matrix name")); }
+                let (main, opts) = split_comma(arg);
+                if !opts.trim().is_empty() {
+                    return Err(rc_err(198, format!("option {} not allowed", opts.trim())));
+                }
+                let parts = split_names(main.trim());
+                if parts.len() != 1 {
+                    return Err(rc_err(198, "spmatrix drop requires a single matrix name"));
+                }
+                let name = parts[0].clone();
                 if self.spatial.mats.remove(&name).is_none() {
                     return Err(rc_err(111, format!("weighting matrix {name} not found")));
                 }
@@ -1881,14 +1918,29 @@ impl Interpreter {
                 Ok(())
             }
             "copy" => {
-                let parts = split_names(arg.trim());
+                let (main, opts) = split_comma(arg);
+                let mut replace = false;
+                for opt in split_option_tokens(opts) {
+                    if opt.trim().is_empty() {
+                        continue;
+                    }
+                    if opt.eq_ignore_ascii_case("replace") {
+                        replace = true;
+                    } else {
+                        return Err(rc_err(198, format!("option {opt} not allowed")));
+                    }
+                }
+                let parts = split_names(main.trim());
                 if parts.len() != 2 { return Err(rc_err(198, "spmatrix copy requires two names")); }
                 let src = self.spatial.mats.get(&parts[0]).cloned().ok_or_else(|| rc_err(111, format!("weighting matrix {} not found", parts[0])))?;
-                if self.spatial.mats.contains_key(&parts[1]) { return Err(rc_err(110, format!("weighting matrix {} already exists", parts[1]))); }
+                let exists = self.spatial.mats.contains_key(&parts[1]);
+                if exists && !replace { return Err(rc_err(110, format!("weighting matrix {} already exists", parts[1]))); }
                 let mut m = src;
                 m.name = parts[1].clone();
                 self.spatial.mats.insert(parts[1].clone(), m);
-                self.spatial.order.push(parts[1].clone());
+                if !exists {
+                    self.spatial.order.push(parts[1].clone());
+                }
                 Ok(())
             }
             "normalize" => self.spmatrix_normalize(arg, quiet),
@@ -2214,8 +2266,15 @@ impl Interpreter {
         } else {
             (trimmed, None)
         };
-        let name = name_part.split_whitespace().next().unwrap_or("").to_string();
-        if name.is_empty() { return Err(rc_err(198, "spmatrix note requires a matrix name")); }
+        let (name_main, name_opts) = split_comma(name_part);
+        if !name_opts.trim().is_empty() {
+            return Err(rc_err(198, format!("option {} not allowed", name_opts.trim())));
+        }
+        let parts = split_names(name_main.trim());
+        if parts.len() != 1 {
+            return Err(rc_err(198, "spmatrix note requires a single matrix name"));
+        }
+        let name = parts[0].clone();
         let m = self.spatial.mats.get_mut(&name).ok_or_else(|| rc_err(111, format!("weighting matrix {name} not found")))?;
         if let Some(t) = text_part {
             m.note = t.to_string();
@@ -3227,14 +3286,32 @@ fn sp_parse_est_opts(opts: &str) -> Result<SpEstOpts, String> {
         if low == "sarpanel" { o.sarpanel = true; continue; }
         if low == "robust" || low == "r" { o.robust = true; continue; }
         if let Some(inner) = parse_paren_option(&tok, &["dvarlag", "dv"]) {
-            let nm = inner.trim().split(':').next().unwrap_or("").trim().to_string();
-            if nm.is_empty() { return Err(rc_err(198, "dvarlag() requires a matrix name")); }
+            if inner.contains(':') {
+                return Err(rc_err(198, "dvarlag() does not allow ':'"));
+            }
+            let parts = split_names(inner.trim());
+            if parts.len() != 1 {
+                return Err(rc_err(198, "dvarlag() requires a single matrix name"));
+            }
+            let nm = parts[0].clone();
+            if o.dvarlag.iter().any(|x| x == &nm) {
+                return Err(rc_err(198, format!("duplicate dvarlag({nm}) not allowed")));
+            }
             o.dvarlag.push(nm);
             continue;
         }
         if let Some(inner) = parse_paren_option(&tok, &["errorlag", "el"]) {
-            let nm = inner.trim().split(':').next().unwrap_or("").trim().to_string();
-            if nm.is_empty() { return Err(rc_err(198, "errorlag() requires a matrix name")); }
+            if inner.contains(':') {
+                return Err(rc_err(198, "errorlag() does not allow ':'"));
+            }
+            let parts = split_names(inner.trim());
+            if parts.len() != 1 {
+                return Err(rc_err(198, "errorlag() requires a single matrix name"));
+            }
+            let nm = parts[0].clone();
+            if o.errorlag.iter().any(|x| x == &nm) {
+                return Err(rc_err(198, format!("duplicate errorlag({nm}) not allowed")));
+            }
             o.errorlag.push(nm);
             continue;
         }
@@ -3293,6 +3370,41 @@ fn sp_valid_num(v: Option<f64>) -> f64 {
     }
 }
 
+fn sp_is_factor_token(tok: &str) -> bool {
+    let t = tok.trim();
+    if t.contains('#') || t.starts_with("i.") || t.starts_with("ib.") || t.starts_with("c.") || t.starts_with("o.") {
+        return true;
+    }
+    t.starts_with("ib") && t.contains('.')
+}
+
+fn sp_expand_varlist_tokens(ds: &Dataset, raw_tokens: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::with_capacity(raw_tokens.len());
+    for raw in raw_tokens {
+        let t = raw.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if sp_is_factor_token(t) {
+            out.push(t.to_string());
+            continue;
+        }
+        if t == "_all" || t.contains('*') || t.contains('?') || t.contains('-') {
+            let cols = parser::expand_varlist_columns(ds, t)?;
+            if cols.is_empty() {
+                return Err(rc_err(111, format!("variable {t} not found")));
+            }
+            for idx in cols {
+                out.push(ds.variables[idx].name.clone());
+            }
+        } else {
+            let idx = ds.column_index(t)?;
+            out.push(ds.variables[idx].name.clone());
+        }
+    }
+    Ok(out)
+}
+
 fn sp_expand_factor_part(ds: &Dataset, part: &str, mask: &[bool]) -> Result<Vec<(String, Vec<f64>)>, String> {
     let p = part.trim();
     if p.is_empty() { return Err(rc_err(198, "empty factor variable")); }
@@ -3317,9 +3429,10 @@ fn sp_expand_factor_part(ds: &Dataset, part: &str, mask: &[bool]) -> Result<Vec<
     }
     if let Some(rest) = var.strip_prefix("o.") { var = rest.to_string(); }
     let col = ds.column_index(&var)?;
+    let canon = ds.variables[col].name.clone();
     let vals: Vec<f64> = ds.rows.iter().map(|r| sp_valid_num(r[col].as_number())).collect();
     if !is_factor {
-        return Ok(vec![(var.clone(), vals)]);
+        return Ok(vec![(canon, vals)]);
     }
     let mut levels: Vec<f64> = Vec::new();
     for (r, &keep) in mask.iter().enumerate() {
@@ -3339,7 +3452,7 @@ fn sp_expand_factor_part(ds: &Dataset, part: &str, mask: &[bool]) -> Result<Vec<
         for &v in &vals {
             colv.push(if !v.is_finite() { f64::NAN } else if (v - lv).abs() == 0.0 { 1.0 } else { 0.0 });
         }
-        out.push((format!("{}.{}", sp_fmt_num(lv), var), colv));
+        out.push((format!("{}.{}", sp_fmt_num(lv), canon), colv));
     }
     Ok(out)
 }
@@ -4294,9 +4407,14 @@ impl Interpreter {
             }
         }
         let mut ivlag_full: Vec<SpDesignCol> = Vec::new();
+        let mut seen_ivlag: HashSet<String> = HashSet::new();
         for (mat, vars) in &opts.ivarlag {
             let cols = sp_design_columns(ds, vars, selected, Some(mat), true)?;
-            ivlag_full.extend(cols);
+            for col in cols {
+                if seen_ivlag.insert(col.coef_name.clone()) {
+                    ivlag_full.push(col);
+                }
+            }
         }
         let mut mask = selected.to_vec();
         let ycol = ds.column_index(depvar)?;
@@ -4650,8 +4768,9 @@ impl Interpreter {
         self.e_matrices.insert("V".to_string(), vmat);
         let mut b_map = std::collections::HashMap::new();
         let mut se_map = std::collections::HashMap::new();
+        let mut active_names: HashSet<String> = HashSet::new();
         for i in 0..k {
-            b_map.insert(model.coef_names[i].clone(), model.coefs[i]);
+            let nm = &model.coef_names[i];
             let se_val = if i < model.vcov.len()
                 && i < model.vcov[i].len()
                 && model.vcov[i][i].is_finite()
@@ -4661,7 +4780,15 @@ impl Interpreter {
             } else {
                 model.ses[i]
             };
-            se_map.insert(model.coef_names[i].clone(), se_val);
+            let is_active = se_val.is_finite() && se_val > 0.0;
+            if active_names.contains(nm) && !is_active {
+                continue;
+            }
+            if is_active {
+                active_names.insert(nm.clone());
+            }
+            b_map.insert(nm.clone(), model.coefs[i]);
+            se_map.insert(nm.clone(), se_val);
         }
         self.b_coefs = Some(b_map);
         self.se_coefs = Some(se_map);
@@ -4793,6 +4920,15 @@ impl Interpreter {
             if opts.dvarlag.len() > 1 || opts.errorlag.len() > 1 {
                 return Err(rc_err(198, "spregress, ml allows at most one dvarlag() and one errorlag()"));
             }
+        }
+
+        let dep_col = ds.column_index(&depvar)?;
+        let depvar = ds.variables[dep_col].name.clone();
+        exog_tokens = sp_expand_varlist_tokens(&ds, &exog_tokens)?;
+        endog_tokens = sp_expand_varlist_tokens(&ds, &endog_tokens)?;
+        iv_tokens = sp_expand_varlist_tokens(&ds, &iv_tokens)?;
+        for (_, vars) in &mut opts.ivarlag {
+            *vars = sp_expand_varlist_tokens(&ds, vars)?;
         }
 
         let design = self.sp_build_cross_design(&ds, &selected, &depvar, &exog_tokens, &endog_tokens, &iv_tokens, &opts)?;

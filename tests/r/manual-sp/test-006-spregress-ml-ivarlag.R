@@ -331,3 +331,40 @@ display "HI_WE=" %18.8f _b[W:e.y_hi]
   expect_true(manual_num(res, "HI_WY") > 0.90)
   expect_true(is.finite(manual_num(res, "HI_WE")))
 })
+
+test_that("spregress rejects weights, expands wildcards/ranges, rejects bad/dup lags, and keeps active dup coefs", {
+  code <- '
+use dui_southern.dta, clear
+spset
+spmatrix create contiguity W
+capture spregress dui nondui [aw=vehicles], gs2sls dvarlag(W)
+display "RC_WT=" _rc
+capture spregress dui nondui, gs2sls dvarlag(W: nondui)
+display "RC_DVCOLON=" _rc
+capture spregress dui nondui, gs2sls errorlag(W: nondui)
+display "RC_ELCOLON=" _rc
+capture spregress dui nondui, gs2sls dvarlag(W) dvarlag(W)
+display "RC_DVDUP=" _rc
+capture spregress dui nondui, gs2sls errorlag(W) errorlag(W)
+display "RC_ELDUP=" _rc
+spregress du nondu-vehicles, gs2sls dvarlag(W)
+display "CANON_DEP=" e(depvar)
+display "CANON_WY=" %18.8f _b[W:dui]
+display "CANON_ND=" %18.8f _b[nondui]
+spregress dui nondui nondui, gs2sls dvarlag(W) ivarlag(W: nondui nondui)
+display "DUP_B=" %18.8f _b[nondui]
+display "DUP_SE=" %18.8f _se[nondui]
+'
+  res <- run_manual_example(code, data = c("dui_southern.dta", "dui_southern_shp.dta"))
+  expect_equal(res$status, 0L, info = res$output)
+  expect_equal(manual_tag(res, "RC_WT"), "101")
+  expect_equal(manual_tag(res, "RC_DVCOLON"), "198")
+  expect_equal(manual_tag(res, "RC_ELCOLON"), "198")
+  expect_equal(manual_tag(res, "RC_DVDUP"), "198")
+  expect_equal(manual_tag(res, "RC_ELDUP"), "198")
+  expect_equal(manual_tag(res, "CANON_DEP"), "dui")
+  expect_true(is.finite(manual_num(res, "CANON_WY")))
+  expect_true(is.finite(manual_num(res, "CANON_ND")))
+  expect_true(is.finite(manual_num(res, "DUP_B")) && manual_num(res, "DUP_B") != 0)
+  expect_true(is.finite(manual_num(res, "DUP_SE")) && manual_num(res, "DUP_SE") > 0)
+})

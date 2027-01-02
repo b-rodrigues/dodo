@@ -84,6 +84,8 @@ display "RC_MISS=" _rc
 display "KEEP_N=" _N
 spshape2dta polys, clear replace saving(sub/out)
 use sub/out.dta, clear
+local idtype : type _ID
+display "ID_TYPE=" "`idtype\'"
 spset
 display "SHP_CHAR=" r(sp_shp_dta)
 display "CX1=" %8.4f _CX[1]
@@ -100,12 +102,45 @@ display "VAL1=" %8.4f VAL[1]
   expect_equal(res$status, 0L, info = res$output)
   expect_equal(manual_tag(res, "RC_MISS"), "601")
   expect_equal(manual_tag(res, "KEEP_N"), "2")
+  expect_equal(manual_tag(res, "ID_TYPE"), "long")
   expect_equal(manual_tag(res, "SHP_CHAR"), "out_shp.dta")
   expect_manual_num_approx(res, "CX1", 0.5, tol = 1e-9)
   expect_manual_num_approx(res, "CY1", 0.5, tol = 1e-9)
   expect_equal(manual_tag(res, "CX3_MISS"), "1")
   expect_equal(manual_tag(res, "VAL2_MISS"), "1")
   expect_manual_num_approx(res, "VAL1", 12.5, tol = 1e-9)
+})
+
+test_that("spshape2dta keeps polygon alignment when a DBF record is soft-deleted", {
+  wd <- tempfile("sp-deldbf-")
+  dir.create(wd, recursive = TRUE)
+  on.exit(unlink(wd, recursive = TRUE), add = TRUE)
+  write_test_shapefile(file.path(wd, "delp"))
+  # Mark the first DBF record as deleted (0x2A = '*') right after the 65-byte header.
+  dbf_path <- file.path(wd, "delp.dbf")
+  b <- readBin(dbf_path, what = "raw", n = file.info(dbf_path)$size)
+  b[66] <- as.raw(0x2A)
+  writeBin(b, dbf_path)
+
+  code <- '
+spshape2dta delp, clear replace
+use delp.dta, clear
+display "DEL_N=" _N
+display "DEL_CX1=" %8.4f _CX[1]
+display "DEL_VAL1_MISS=" missing(VAL[1])
+display "DEL_VAL2=" %8.4f VAL[2]
+'
+  res <- rhea::run_dodo(script = {
+    f <- file.path(wd, "input.do")
+    writeLines(code, f)
+    f
+  }, workdir = wd, quiet = FALSE, extra_args = "--allow-gui-noop")
+  expect_equal(res$status, 0L, info = res$output)
+  expect_equal(manual_tag(res, "DEL_N"), "2")
+  # Polygon 2 ([1,2]x[0,1]) has centroid x=1.5 and stays paired with row 2 (VAL=*****).
+  expect_manual_num_approx(res, "DEL_CX1", 1.5, tol = 1e-9)
+  expect_equal(manual_tag(res, "DEL_VAL1_MISS"), "1")
+  expect_manual_num_approx(res, "DEL_VAL2", 3.0, tol = 1e-9)
 })
 
 test_that("spset coordinate defaults, ID validation, and modify shpfile area centroids", {
@@ -297,6 +332,17 @@ capture spmatrix create contiguity Wbad extra
 display "RC_CREATE_EXTRA=" _rc
 capture spmatrix matafromsp M2 ids2 = Wfd extra
 display "RC_MATAFROM_EXTRA=" _rc
+capture spmatrix dir extra
+display "RC_DIR_EXTRA=" _rc
+capture spmatrix clear extra
+display "RC_CLEAR_EXTRA=" _rc
+capture spmatrix note Wfd extra
+display "RC_NOTE_EXTRA=" _rc
+capture spmatrix copy Wfd Wcopy, badopt
+display "RC_COPY_BADOPT=" _rc
+spmatrix copy Wfd Wcopy
+capture spmatrix copy Wfd Wcopy, replace
+display "RC_COPY_REPL=" _rc
 spmatrix spfrommata Wmata = M ids, normalize(none) replace
 spmatrix dir
 display "MAT_NAMES=" r(names)
@@ -310,6 +356,11 @@ display "MAT_NAMES=" r(names)
   expect_manual_num_approx(res, "WFD_MAX", 1 / sqrt(2), tol = 1e-7)
   expect_equal(manual_tag(res, "RC_CREATE_EXTRA"), "198")
   expect_equal(manual_tag(res, "RC_MATAFROM_EXTRA"), "198")
+  expect_equal(manual_tag(res, "RC_DIR_EXTRA"), "198")
+  expect_equal(manual_tag(res, "RC_CLEAR_EXTRA"), "198")
+  expect_equal(manual_tag(res, "RC_NOTE_EXTRA"), "198")
+  expect_equal(manual_tag(res, "RC_COPY_BADOPT"), "198")
+  expect_equal(manual_tag(res, "RC_COPY_REPL"), "0")
   expect_true(grepl("Wimp", manual_tag(res, "MAT_NAMES")))
   expect_true(grepl("Wuse", manual_tag(res, "MAT_NAMES")))
   expect_true(grepl("Wmata", manual_tag(res, "MAT_NAMES")))
