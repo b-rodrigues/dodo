@@ -161,14 +161,32 @@ fn draw_axes(
     }
 }
 
-pub fn render_screeplot(evals: &[f64], title: &str, subtitle: &str, show_mean: bool) -> String {
+pub fn render_screeplot(
+    evals: &[f64],
+    title: &str,
+    subtitle: &str,
+    show_mean: bool,
+    ci_bands: Option<&[(f64, f64)]>,
+) -> String {
     let mut s = svg_open(title, subtitle);
     let n = evals.len();
     if n == 0 {
         s.push_str("</svg>\n");
         return s;
     }
-    let (y_lo, y_hi) = nice_bounds(evals, 0.1, true);
+    let mut y_vals = evals.to_vec();
+    let bands = ci_bands.filter(|b| b.len() == n);
+    if let Some(b) = bands {
+        for &(lo, hi) in b {
+            if lo.is_finite() {
+                y_vals.push(lo);
+            }
+            if hi.is_finite() {
+                y_vals.push(hi);
+            }
+        }
+    }
+    let (y_lo, y_hi) = nice_bounds(&y_vals, 0.1, true);
     let x_lo = 0.5;
     let x_hi = n as f64 + 0.5;
     draw_axes(&mut s, x_lo, x_hi, y_lo, y_hi, "Number", "Eigenvalue", false);
@@ -176,6 +194,42 @@ pub fn render_screeplot(evals: &[f64], title: &str, subtitle: &str, show_mean: b
     let ph = H - MT - MB;
     let tx = |x: f64| ML + (x - x_lo) / (x_hi - x_lo) * pw;
     let ty = |y: f64| MT + ph - (y - y_lo) / (y_hi - y_lo) * ph;
+
+    if let Some(b) = bands {
+        let mut poly = String::new();
+        let mut hi_pts = String::new();
+        let mut lo_pts = String::new();
+        for (i, &(_, hi)) in b.iter().enumerate() {
+            let p = format!("{:.1},{:.1}", tx((i + 1) as f64), ty(hi));
+            if i > 0 {
+                poly.push(' ');
+                hi_pts.push(' ');
+            }
+            poly.push_str(&p);
+            hi_pts.push_str(&p);
+        }
+        for (i, &(lo, _)) in b.iter().enumerate().rev() {
+            let p = format!("{:.1},{:.1}", tx((i + 1) as f64), ty(lo));
+            poly.push(' ');
+            poly.push_str(&p);
+            if !lo_pts.is_empty() {
+                lo_pts.push(' ');
+            }
+            lo_pts.push_str(&p);
+        }
+        let _ = writeln!(
+            s,
+            r##"<polygon fill="#1f5a8a" fill-opacity="0.18" stroke="none" points="{poly}"/>"##
+        );
+        let _ = writeln!(
+            s,
+            r##"<polyline fill="none" stroke="#1f5a8a" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="3,3" points="{hi_pts}"/>"##
+        );
+        let _ = writeln!(
+            s,
+            r##"<polyline fill="none" stroke="#1f5a8a" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="3,3" points="{lo_pts}"/>"##
+        );
+    }
 
     if show_mean {
         let mean_ev: f64 = evals.iter().sum::<f64>() / n as f64;
@@ -560,7 +614,15 @@ mod tests {
 
     #[test]
     fn renders_valid_distinct_svgs() {
-        let scree = render_screeplot(&[3.0, 1.5, 0.7, 0.2], "Scree", "", true);
+        let scree = render_screeplot(&[3.0, 1.5, 0.7, 0.2], "Scree", "", true, None);
+        let scree_ci = render_screeplot(
+            &[3.0, 1.5, 0.7, 0.2],
+            "Scree CI",
+            "",
+            false,
+            Some(&[(2.5, 3.5), (1.2, 1.8), (0.5, 0.9), (0.1, 0.3)]),
+        );
+        assert!(scree_ci.contains("<polygon"));
         let scatter = render_scatter_2d(
             "Scores",
             "",

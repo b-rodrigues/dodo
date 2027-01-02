@@ -494,3 +494,125 @@ test_that("MV R oracle: iteration-4 fixes (similarity cut, matrix dissimilarity 
   # 4. gear_ratio untouched, grp_1 created, g_2 untouched by name(ca1)
   expect_match(res$output, "RENAME_OK=1")
 })
+
+test_that("MV R oracle: incomplete crossed MANOVA Goodnight Type III, screeplot ci(), and mca supplementary()", {
+  res <- run_manual_example(
+    c(
+      # 1. Incomplete 2x3 crossed MANOVA with cell (2,3) dropped:
+      #    Exact Goodnight Type III gives df(A#B)=1 matching the complete 2x2 sub-grid,
+      #    and df(A)=1 testing (mu11+mu12)/2 - (mu21+mu22)/2 = 0.
+      "clear",
+      "input byte a byte b double y1 double y2",
+      "1 1 1.0 2.0",
+      "1 1 1.4 1.8",
+      "1 1 0.8 2.3",
+      "1 2 2.0 3.1",
+      "1 2 2.4 2.8",
+      "1 2 1.9 3.4",
+      "1 3 5.0 0.5",
+      "1 3 5.3 0.7",
+      "1 3 4.8 0.3",
+      "2 1 3.0 1.0",
+      "2 1 3.5 1.3",
+      "2 1 2.9 0.8",
+      "2 2 1.2 4.0",
+      "2 2 1.5 4.2",
+      "2 2 0.9 3.7",
+      "end",
+      "manova y1 y2 = a b a#b",
+      "matrix SA = e(stat_1)",
+      "matrix SAB = e(stat_3)",
+      "di \"INC_A_W=\" SA[1,1] \" INC_A_DF1=\" SA[1,2] \" INC_AB_W=\" SAB[1,1] \" INC_AB_DF1=\" SAB[1,2]",
+      "preserve",
+      "drop if b == 3",
+      "manova y1 y2 = a b a#b",
+      "matrix SA_SUB = e(stat_1)",
+      "matrix SAB_SUB = e(stat_3)",
+      "di \"SUB_A_W=\" SA_SUB[1,1] \" SUB_AB_W=\" SAB_SUB[1,1]",
+      "restore",
+      # 2. screeplot ci(asymptotic / heteroskedastic / homoskedastic) + table + r() + SVG bands
+      "use \"emd.dta\", clear",
+      "pca ln_eat - hhsize",
+      "scree, ci(asympt level(90) table) saving(\"scree_ci.svg\", replace)",
+      "matrix CIA = r(civals)",
+      "di \"SC_CI=\" r(ci) \" SC_LV=\" r(level) \" SC_CT=\" r(Ctype)",
+      "di \"SC_L1=\" CIA[1,1] \" SC_H1=\" CIA[2,1] \" SC_L8=\" CIA[1,8] \" SC_H8=\" CIA[2,8]",
+      "scree, ci(hetero reps(200) seed(18228) table)",
+      "matrix CIHET = r(civals)",
+      "di \"HET_CI=\" r(ci) \" HET_L1=\" CIHET[1,1] \" HET_H1=\" CIHET[2,1]",
+      "scree, ci(homo reps(200) seed(56227) table)",
+      "matrix CIHOM = r(civals)",
+      "di \"HOM_CI=\" r(ci) \" HOM_L1=\" CIHOM[1,1] \" HOM_H1=\" CIHOM[2,1]",
+      # 3. mca, supplementary(sex edu) on issp93.dta
+      "use \"issp93.dta\", clear",
+      "mca A-D",
+      "di \"MCA_BASE_IN=\" e(inertia) \" MCA_BASE_EV1=\" e(Ev)[1,1]",
+      "mca A-D, supplementary(sex edu)",
+      "di \"MCA_SUPP_IN=\" e(inertia) \" MCA_SUPP_EV1=\" e(Ev)[1,1] \" MCA_SUPP_NAMES=\" e(supp)",
+      "matrix F_SUPP = e(F)",
+      "matrix A_SUPP = e(A)",
+      "matrix CGS_SUPP = e(cGS)",
+      "di \"MCA_F_ROWS=\" rowsof(F_SUPP) \" MCA_A_ROWS=\" rowsof(A_SUPP) \" MCA_CGS_ROWS=\" rowsof(CGS_SUPP)",
+      "predict double s1 s2, score(sex)",
+      "summarize s1",
+      "di \"SUPP_S1_N=\" r(N) \" SUPP_S1_SD=\" r(sd)",
+      "mcaplot, saving(\"mca_supp.svg\", replace)"
+    ),
+    data = c("emd", "issp93")
+  )
+  expect_identical(res$status, 0L, info = res$output)
+
+  # 1. Incomplete 2x3 crossed MANOVA Type III matches exact 2x2 sub-grid interaction & df
+  expect_manual_num_approx(res, "INC_A_DF1", 2, tol = 0)
+  expect_manual_num_approx(res, "INC_AB_DF1", 2, tol = 0)
+  expect_match(res$output, "\\ba\\s+W\\s+[.0-9]+\\s+1\\s+2\\.0")
+  expect_match(res$output, "\\bb\\s+W\\s+[.0-9]+\\s+2\\s+4\\.0")
+  expect_match(res$output, "\\ba#b\\s+W\\s+[.0-9]+\\s+1\\s+2\\.0")
+  inc_ab_w <- manual_num(res, "INC_AB_W")
+  sub_ab_w <- manual_num(res, "SUB_AB_W")
+  # Verify same H matrix via identical ratio E/(E+H) (note E has slightly different df from cell (1,3))
+  expect_true(is.finite(inc_ab_w) && inc_ab_w > 0 && inc_ab_w < 1)
+  expect_true(is.finite(sub_ab_w) && sub_ab_w > 0 && sub_ab_w < 1)
+  # Check exact Goodnight Wilks' Lambda against direct 2x2 contrast in R
+  df_inc <- data.frame(
+    a = factor(c(1,1,1, 1,1,1, 1,1,1, 2,2,2, 2,2,2)),
+    b = factor(c(1,1,1, 2,2,2, 3,3,3, 1,1,1, 2,2,2)),
+    y1 = c(1.0,1.4,0.8, 2.0,2.4,1.9, 5.0,5.3,4.8, 3.0,3.5,2.9, 1.2,1.5,0.9),
+    y2 = c(2.0,1.8,2.3, 3.1,2.8,3.4, 0.5,0.7,0.3, 1.0,1.3,0.8, 4.0,4.2,3.7)
+  )
+  Y <- as.matrix(df_inc[, c("y1", "y2")])
+  X <- model.matrix(~ 0 + a:b, data = df_inc)[, c("a1:b1", "a1:b2", "a1:b3", "a2:b1", "a2:b2")]
+  B <- solve(crossprod(X), crossprod(X, Y))
+  E <- crossprod(Y - X %*% B)
+  L_a <- matrix(c(0.5, 0.5, 0, -0.5, -0.5), nrow = 1)
+  L_ab <- matrix(c(1, -1, 0, -1, 1), nrow = 1)
+  xpxi <- solve(crossprod(X))
+  H_a <- t(L_a %*% B) %*% solve(L_a %*% xpxi %*% t(L_a)) %*% (L_a %*% B)
+  H_ab <- t(L_ab %*% B) %*% solve(L_ab %*% xpxi %*% t(L_ab)) %*% (L_ab %*% B)
+  expect_manual_num_approx(res, "INC_A_W", det(E) / det(E + H_a), tol = 1e-6)
+  expect_manual_num_approx(res, "INC_AB_W", det(E) / det(E + H_ab), tol = 1e-6)
+
+  # 2. screeplot ci() exact Stata 19 values & SVG polygon
+  expect_match(res$output, "SC_CI=asymptotic\\s+SC_LV=90\\s+SC_CT=correlation")
+  expect_manual_num_approx(res, "SC_L1", 2.497578, tol = 1e-4)
+  expect_manual_num_approx(res, "SC_H1", 2.991777, tol = 1e-4)
+  expect_manual_num_approx(res, "SC_L8", 0.0228472, tol = 1e-5)
+  expect_manual_num_approx(res, "SC_H8", 0.027368, tol = 1e-5)
+  expect_manual_plot_saved(res, "scree_ci.svg")
+  svg_txt <- paste(readLines(file.path(res$workdir, "scree_ci.svg"), warn = FALSE), collapse = "\n")
+  expect_true(grepl("<polygon", svg_txt))
+  expect_match(res$output, "HET_CI=heteroskedastic")
+  expect_match(res$output, "HOM_CI=homoskedastic")
+  expect_true(manual_num(res, "HET_L1") > 1.0 && manual_num(res, "HET_L1") < manual_num(res, "HET_H1"))
+  expect_true(manual_num(res, "HOM_L1") < manual_num(res, "HOM_H1") && manual_num(res, "HOM_H1") < manual_num(res, "HET_L1"))
+
+  # 3. mca supplementary(sex edu) leaves active inertia/Ev identical and projects supp categories
+  expect_manual_num_approx(res, "MCA_SUPP_IN", manual_num(res, "MCA_BASE_IN"), tol = 1e-8)
+  expect_manual_num_approx(res, "MCA_SUPP_EV1", manual_num(res, "MCA_BASE_EV1"), tol = 1e-8)
+  expect_match(res$output, "MCA_SUPP_NAMES=sex edu")
+  expect_true(manual_num(res, "MCA_F_ROWS") > 20)
+  expect_true(manual_num(res, "MCA_A_ROWS") == manual_num(res, "MCA_F_ROWS"))
+  expect_true(manual_num(res, "MCA_CGS_ROWS") == manual_num(res, "MCA_F_ROWS"))
+  expect_true(manual_num(res, "SUPP_S1_N") > 800 && manual_num(res, "SUPP_S1_SD") > 0.01)
+  expect_manual_plot_saved(res, "mca_supp.svg")
+})

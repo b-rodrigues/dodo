@@ -1631,6 +1631,8 @@ pub(super) struct ManovaFit {
     pub term_cols: Vec<Vec<usize>>,
     #[serde(default)]
     pub term_eff_cols: Vec<Vec<usize>>,
+    #[serde(default)]
+    pub term_type3_l: Vec<Mat>,
     #[serde(with = "super::mv_cmds::opt_usize_vec_serde")]
     pub term_error_idx: Vec<Option<usize>>,
     pub b: Mat,
@@ -2161,6 +2163,134 @@ fn cartesian_factor_blocks(
     (cols, lbls)
 }
 
+fn manova_term_factors(name: &str) -> std::collections::BTreeSet<String> {
+    name.split(['|', '#'])
+        .map(|s| {
+            let st = s.trim();
+            st.strip_prefix("i.")
+                .or_else(|| st.strip_prefix("I."))
+                .or_else(|| st.strip_prefix("c."))
+                .or_else(|| st.strip_prefix("C."))
+                .unwrap_or(st)
+                .to_ascii_lowercase()
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Orthonormal basis for `{ L in r_basis : L[zero_cols] = 0 }`.
+fn rowspace_null_on_cols(r_basis: &Mat, zero_cols: &[usize]) -> Mat {
+    let r = r_basis.len();
+    if r == 0 {
+        return Vec::new();
+    }
+    if zero_cols.is_empty() {
+        return r_basis.clone();
+    }
+    let mut g = zeros(r, r);
+    for a in 0..r {
+        for b in a..r {
+            let mut s = 0.0;
+            for &j in zero_cols {
+                s += r_basis[a][j] * r_basis[b][j];
+            }
+            g[a][b] = s;
+            g[b][a] = s;
+        }
+    }
+    let (evals, evecs) = eigen_symmetric(&g);
+    let max_ev = evals.iter().copied().fold(0.0_f64, f64::max).max(1.0);
+    let tol = 1e-10 * max_ev;
+    let mut u_rows = Vec::new();
+    for k in 0..r {
+        if evals[k] <= tol {
+            u_rows.push((0..r).map(|i| evecs[i][k]).collect());
+        }
+    }
+    if u_rows.is_empty() {
+        Vec::new()
+    } else {
+        matmul(&u_rows, r_basis)
+    }
+}
+
+/// Exact Goodnight (1980) / SAS Type III estimable contrast matrix `L_t` for `term_idx`,
+/// built from the orthonormal row basis `r_basis` of the overparameterized design `X_over`.
+fn goodnight_type3_contrast(
+    r_basis: &Mat,
+    term_over_col_idx: &[Vec<usize>],
+    term_names: &[String],
+    term_idx: usize,
+) -> Mat {
+    let p_over = r_basis.first().map_or(0, Vec::len);
+    if p_over == 0 {
+        return Vec::new();
+    }
+    let f_t = manova_term_factors(&term_names[term_idx]);
+    let mut in_t = vec![false; p_over];
+    for &j in &term_over_col_idx[term_idx] {
+        if j < p_over {
+            in_t[j] = true;
+        }
+    }
+    let mut in_gt = vec![false; p_over];
+    for (tj, cols) in term_over_col_idx.iter().enumerate() {
+        if tj == term_idx {
+            continue;
+        }
+        let f_j = manova_term_factors(&term_names[tj]);
+        if !f_t.is_empty() && f_t.is_subset(&f_j) && f_t.len() < f_j.len() {
+            for &j in cols {
+                if j < p_over {
+                    in_gt[j] = true;
+                }
+            }
+        }
+    }
+    let i_0: Vec<usize> = (0..p_over).filter(|&j| !in_t[j] && !in_gt[j]).collect();
+    let k1 = rowspace_null_on_cols(r_basis, &i_0);
+    if k1.is_empty() {
+        return Vec::new();
+    }
+    let has_gt = in_gt.iter().any(|&b| b);
+    if !has_gt {
+        return k1;
+    }
+    let i_0_and_t: Vec<usize> = (0..p_over).filter(|&j| !in_gt[j]).collect();
+    let k_gt = rowspace_null_on_cols(r_basis, &i_0_and_t);
+    if k_gt.is_empty() {
+        return k1;
+    }
+    let d1 = k1.len();
+    let m = matmul(&k1, &transpose(&k_gt));
+    let q = sub(&eye(d1), &matmul(&m, &transpose(&m)));
+    let (evals, evecs) = eigen_symmetric(&q);
+    let mut v_rows = Vec::new();
+    for k in 0..d1 {
+        if evals[k] > 0.5 {
+            v_rows.push((0..d1).map(|i| evecs[i][k]).collect());
+        }
+    }
+    if v_rows.is_empty() {
+        Vec::new()
+    } else {
+        matmul(&v_rows, &k1)
+    }
+}
+
+fn sscp_from_contrast(l_mat: &Mat, b_over: &Mat, xpxinv_over: &Mat, py: usize) -> (Mat, usize) {
+    if l_mat.is_empty() {
+        return (zeros(py, py), 0);
+    }
+    let cb = matmul(l_mat, b_over);
+    let m = matmul(&matmul(l_mat, xpxinv_over), &transpose(l_mat));
+    let (m_inv, rk) = pinv_symmetric(&m);
+    if rk == 0 {
+        return (zeros(py, py), 0);
+    }
+    (matmul(&transpose(&cb), &matmul(&m_inv, &cb)), rk)
+}
+
 /// Parse MANOVA RHS with Stata error-term `/` separators and `b|a` nesting.
 fn parse_manova_rhs(
     rest_rhs: &str,
@@ -2407,11 +2537,15 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     }
     let mut x_over_cols: Vec<Vec<f64>> = Vec::new();
     let mut over_param_names: Vec<String> = Vec::new();
+    let mut term_over_col_idx: Vec<Vec<usize>> = Vec::new();
     for (ti, cols) in term_over_cols_lists.iter().enumerate() {
+        let mut idxs = Vec::new();
         for (ci, col) in cols.iter().enumerate() {
+            idxs.push(x_over_cols.len());
             x_over_cols.push(col.clone());
             over_param_names.push(term_over_param_labels[ti][ci].clone());
         }
+        term_over_col_idx.push(idxs);
     }
     if !noconstant {
         x_cols.push(vec![1.0; n]);
@@ -2492,30 +2626,22 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
     };
     let h_model = sub(&total_sscp, &e);
     let df_model = x_rank.saturating_sub(usize::from(!noconstant));
-    // First compute Type III H_term and df_term for every term using effect-coded design.
+    // Compute exact Goodnight (1980) Type III estimable contrasts on the overparameterized design X_over
+    // (handles incomplete crossed grids with empty cells as well as complete factorials & nested strata).
+    let (xtx_over_evals, xtx_over_evecs) = eigen_symmetric(&xtx_over);
+    let max_over_ev = xtx_over_evals.iter().copied().fold(0.0_f64, f64::max).max(1.0);
+    let over_tol = 1e-10 * max_over_ev;
+    let r_basis: Mat = (0..p_over)
+        .filter(|&k| xtx_over_evals[k] > over_tol)
+        .map(|k| (0..p_over).map(|i| xtx_over_evecs[i][k]).collect())
+        .collect();
+    let mut term_type3_l: Vec<Mat> = Vec::with_capacity(term_names.len());
     let mut h_terms: Vec<Mat> = Vec::new();
     let mut df_terms: Vec<usize> = Vec::new();
-    for idxs in &term_eff_col_idx {
-        if idxs.is_empty() {
-            h_terms.push(zeros(py, py));
-            df_terms.push(0);
-            continue;
-        }
-        let df_cand = idxs.len();
-        let mut sub_inv = zeros(df_cand, df_cand);
-        for (a, &ia) in idxs.iter().enumerate() {
-            for (bb, &ib) in idxs.iter().enumerate() {
-                sub_inv[a][bb] = xpxinv_eff[ia][ib];
-            }
-        }
-        let (inv_sub, rk) = pinv_symmetric(&sub_inv);
-        let mut cb = zeros(df_cand, py);
-        for (a, &ia) in idxs.iter().enumerate() {
-            for j in 0..py {
-                cb[a][j] = b_eff[ia][j];
-            }
-        }
-        let h = matmul(&transpose(&cb), &matmul(&inv_sub, &cb));
+    for ti in 0..term_names.len() {
+        let l_t = goodnight_type3_contrast(&r_basis, &term_over_col_idx, &term_names, ti);
+        let (h, rk) = sscp_from_contrast(&l_t, &b_over, &xpxinv_over, py);
+        term_type3_l.push(l_t);
         h_terms.push(h);
         df_terms.push(rk);
     }
@@ -2710,6 +2836,7 @@ pub(super) fn exec_manova_cmd(interp: &mut Interpreter, rest: &str, quiet: bool)
         term_names,
         term_cols: term_col_idx,
         term_eff_cols: term_eff_col_idx,
+        term_type3_l,
         term_error_idx,
         b,
         param_names,
@@ -3740,60 +3867,90 @@ pub(super) fn exec_manovatest(interp: &mut Interpreter, rest: &str, quiet: bool)
         } else {
             (main.trim(), None)
         };
-        // Use effect-coded Type III design when available (fallback to dummy design for older snapshots).
-        let (b_t3, xpx_t3, tcols_t3) = if !fit.b_eff.is_empty() && fit.term_eff_cols.len() == fit.term_names.len() {
-            (&fit.b_eff, &fit.xpxinv_eff, &fit.term_eff_cols)
-        } else {
-            (&fit.b, &fit.xpxinv, &fit.term_cols)
-        };
-        let mut h_cols: Vec<usize> = Vec::new();
+        let use_goodnight = fit.term_type3_l.len() == fit.term_names.len() && !fit.b_over.is_empty();
         let mut h_names: Vec<String> = Vec::new();
+        let mut h_tidxs: Vec<usize> = Vec::new();
         for tok in term_part.split_whitespace() {
             let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
                 .ok_or_else(|| rc_err(111, format!("term {tok} not found in last manova")))?;
-            h_cols.extend(&tcols_t3[tidx]);
+            h_tidxs.push(tidx);
             h_names.push(fit.term_names[tidx].clone());
         }
-        if h_cols.is_empty() {
+        if h_tidxs.is_empty() {
             return Err(rc_err(198, "manovatest requires term(s), test(), or showorder"));
         }
-        let mut sub_inv = zeros(h_cols.len(), h_cols.len());
-        for (a, &ia) in h_cols.iter().enumerate() {
-            for (bb, &ib) in h_cols.iter().enumerate() {
-                sub_inv[a][bb] = xpx_t3[ia][ib];
+        let (h, df_h, e_mat, df_e) = if use_goodnight {
+            let mut l_h: Mat = Vec::new();
+            for &tidx in &h_tidxs {
+                l_h.extend(fit.term_type3_l[tidx].iter().cloned());
             }
-        }
-        let (inv_sub, df_h) = pinv_symmetric(&sub_inv);
-        let mut cb = zeros(h_cols.len(), py);
-        for (a, &ia) in h_cols.iter().enumerate() {
-            for j in 0..py {
-                cb[a][j] = b_t3[ia][j];
+            let (h, df_h) = sscp_from_contrast(&l_h, &fit.b_over, &fit.xpxinv_over, py);
+            if df_h == 0 {
+                return Err(rc_err(498, "term has 0 estimable degrees of freedom"));
             }
-        }
-        let h = matmul(&transpose(&cb), &matmul(&inv_sub, &cb));
-        let (e_mat, df_e) = if let Some(ep) = err_part.filter(|s| !s.is_empty()) {
-            let mut e_cols: Vec<usize> = Vec::new();
-            for tok in ep.split_whitespace() {
-                let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
-                    .ok_or_else(|| rc_err(111, format!("error term {tok} not found in last manova")))?;
-                e_cols.extend(&tcols_t3[tidx]);
-            }
-            let mut sub_e = zeros(e_cols.len(), e_cols.len());
-            for (a, &ia) in e_cols.iter().enumerate() {
-                for (bb, &ib) in e_cols.iter().enumerate() {
-                    sub_e[a][bb] = xpx_t3[ia][ib];
+            let (e_mat, df_e) = if let Some(ep) = err_part.filter(|s| !s.is_empty()) {
+                let mut l_e: Mat = Vec::new();
+                for tok in ep.split_whitespace() {
+                    let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
+                        .ok_or_else(|| rc_err(111, format!("error term {tok} not found in last manova")))?;
+                    l_e.extend(fit.term_type3_l[tidx].iter().cloned());
                 }
-            }
-            let (inv_e, rk_e) = pinv_symmetric(&sub_e);
-            let mut eb = zeros(e_cols.len(), py);
-            for (a, &ia) in e_cols.iter().enumerate() {
-                for j in 0..py {
-                    eb[a][j] = b_t3[ia][j];
-                }
-            }
-            (matmul(&transpose(&eb), &matmul(&inv_e, &eb)), rk_e.max(1))
+                let (em, rk_e) = sscp_from_contrast(&l_e, &fit.b_over, &fit.xpxinv_over, py);
+                (em, rk_e.max(1))
+            } else {
+                (fit.e.clone(), fit.df_r)
+            };
+            (h, df_h, e_mat, df_e)
         } else {
-            (fit.e.clone(), fit.df_r)
+            // Fallback for older snapshots without term_type3_l.
+            let (b_t3, xpx_t3, tcols_t3) = if !fit.b_eff.is_empty() && fit.term_eff_cols.len() == fit.term_names.len() {
+                (&fit.b_eff, &fit.xpxinv_eff, &fit.term_eff_cols)
+            } else {
+                (&fit.b, &fit.xpxinv, &fit.term_cols)
+            };
+            let mut h_cols: Vec<usize> = Vec::new();
+            for &tidx in &h_tidxs {
+                h_cols.extend(&tcols_t3[tidx]);
+            }
+            let mut sub_inv = zeros(h_cols.len(), h_cols.len());
+            for (a, &ia) in h_cols.iter().enumerate() {
+                for (bb, &ib) in h_cols.iter().enumerate() {
+                    sub_inv[a][bb] = xpx_t3[ia][ib];
+                }
+            }
+            let (inv_sub, df_h) = pinv_symmetric(&sub_inv);
+            let mut cb = zeros(h_cols.len(), py);
+            for (a, &ia) in h_cols.iter().enumerate() {
+                for j in 0..py {
+                    cb[a][j] = b_t3[ia][j];
+                }
+            }
+            let h = matmul(&transpose(&cb), &matmul(&inv_sub, &cb));
+            let (e_mat, df_e) = if let Some(ep) = err_part.filter(|s| !s.is_empty()) {
+                let mut e_cols: Vec<usize> = Vec::new();
+                for tok in ep.split_whitespace() {
+                    let tidx = fit.term_names.iter().position(|n| n.eq_ignore_ascii_case(tok))
+                        .ok_or_else(|| rc_err(111, format!("error term {tok} not found in last manova")))?;
+                    e_cols.extend(&tcols_t3[tidx]);
+                }
+                let mut sub_e = zeros(e_cols.len(), e_cols.len());
+                for (a, &ia) in e_cols.iter().enumerate() {
+                    for (bb, &ib) in e_cols.iter().enumerate() {
+                        sub_e[a][bb] = xpx_t3[ia][ib];
+                    }
+                }
+                let (inv_e, rk_e) = pinv_symmetric(&sub_e);
+                let mut eb = zeros(e_cols.len(), py);
+                for (a, &ia) in e_cols.iter().enumerate() {
+                    for j in 0..py {
+                        eb[a][j] = b_t3[ia][j];
+                    }
+                }
+                (matmul(&transpose(&eb), &matmul(&inv_e, &eb)), rk_e.max(1))
+            } else {
+                (fit.e.clone(), fit.df_r)
+            };
+            (h, df_h, e_mat, df_e)
         };
         (h_names.join(" "), h, e_mat, df_h, df_e)
     };

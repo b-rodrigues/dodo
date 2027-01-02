@@ -95,6 +95,28 @@ pub(super) struct McaFit {
     pub col_inertia: Vec<f64>,
     pub subinertia: Option<Mat>, // q x q for JCA
     pub sample_mask: Vec<bool>,
+    #[serde(default)]
+    pub supp_names: Vec<String>,
+    #[serde(default)]
+    pub supp_var_specs: Vec<McaVarSpec>,
+    #[serde(default)]
+    pub supp_cat_names: Vec<String>,
+    #[serde(default)]
+    pub supp_cat_keys: Vec<String>,
+    #[serde(default)]
+    pub supp_cat_var: Vec<usize>,
+    #[serde(default)]
+    pub supp_var_cats: Vec<Vec<usize>>,
+    #[serde(default)]
+    pub supp_mass: Vec<f64>,
+    #[serde(default)]
+    pub supp_std_coord: Mat,
+    #[serde(default)]
+    pub supp_prin_coord: Mat,
+    #[serde(default)]
+    pub supp_coord: Mat,
+    #[serde(default)]
+    pub supp_sqcorr: Mat,
 }
 
 /// Canonicalize column signs of U/V: first entry with |x| > 1e-12 is positive.
@@ -1062,6 +1084,7 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
     let mut max_iter = 250usize;
     let mut tol = 1e-5_f64;
     let mut show_log = false;
+    let mut supp_spec_opt: Option<String> = None;
     for opt in split_option_tokens(options) {
         let low = opt.to_ascii_lowercase();
         if let Some(inner) = parse_paren_option(&opt, &["dimensions", "dimension", "dim", "factors", "fac"]) {
@@ -1086,6 +1109,8 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
             max_iter = inner.trim().parse().unwrap_or(250);
         } else if let Some(inner) = parse_paren_option(&opt, &["tolerance", "tol"]) {
             tol = inner.trim().parse().unwrap_or(1e-5);
+        } else if let Some(inner) = parse_paren_option(&opt, &["supplementary", "supplem", "supp"]) {
+            supp_spec_opt = Some(inner.trim().to_string());
         } else if low.starts_with("noadjust") {
             noadjust = true;
         } else if low.starts_with("missing") {
@@ -1389,6 +1414,124 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         }
     }
 
+    // Project supplementary (passive) variables via CA transition formulas on active_obs
+    // without altering active inertia, eigenvalues, or coordinates.
+    let mut supp_var_specs: Vec<McaVarSpec> = Vec::new();
+    if let Some(ref sspec) = supp_spec_opt {
+        for t in split_spec_tokens(sspec) {
+            if let Some((lhs, rhs)) = t.split_once(':') {
+                let cols = expand_varlist_columns(ds, rhs.trim())?;
+                if cols.is_empty() {
+                    return Err(rc_err(111, format!("variables '{rhs}' not found")));
+                }
+                supp_var_specs.push(McaVarSpec {
+                    name: lhs.trim().to_string(),
+                    cols,
+                    crossed: true,
+                });
+            } else {
+                for c in expand_varlist_columns(ds, t.trim())? {
+                    supp_var_specs.push(McaVarSpec {
+                        name: ds.variables[c].name.clone(),
+                        cols: vec![c],
+                        crossed: false,
+                    });
+                }
+            }
+        }
+    }
+    let mut supp_names: Vec<String> = Vec::new();
+    let mut supp_cat_names: Vec<String> = Vec::new();
+    let mut supp_cat_keys: Vec<String> = Vec::new();
+    let mut supp_cat_var: Vec<usize> = Vec::new();
+    let mut supp_var_cats: Vec<Vec<usize>> = Vec::new();
+    let mut supp_mass: Vec<f64> = Vec::new();
+    let mut supp_std_coord: Mat = Vec::new();
+    let mut supp_prin_coord: Mat = Vec::new();
+    let mut supp_coord: Mat = Vec::new();
+    let mut supp_sqcorr: Mat = Vec::new();
+    for (svi, sv) in supp_var_specs.iter().enumerate() {
+        supp_names.push(sv.name.clone());
+        let mut cats: Vec<String> = Vec::new();
+        let mut obs_keys: Vec<Option<String>> = Vec::with_capacity(active_obs.len());
+        for &(r, _, _) in &active_obs {
+            let k_opt = row_spec_key(ds, r, &sv.cols, sv.crossed, missing);
+            if let Some(ref k) = k_opt {
+                if !cats.contains(k) {
+                    cats.push(k.clone());
+                }
+            }
+            obs_keys.push(k_opt);
+        }
+        cats.sort_by(|a, b| numeric_or_string_cmp(a, b));
+        let mut lmap = HashMap::new();
+        let mut idxs = Vec::with_capacity(cats.len());
+        let start_k = supp_cat_names.len();
+        for (li, cat) in cats.iter().enumerate() {
+            let idx = start_k + li;
+            supp_cat_names.push(format!("{}:{}", sv.name, cat));
+            supp_cat_keys.push(cat.clone());
+            supp_cat_var.push(svi);
+            idxs.push(idx);
+            lmap.insert(cat.clone(), li);
+        }
+        let n_sc = cats.len();
+        let mut b_supp = zeros(n_sc, n_cats);
+        let mut supp_w = vec![0.0; n_sc];
+        let mut sv_tot_w = 0.0;
+        for (oi, &(_, w, ref active_keys)) in active_obs.iter().enumerate() {
+            if let Some(ref sk) = obs_keys[oi] {
+                let li = lmap[sk];
+                supp_w[li] += w;
+                sv_tot_w += w;
+                for vi in 0..q {
+                    let h = cat_lookup[vi][&active_keys[vi]];
+                    b_supp[li][h] += w;
+                }
+            }
+        }
+        for li in 0..n_sc {
+            let denom = (q as f64) * supp_w[li];
+            let m_k = if sv_tot_w > 0.0 {
+                supp_w[li] / (sv_tot_w * q as f64)
+            } else {
+                0.0
+            };
+            supp_mass.push(m_k);
+            let mut g_row = vec![0.0; dim_use];
+            let mut a_row = vec![0.0; dim_use];
+            let mut c_row = vec![0.0; dim_use];
+            let mut sq_row = vec![0.0; dim_use];
+            if denom > 0.0 {
+                let mut d2_k = 0.0;
+                for h in 0..n_cats {
+                    let w_kh = b_supp[li][h] / denom;
+                    let mh = mass[h].max(1e-30);
+                    d2_k += (w_kh - mass[h]) * (w_kh - mass[h]) / mh;
+                    for t in 0..dim_use {
+                        let a_ht = std_coord.get(h).and_then(|row| row.get(t)).copied().unwrap_or(0.0);
+                        g_row[t] += w_kh * a_ht;
+                    }
+                }
+                for t in 0..dim_use {
+                    let s_t = sing.get(t).copied().unwrap_or(0.0);
+                    a_row[t] = if s_t > 1e-15 { g_row[t] / s_t } else { 0.0 };
+                    c_row[t] = if is_prin { g_row[t] } else { a_row[t] };
+                    sq_row[t] = if d2_k > 1e-30 {
+                        (g_row[t] * g_row[t] / d2_k).min(1.0)
+                    } else {
+                        0.0
+                    };
+                }
+            }
+            supp_prin_coord.push(g_row);
+            supp_std_coord.push(a_row);
+            supp_coord.push(c_row);
+            supp_sqcorr.push(sq_row);
+        }
+        supp_var_cats.push(idxs);
+    }
+
     let fit = McaFit {
         names: var_names,
         var_specs,
@@ -1415,11 +1558,26 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
         col_inertia,
         subinertia,
         sample_mask: used,
+        supp_names,
+        supp_var_specs,
+        supp_cat_names,
+        supp_cat_keys,
+        supp_cat_var,
+        supp_var_cats,
+        supp_mass,
+        supp_std_coord,
+        supp_prin_coord,
+        supp_coord,
+        supp_sqcorr,
     };
 
     let mut e = HashMap::new();
     e.insert("cmd".into(), Cell::String("mca".into()));
     e.insert("cmdline".into(), Cell::String(format!("mca {rest}")));
+    e.insert("names".into(), Cell::String(fit.names.join(" ")));
+    if !fit.supp_names.is_empty() {
+        e.insert("supp".into(), Cell::String(fit.supp_names.join(" ")));
+    }
     e.insert("N".into(), Cell::Number(total_w));
     e.insert("f".into(), Cell::Number(dim_use as f64));
     e.insert("inertia".into(), Cell::Number(total_inertia));
@@ -1433,11 +1591,68 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
     interp.e_results = e;
     interp.e_matrices.clear();
     let dnames = dim_names(dim_use);
+    let n_supp = fit.supp_cat_names.len();
+    let mut all_cat_names = fit.cat_names.clone();
+    all_cat_names.extend(fit.supp_cat_names.iter().cloned());
+    let n_total = all_cat_names.len();
     interp.e_matrices.insert("Sv".into(), to_stata_matrix(1, fit.sing.len(), std::slice::from_ref(&fit.sing)));
     interp.e_matrices.insert("ev".into(), to_stata_matrix(1, fit.ev.len(), std::slice::from_ref(&fit.ev)));
     interp.e_matrices.insert("Ev".into(), to_stata_matrix(1, fit.ev.len(), std::slice::from_ref(&fit.ev)));
-    interp.e_matrices.insert("coord".into(), with_names_ca(to_stata_matrix(n_cats, dim_use, &fit.coord), &fit.cat_names, &dnames));
-    interp.e_matrices.insert("A".into(), with_names_ca(to_stata_matrix(n_cats, fit.std_coord.first().map_or(0, Vec::len), &fit.std_coord), &fit.cat_names, &dim_names(fit.std_coord.first().map_or(0, Vec::len))));
+    let mut coord_all = fit.coord.clone();
+    coord_all.extend(fit.supp_coord.iter().cloned());
+    interp.e_matrices.insert("coord".into(), with_names_ca(to_stata_matrix(n_total, dim_use, &coord_all), &all_cat_names, &dnames));
+    let mut f_all: Mat = (0..n_cats)
+        .map(|i| {
+            (0..dim_use)
+                .map(|d| {
+                    fit.std_coord.get(i).and_then(|r| r.get(d)).copied().unwrap_or(0.0)
+                        * fit.sing.get(d).copied().unwrap_or(0.0)
+                })
+                .collect()
+        })
+        .collect();
+    f_all.extend(fit.supp_prin_coord.iter().cloned());
+    interp.e_matrices.insert("F".into(), with_names_ca(to_stata_matrix(n_total, dim_use, &f_all), &all_cat_names, &dnames));
+    if n_supp > 0 {
+        let mut a_all: Mat = (0..n_cats)
+            .map(|i| (0..dim_use).map(|d| fit.std_coord.get(i).and_then(|r| r.get(d)).copied().unwrap_or(0.0)).collect())
+            .collect();
+        a_all.extend(fit.supp_std_coord.iter().cloned());
+        interp.e_matrices.insert("A".into(), with_names_ca(to_stata_matrix(n_total, dim_use, &a_all), &all_cat_names, &dnames));
+    } else {
+        interp.e_matrices.insert("A".into(), with_names_ca(to_stata_matrix(n_cats, fit.std_coord.first().map_or(0, Vec::len), &fit.std_coord), &fit.cat_names, &dim_names(fit.std_coord.first().map_or(0, Vec::len))));
+    }
+    let mut cgs = zeros(n_total, 3 + 3 * dim_use);
+    for i in 0..n_cats {
+        let qual: f64 = (0..dim_use).map(|d| fit.sqcorr[i][d]).sum();
+        cgs[i][0] = fit.mass[i];
+        cgs[i][1] = qual;
+        cgs[i][2] = fit.col_inertia[i];
+        for d in 0..dim_use {
+            cgs[i][3 + 3 * d] = fit.coord[i][d];
+            cgs[i][3 + 3 * d + 1] = fit.sqcorr[i][d];
+            cgs[i][3 + 3 * d + 2] = fit.contrib[i][d];
+        }
+    }
+    for si in 0..n_supp {
+        let ri = n_cats + si;
+        let qual: f64 = (0..dim_use).map(|d| fit.supp_sqcorr[si][d]).sum();
+        cgs[ri][0] = fit.supp_mass[si];
+        cgs[ri][1] = qual;
+        cgs[ri][2] = f64::NAN;
+        for d in 0..dim_use {
+            cgs[ri][3 + 3 * d] = fit.supp_coord[si][d];
+            cgs[ri][3 + 3 * d + 1] = fit.supp_sqcorr[si][d];
+            cgs[ri][3 + 3 * d + 2] = f64::NAN;
+        }
+    }
+    let mut cgs_cols = vec!["mass".to_string(), "quality".to_string(), "inertia".to_string()];
+    for d in 0..dim_use {
+        cgs_cols.push(format!("dim{}_coord", d + 1));
+        cgs_cols.push(format!("dim{}_sqcorr", d + 1));
+        cgs_cols.push(format!("dim{}_contrib", d + 1));
+    }
+    interp.e_matrices.insert("cGS".into(), with_names_ca(to_stata_matrix(n_total, 3 + 3 * dim_use, &cgs), &all_cat_names, &cgs_cols));
     let cm: Mat = fit.mass.iter().map(|&v| vec![v]).collect();
     interp.e_matrices.insert("c".into(), with_names_ca(to_stata_matrix(n_cats, 1, &cm), &fit.cat_names, &["mass".into()]));
     interp.e_sample = Some(fit.sample_mask.clone());
@@ -1472,6 +1687,13 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
             let qual: f64 = (0..fit.dim).map(|d| fit.sqcorr[i][d]).sum();
             println!("     {:>18}      {:>6.3}    {:>6.3}   {:>6.3}", fit.cat_names[i], fit.mass[i], qual, fit.col_inertia[i]);
         }
+        if !fit.supp_cat_names.is_empty() {
+            println!("        (supplementary)");
+            for i in 0..fit.supp_cat_names.len() {
+                let qual: f64 = (0..fit.dim).map(|d| fit.supp_sqcorr[i][d]).sum();
+                println!("     {:>18}      {:>6.3}    {:>6.3}        .", fit.supp_cat_names[i], fit.supp_mass[i], qual);
+            }
+        }
         for d in 0..fit.dim {
             println!();
             println!("                                  Dimension_{}", d + 1);
@@ -1481,6 +1703,15 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                     "     {:>18}     {:>7.3}    {:>6.3}   {:>6.3}",
                     fit.cat_names[i], fit.coord[i][d], fit.sqcorr[i][d], fit.contrib[i][d]
                 );
+            }
+            if !fit.supp_cat_names.is_empty() {
+                println!("        (supplementary)");
+                for i in 0..fit.supp_cat_names.len() {
+                    println!(
+                        "     {:>18}     {:>7.3}    {:>6.3}        .",
+                        fit.supp_cat_names[i], fit.supp_coord[i][d], fit.supp_sqcorr[i][d]
+                    );
+                }
             }
         }
     }
@@ -1701,27 +1932,47 @@ pub(super) fn exec_mca_predict(interp: &mut Interpreter, rest: &str) -> Result<(
     let mut cols_out: Vec<Vec<Cell>> = vec![vec![Cell::Missing; nrows]; newvars.len()];
 
     if let Some(ref sv) = score_var {
-        let vi = fit
-            .names
-            .iter()
-            .position(|n| n.eq_ignore_ascii_case(sv))
-            .ok_or_else(|| rc_err(198, format!("variable {sv} not found in mca model")))?;
-        let vs = &fit.var_specs[vi];
-        let cat_idxs = &fit.var_cats[vi];
-        for r in 0..nrows {
-            if !mask[r] {
-                continue;
-            }
-            let Some(key) = row_spec_key(ds, r, &vs.cols, vs.crossed, fit.missing) else {
-                continue;
-            };
-            if let Some(&ci) = cat_idxs.iter().find(|&&ci| fit.cat_keys[ci] == key) {
-                for (oi, &d) in dims.iter().enumerate().take(newvars.len()) {
-                    let a = fit.std_coord.get(ci).and_then(|row| row.get(d)).copied().unwrap_or(0.0);
-                    let val = if use_prin { a * fit.sing.get(d).copied().unwrap_or(0.0) } else { a };
-                    cols_out[oi][r] = Cell::Number(val);
+        if let Some(vi) = fit.names.iter().position(|n| n.eq_ignore_ascii_case(sv)) {
+            let vs = &fit.var_specs[vi];
+            let cat_idxs = &fit.var_cats[vi];
+            for r in 0..nrows {
+                if !mask[r] {
+                    continue;
+                }
+                let Some(key) = row_spec_key(ds, r, &vs.cols, vs.crossed, fit.missing) else {
+                    continue;
+                };
+                if let Some(&ci) = cat_idxs.iter().find(|&&ci| fit.cat_keys[ci] == key) {
+                    for (oi, &d) in dims.iter().enumerate().take(newvars.len()) {
+                        let a = fit.std_coord.get(ci).and_then(|row| row.get(d)).copied().unwrap_or(0.0);
+                        let val = if use_prin { a * fit.sing.get(d).copied().unwrap_or(0.0) } else { a };
+                        cols_out[oi][r] = Cell::Number(val);
+                    }
                 }
             }
+        } else if let Some(svi) = fit.supp_names.iter().position(|n| n.eq_ignore_ascii_case(sv)) {
+            let vs = &fit.supp_var_specs[svi];
+            let cat_idxs = &fit.supp_var_cats[svi];
+            for r in 0..nrows {
+                if !mask[r] {
+                    continue;
+                }
+                let Some(key) = row_spec_key(ds, r, &vs.cols, vs.crossed, fit.missing) else {
+                    continue;
+                };
+                if let Some(&ci) = cat_idxs.iter().find(|&&ci| fit.supp_cat_keys[ci] == key) {
+                    for (oi, &d) in dims.iter().enumerate().take(newvars.len()) {
+                        let val = if use_prin {
+                            fit.supp_prin_coord.get(ci).and_then(|row| row.get(d)).copied().unwrap_or(0.0)
+                        } else {
+                            fit.supp_std_coord.get(ci).and_then(|row| row.get(d)).copied().unwrap_or(0.0)
+                        };
+                        cols_out[oi][r] = Cell::Number(val);
+                    }
+                }
+            }
+        } else {
+            return Err(rc_err(198, format!("variable {sv} not found in mca model")));
         }
     } else {
         // Indicator-method row scores: R_{it} = sum_h Z_{ih} A_{ht} / (q * sqrt(phi_t))

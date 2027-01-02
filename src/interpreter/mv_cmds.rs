@@ -2683,7 +2683,47 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
 
     let svg = match low_name.as_str() {
         "screeplot" | "scree" => {
+            let opt_toks = split_option_tokens(options);
             let show_mean = opt_low.contains("mean");
+            let mut ci_method: Option<&str> = None;
+            let mut ci_table = false;
+            let mut ci_level = interp.level.clamp(10.0, 99.99);
+            let mut ci_reps: usize = 200;
+            let mut ci_seed: Option<u64> = None;
+            for opt in &opt_toks {
+                let ol = opt.to_ascii_lowercase();
+                if ol == "ci" {
+                    ci_method = Some("asymptotic");
+                } else if let Some(inner) = parse_paren_option(opt, &["ci"]) {
+                    ci_method = Some("asymptotic");
+                    for sub_tok in split_option_tokens(&inner) {
+                        let sl = sub_tok.to_ascii_lowercase();
+                        if sl.starts_with("asympt") {
+                            ci_method = Some("asymptotic");
+                        } else if sl.starts_with("hetero") {
+                            ci_method = Some("heteroskedastic");
+                        } else if sl.starts_with("homo") {
+                            ci_method = Some("homoskedastic");
+                        } else if sl == "table" || sl == "tab" {
+                            ci_table = true;
+                        } else if let Some(lv) = parse_paren_option(&sub_tok, &["level", "lev"]) {
+                            if let Ok(v) = lv.trim().parse::<f64>() {
+                                ci_level = v.clamp(10.0, 99.99);
+                            }
+                        } else if let Some(rp) = parse_paren_option(&sub_tok, &["reps", "rep"]) {
+                            if let Ok(v) = rp.trim().parse::<usize>() {
+                                ci_reps = v.max(2);
+                            }
+                        } else if let Some(sd) = parse_paren_option(&sub_tok, &["seed"]) {
+                            if let Ok(v) = sd.trim().parse::<u64>() {
+                                ci_seed = Some(v);
+                            }
+                        }
+                    }
+                } else if ol == "table" || ol == "tab" {
+                    ci_table = true;
+                }
+            }
             let mspec = main.trim();
             let evals: Vec<f64> = if !mspec.is_empty() {
                 let raw = parse_matrix_arg(interp, mspec)?;
@@ -2707,14 +2747,248 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
             } else {
                 return Err(rc_err(301, "last estimates not found"));
             };
+            let p_all = evals.len();
+            let n_obs = interp
+                .e_results
+                .get("N")
+                .and_then(|c| c.as_number())
+                .map(|v| v.round().max(1.0) as usize)
+                .or_else(|| interp.mv_state.last_pca.as_ref().map(|f| f.n_obs))
+                .or_else(|| interp.mv_state.last_factor_fit.as_ref().map(|f| f.n_obs))
+                .unwrap_or(100)
+                .max(2);
+            let ctype = interp
+                .e_results
+                .get("Ctype")
+                .and_then(|c| match c {
+                    Cell::String(s) => Some(s.to_ascii_lowercase()),
+                    _ => None,
+                })
+                .or_else(|| {
+                    interp.mv_state.last_pca.as_ref().map(|f| {
+                        if f.correlation { "correlation".into() } else { "covariance".into() }
+                    })
+                })
+                .unwrap_or_else(|| "correlation".to_string());
+            let mut rng_state_str: Option<String> = None;
+            let mut ci_bands: Option<Vec<(f64, f64)>> = ci_method.map(|cm| match cm {
+                "asymptotic" => {
+                    if ctype == "correlation" && !quiet {
+                        println!("(caution is advised in interpreting an asymptotic theory-based confidence");
+                        println!(" interval of eigenvalues of a correlation matrix)");
+                    }
+                    let z = crate::gs::math::invnormal(0.5 + ci_level / 200.0);
+                    let delta = z * (2.0 / n_obs as f64).sqrt();
+                    evals
+                        .iter()
+                        .map(|&ev| {
+                            let ev_pos = ev.max(0.0);
+                            (ev_pos * (-delta).exp(), ev_pos * delta.exp())
+                        })
+                        .collect()
+                }
+                mode => {
+                    if let Some(s) = ci_seed {
+                        interp.rng_state.borrow_mut().reseed(s);
+                    }
+                    rng_state_str = Some(interp.rng_state.borrow().to_state_string());
+                    let is_corr = ctype == "correlation";
+                    let is_homo = mode == "homoskedastic";
+                    let mean_ev = if p_all > 0 {
+                        evals.iter().sum::<f64>() / p_all as f64
+                    } else {
+                        1.0
+                    };
+                    // Generating matrix L such that X = Z * L' has population covariance Sigma.
+                    let sqrt_cov_full: Option<Vec<Vec<f64>>> = if !is_homo && is_corr {
+                        let c_opt: Option<Mat> = interp
+                            .mv_state
+                            .last_pca
+                            .as_ref()
+                            .filter(|f| f.corr_cov.len() == p_all)
+                            .map(|f| f.corr_cov.clone())
+                            .or_else(|| {
+                                interp.e_matrices.get("C").filter(|m| m.rows == p_all && m.cols == p_all).map(|m| {
+                                    (0..p_all)
+                                        .map(|i| (0..p_all).map(|j| m.data[i * p_all + j]).collect())
+                                        .collect()
+                                })
+                            });
+                        c_opt.map(|c_mat| {
+                            let (lam, v) = crate::mv::eigen_symmetric(&c_mat);
+                            let mut sc = zeros(p_all, p_all);
+                            for i in 0..p_all {
+                                for j in 0..p_all {
+                                    let mut s = 0.0;
+                                    for k in 0..p_all {
+                                        s += v[i][k] * lam[k].max(0.0).sqrt() * v[j][k];
+                                    }
+                                    sc[i][j] = s;
+                                }
+                            }
+                            sc
+                        })
+                    } else {
+                        None
+                    };
+                    let diag_sd: Vec<f64> = if is_homo {
+                        vec![mean_ev.max(0.0).sqrt(); p_all]
+                    } else {
+                        evals.iter().map(|&ev| ev.max(0.0).sqrt()).collect()
+                    };
+                    let mut boot_evs: Vec<Vec<f64>> = vec![Vec::with_capacity(ci_reps); p_all];
+                    let mut spare_norm: Option<f64> = None;
+                    let mut next_std_normal = |rng: &std::cell::RefCell<crate::rng::Mt64>| -> f64 {
+                        if let Some(z) = spare_norm.take() {
+                            return z;
+                        }
+                        let mut r = rng.borrow_mut();
+                        let u1 = ((r.next_u64() >> 11) as f64 / ((1u64 << 53) as f64)).max(1e-300);
+                        let u2 = (r.next_u64() >> 11) as f64 / ((1u64 << 53) as f64);
+                        let rad = (-2.0 * u1.ln()).sqrt();
+                        let theta = std::f64::consts::TAU * u2;
+                        spare_norm = Some(rad * theta.sin());
+                        rad * theta.cos()
+                    };
+                    let mut row_z = vec![0.0; p_all];
+                    let mut row_x = vec![0.0; p_all];
+                    let mut means = vec![0.0; p_all];
+                    let mut sum_xx = vec![vec![0.0; p_all]; p_all];
+                    let denom = (n_obs.saturating_sub(1)).max(1) as f64;
+                    let inv_n = 1.0 / n_obs as f64;
+                    for _rep in 0..ci_reps {
+                        means.fill(0.0);
+                        for r in &mut sum_xx {
+                            r.fill(0.0);
+                        }
+                        for _obs in 0..n_obs {
+                            for j in 0..p_all {
+                                row_z[j] = next_std_normal(&interp.rng_state);
+                            }
+                            if let Some(ref sc) = sqrt_cov_full {
+                                for i in 0..p_all {
+                                    let mut s = 0.0;
+                                    for j in 0..p_all {
+                                        s += sc[i][j] * row_z[j];
+                                    }
+                                    row_x[i] = s;
+                                }
+                            } else {
+                                for i in 0..p_all {
+                                    row_x[i] = diag_sd[i] * row_z[i];
+                                }
+                            }
+                            for i in 0..p_all {
+                                let xi = row_x[i];
+                                means[i] += xi;
+                                for j in i..p_all {
+                                    sum_xx[i][j] += xi * row_x[j];
+                                }
+                            }
+                        }
+                        let mut sample_m = zeros(p_all, p_all);
+                        for i in 0..p_all {
+                            means[i] *= inv_n;
+                        }
+                        let mut sds = vec![1.0; p_all];
+                        for i in 0..p_all {
+                            for j in i..p_all {
+                                let c = (sum_xx[i][j] - n_obs as f64 * means[i] * means[j]) / denom;
+                                sample_m[i][j] = c;
+                                sample_m[j][i] = c;
+                            }
+                            sds[i] = sample_m[i][i].max(0.0).sqrt();
+                        }
+                        if is_corr {
+                            for i in 0..p_all {
+                                for j in 0..p_all {
+                                    if i == j {
+                                        sample_m[i][j] = 1.0;
+                                    } else if sds[i] > 1e-15 && sds[j] > 1e-15 {
+                                        sample_m[i][j] /= sds[i] * sds[j];
+                                    } else {
+                                        sample_m[i][j] = 0.0;
+                                    }
+                                }
+                            }
+                        }
+                        let (ev_b, _) = crate::mv::eigen_symmetric(&sample_m);
+                        for k in 0..p_all {
+                            boot_evs[k].push(ev_b[k].max(0.0));
+                        }
+                    }
+                    let p_lo = (1.0 - ci_level / 100.0) / 2.0;
+                    let p_hi = 1.0 - p_lo;
+                    let pct = |sorted: &[f64], pq: f64| -> f64 {
+                        if sorted.is_empty() {
+                            return 0.0;
+                        }
+                        let pos = pq * (sorted.len() - 1) as f64;
+                        let lo_i = pos.floor() as usize;
+                        let hi_i = pos.ceil() as usize;
+                        let frac = pos - lo_i as f64;
+                        sorted[lo_i] * (1.0 - frac) + sorted[hi_i] * frac
+                    };
+                    boot_evs
+                        .iter_mut()
+                        .map(|v| {
+                            v.sort_by(|a, b| a.total_cmp(b));
+                            (pct(v, p_lo), pct(v, p_hi))
+                        })
+                        .collect()
+                }
+            });
             let title = opt_title(options, "Scree plot of eigenvalues");
             let mut ev_use = evals;
-            if let Some(ne) = split_option_tokens(options).iter().find_map(|o| parse_paren_option(o, &["neigen"])) {
+            if let Some(ne) = opt_toks.iter().find_map(|o| parse_paren_option(o, &["neigen"])) {
                 if let Ok(k) = ne.trim().parse::<usize>() {
-                    ev_use.truncate(k.max(1));
+                    let k = k.max(1);
+                    ev_use.truncate(k);
+                    if let Some(ref mut b) = ci_bands {
+                        b.truncate(k);
+                    }
                 }
             }
-            crate::mv_plots::render_screeplot(&ev_use, &title, &sub, show_mean)
+            let k_out = ev_use.len();
+            let comp_names: Vec<String> = (1..=k_out).map(|i| format!("Comp{i}")).collect();
+            if ci_table && ci_bands.is_some() && !quiet {
+                let bands = ci_bands.as_ref().unwrap();
+                println!("                                    eigval            low       high");
+                println!();
+                for i in 0..k_out {
+                    println!(
+                        "          {:<12}          {:>10.6}     {:>10.6} {:>10.6}",
+                        comp_names[i], ev_use[i], bands[i].0, bands[i].1
+                    );
+                }
+                println!();
+            }
+            interp.r_results.clear();
+            interp.r_matrices.clear();
+            let mut ev_mat = StataMatrix::new(1, k_out, ev_use.clone());
+            ev_mat.row_names = vec!["eigval".to_string()];
+            ev_mat.col_names = comp_names.clone();
+            interp.r_matrices.insert("eigvals".to_string(), ev_mat);
+            interp.r_results.insert("Ctype".to_string(), Cell::String(ctype));
+            if let (Some(cm), Some(ref bands)) = (ci_method, &ci_bands) {
+                interp.r_results.insert("level".to_string(), Cell::Number(ci_level));
+                interp.r_results.insert("ci".to_string(), Cell::String(cm.to_string()));
+                if let Some(rs) = rng_state_str {
+                    interp.r_results.insert("rngstate".to_string(), Cell::String(rs));
+                }
+                let mut civ_data = Vec::with_capacity(2 * k_out);
+                for &(lo, _) in bands {
+                    civ_data.push(lo);
+                }
+                for &(_, hi) in bands {
+                    civ_data.push(hi);
+                }
+                let mut civ_mat = StataMatrix::new(2, k_out, civ_data);
+                civ_mat.row_names = vec!["low".to_string(), "high".to_string()];
+                civ_mat.col_names = comp_names;
+                interp.r_matrices.insert("civals".to_string(), civ_mat);
+            }
+            crate::mv_plots::render_screeplot(&ev_use, &title, &sub, show_mean, ci_bands.as_deref())
         }
         "loadingplot" => {
             let norot = opt_low.contains("norot");
@@ -3032,18 +3306,31 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
             let (d1, d2) = opt_dim_pair(options, (0, 1));
             let i1 = d1.min(f.dim.saturating_sub(1));
             let i2 = d2.min(f.dim.saturating_sub(1));
-            let pts: Vec<(f64, f64, String, usize)> = f.cat_names
+            let mut pts: Vec<(f64, f64, String, usize)> = f.cat_names
                 .iter()
                 .enumerate()
                 .map(|(i, nm)| (f.coord[i][i1], f.coord[i][i2], nm.clone(), f.cat_var[i]))
                 .collect();
+            let base_g = f.names.len();
+            for (i, nm) in f.supp_cat_names.iter().enumerate() {
+                pts.push((f.supp_coord[i][i1], f.supp_coord[i][i2], nm.clone(), base_g + f.supp_cat_var[i]));
+            }
             let title = opt_title(options, "MCA coordinate plot");
             crate::mv_plots::render_scatter_2d(&title, &sub, &format!("Dimension {}", i1 + 1), &format!("Dimension {}", i2 + 1), &pts, &[], 80, true)
         }
         "mcaprojection" => {
             let f = interp.mv_state.last_mca.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
+            let mut coords = f.coord.clone();
+            let mut labels = f.cat_names.clone();
+            let mut groups = f.cat_var.clone();
+            let base_g = f.names.len();
+            for (i, nm) in f.supp_cat_names.iter().enumerate() {
+                coords.push(f.supp_coord[i].clone());
+                labels.push(nm.clone());
+                groups.push(base_g + f.supp_cat_var[i]);
+            }
             let title = opt_title(options, "MCA dimension projection plot");
-            crate::mv_plots::render_projection_plot(&title, &sub, &f.coord, &f.cat_names, &f.cat_var)
+            crate::mv_plots::render_projection_plot(&title, &sub, &coords, &labels, &groups)
         }
         "mdsconfig" => {
             let f = interp.mv_state.last_mds.clone().ok_or_else(|| rc_err(301, "last estimates not found"))?;
