@@ -2690,6 +2690,7 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
             let mut ci_level = interp.level.clamp(10.0, 99.99);
             let mut ci_reps: usize = 200;
             let mut ci_seed: Option<u64> = None;
+            let mut ci_n_opt: Option<usize> = None;
             for opt in &opt_toks {
                 let ol = opt.to_ascii_lowercase();
                 if ol == "ci" {
@@ -2718,13 +2719,22 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
                             if let Ok(v) = sd.trim().parse::<u64>() {
                                 ci_seed = Some(v);
                             }
+                        } else if let Some(nv) = parse_paren_option(&sub_tok, &["n"]) {
+                            if let Ok(v) = nv.trim().parse::<usize>() {
+                                ci_n_opt = Some(v.max(2));
+                            }
                         }
+                    }
+                } else if let Some(nv) = parse_paren_option(opt, &["n"]) {
+                    if let Ok(v) = nv.trim().parse::<usize>() {
+                        ci_n_opt = Some(v.max(2));
                     }
                 } else if ol == "table" || ol == "tab" {
                     ci_table = true;
                 }
             }
             let mspec = main.trim();
+            let from_matrix = !mspec.is_empty();
             let evals: Vec<f64> = if !mspec.is_empty() {
                 let raw = parse_matrix_arg(interp, mspec)?;
                 if raw.len() == 1 {
@@ -2748,28 +2758,39 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
                 return Err(rc_err(301, "last estimates not found"));
             };
             let p_all = evals.len();
-            let n_obs = interp
-                .e_results
-                .get("N")
-                .and_then(|c| c.as_number())
-                .map(|v| v.round().max(1.0) as usize)
-                .or_else(|| interp.mv_state.last_pca.as_ref().map(|f| f.n_obs))
-                .or_else(|| interp.mv_state.last_factor_fit.as_ref().map(|f| f.n_obs))
-                .unwrap_or(100)
-                .max(2);
-            let ctype = interp
-                .e_results
-                .get("Ctype")
-                .and_then(|c| match c {
-                    Cell::String(s) => Some(s.to_ascii_lowercase()),
-                    _ => None,
-                })
-                .or_else(|| {
-                    interp.mv_state.last_pca.as_ref().map(|f| {
-                        if f.correlation { "correlation".into() } else { "covariance".into() }
+            let n_obs = if from_matrix {
+                ci_n_opt.unwrap_or(100).max(2)
+            } else {
+                ci_n_opt
+                    .or_else(|| {
+                        interp
+                            .e_results
+                            .get("N")
+                            .and_then(|c| c.as_number())
+                            .map(|v| v.round().max(1.0) as usize)
                     })
-                })
-                .unwrap_or_else(|| "correlation".to_string());
+                    .or_else(|| interp.mv_state.last_pca.as_ref().map(|f| f.n_obs))
+                    .or_else(|| interp.mv_state.last_factor_fit.as_ref().map(|f| f.n_obs))
+                    .unwrap_or(100)
+                    .max(2)
+            };
+            let ctype = if from_matrix {
+                "covariance".to_string()
+            } else {
+                interp
+                    .e_results
+                    .get("Ctype")
+                    .and_then(|c| match c {
+                        Cell::String(s) => Some(s.to_ascii_lowercase()),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        interp.mv_state.last_pca.as_ref().map(|f| {
+                            if f.correlation { "correlation".into() } else { "covariance".into() }
+                        })
+                    })
+                    .unwrap_or_else(|| "correlation".to_string())
+            };
             let mut rng_state_str: Option<String> = None;
             let mut ci_bands: Option<Vec<(f64, f64)>> = ci_method.map(|cm| match cm {
                 "asymptotic" => {
@@ -2800,7 +2821,7 @@ pub(super) fn exec_mv_plot(interp: &mut Interpreter, name: &str, rest: &str, qui
                         1.0
                     };
                     // Generating matrix L such that X = Z * L' has population covariance Sigma.
-                    let sqrt_cov_full: Option<Vec<Vec<f64>>> = if !is_homo && is_corr {
+                    let sqrt_cov_full: Option<Vec<Vec<f64>>> = if !from_matrix && !is_homo && is_corr {
                         let c_opt: Option<Mat> = interp
                             .mv_state
                             .last_pca

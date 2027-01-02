@@ -556,7 +556,22 @@ test_that("MV R oracle: incomplete crossed MANOVA Goodnight Type III, screeplot 
       "predict double s1 s2, score(sex)",
       "summarize s1",
       "di \"SUPP_S1_N=\" r(N) \" SUPP_S1_SD=\" r(sd)",
-      "mcaplot, saving(\"mca_supp.svg\", replace)"
+      "mcaplot, saving(\"mca_supp.svg\", replace)",
+      # 4. mca, method(indicator) supplementary(sex) + estat coordinates includes supplementary rows
+      "mca A-D, method(indicator) supplementary(sex)",
+      "matrix F_IND = e(F)",
+      "matrix CGS_IND = e(cGS)",
+      "di \"IND_F21_1=\" F_IND[21,1] \" IND_Q21=\" CGS_IND[21,2]",
+      "estat coordinates",
+      "matrix COORD_IND = r(Coord)",
+      "di \"ESTAT_COORD_ROWS=\" rowsof(COORD_IND)",
+      # 5. screeplot matname, ci(...) ignores stale e()/last_pca state
+      "use \"emd.dta\", clear",
+      "pca ln_eat - hhsize",
+      "matrix EV_MAT = (4, 2, 1, 0.5)",
+      "screeplot EV_MAT, ci(asympt level(90) n(50) table)",
+      "matrix CIM = r(civals)",
+      "di \"MAT_CT=\" r(Ctype) \" MAT_L1=\" CIM[1,1]"
     ),
     data = c("emd", "issp93")
   )
@@ -615,4 +630,15 @@ test_that("MV R oracle: incomplete crossed MANOVA Goodnight Type III, screeplot 
   expect_true(manual_num(res, "MCA_CGS_ROWS") == manual_num(res, "MCA_F_ROWS"))
   expect_true(manual_num(res, "SUPP_S1_N") > 800 && manual_num(res, "SUPP_S1_SD") > 0.01)
   expect_manual_plot_saved(res, "mca_supp.svg")
+
+  # 4. mca method(indicator) supplementary scaling & estat coordinates includes supp rows
+  ind_f <- manual_num(res, "IND_F21_1")
+  ind_q <- manual_num(res, "IND_Q21")
+  expect_true(is.finite(ind_f) && abs(ind_f) > 0.01)
+  expect_true(is.finite(ind_q) && ind_q > 0 && ind_q <= 1.0)
+  expect_manual_num_approx(res, "ESTAT_COORD_ROWS", 22, tol = 0)
+
+  # 5. screeplot matname, ci(...) uses covariance + n(50) instead of stale emd PCA (correlation, N=664)
+  expect_match(res$output, "MAT_CT=covariance")
+  expect_manual_num_approx(res, "MAT_L1", 4 * exp(-qnorm(0.95) * sqrt(2 / 50)), tol = 1e-5)
 })

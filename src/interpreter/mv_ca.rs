@@ -1513,12 +1513,25 @@ pub(super) fn exec_mca_cmd(interp: &mut Interpreter, rest: &str, quiet: bool) ->
                         g_row[t] += w_kh * a_ht;
                     }
                 }
+                let d2_use = if method == "indicator" {
+                    (sv_tot_w / supp_w[li] - 1.0).max(0.0)
+                } else {
+                    d2_k
+                };
                 for t in 0..dim_use {
                     let s_t = sing.get(t).copied().unwrap_or(0.0);
-                    a_row[t] = if s_t > 1e-15 { g_row[t] / s_t } else { 0.0 };
+                    if method == "indicator" {
+                        // Greenacre's indicator-matrix projection: F = phi^{-1/2} * sum w A, A = phi^{-1} * sum w A
+                        // where sing[t] == sqrt(phi[t]).
+                        let raw_t = g_row[t];
+                        g_row[t] = if s_t > 1e-15 { raw_t / s_t } else { 0.0 };
+                        a_row[t] = if s_t > 1e-15 { g_row[t] / s_t } else { 0.0 };
+                    } else {
+                        a_row[t] = if s_t > 1e-15 { g_row[t] / s_t } else { 0.0 };
+                    }
                     c_row[t] = if is_prin { g_row[t] } else { a_row[t] };
-                    sq_row[t] = if d2_k > 1e-30 {
-                        (g_row[t] * g_row[t] / d2_k).min(1.0)
+                    sq_row[t] = if d2_use > 1e-30 {
+                        (g_row[t] * g_row[t] / d2_use).min(1.0)
                     } else {
                         0.0
                     };
@@ -2255,11 +2268,24 @@ pub(super) fn exec_mca_estat(interp: &mut Interpreter, rest: &str, quiet: bool) 
         }
         let use_prin = norm.starts_with("prin");
         let n_cats = fit.cat_names.len();
-        let mut cmat = zeros(n_cats, fit.dim);
+        let n_supp = fit.supp_cat_names.len();
+        let n_total = n_cats + n_supp;
+        let mut all_names = fit.cat_names.clone();
+        all_names.extend(fit.supp_cat_names.iter().cloned());
+        let mut cmat = zeros(n_total, fit.dim);
         for i in 0..n_cats {
             for d in 0..fit.dim {
                 let a = fit.std_coord.get(i).and_then(|r| r.get(d)).copied().unwrap_or(0.0);
                 cmat[i][d] = if use_prin { a * fit.sing.get(d).copied().unwrap_or(0.0) } else { a };
+            }
+        }
+        for si in 0..n_supp {
+            for d in 0..fit.dim {
+                cmat[n_cats + si][d] = if use_prin {
+                    fit.supp_prin_coord.get(si).and_then(|r| r.get(d)).copied().unwrap_or(0.0)
+                } else {
+                    fit.supp_std_coord.get(si).and_then(|r| r.get(d)).copied().unwrap_or(0.0)
+                };
             }
         }
         if !quiet {
@@ -2276,9 +2302,19 @@ pub(super) fn exec_mca_estat(interp: &mut Interpreter, rest: &str, quiet: bool) 
                 }
                 println!();
             }
+            if n_supp > 0 {
+                println!("   (supplementary)");
+                for (si, nm) in fit.supp_cat_names.iter().enumerate() {
+                    print!("{:>20}", nm);
+                    for d in 0..fit.dim {
+                        print!("  {:>10.4}", cmat[n_cats + si][d]);
+                    }
+                    println!();
+                }
+            }
         }
         let _ = opt_low;
-        interp.r_matrices.insert("Coord".into(), with_names_ca(to_stata_matrix(n_cats, fit.dim, &cmat), &fit.cat_names, &dim_names(fit.dim)));
+        interp.r_matrices.insert("Coord".into(), with_names_ca(to_stata_matrix(n_total, fit.dim, &cmat), &all_names, &dim_names(fit.dim)));
         return Ok(());
     }
     if low.starts_with("sub") {
