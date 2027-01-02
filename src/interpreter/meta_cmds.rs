@@ -2956,15 +2956,15 @@ impl Interpreter {
         } else {
             parse_model_method_opts(&opts, ms.model, ms.method, false)?
         };
-        if kind != BiasTestKind::Begg && !traditional {
-            if explicit_model_method
-                && matches!(method, MetaMethod::Icma | MetaMethod::Mhaenszel | MetaMethod::Peto)
-            {
-                return Err(rc_err(
-                    198,
-                    format!("method {} not allowed with meta bias", method.as_str()),
-                ));
-            }
+        if kind != BiasTestKind::Begg
+            && !traditional
+            && explicit_model_method
+            && matches!(method, MetaMethod::Icma | MetaMethod::Mhaenszel | MetaMethod::Peto)
+        {
+            return Err(rc_err(
+                198,
+                format!("method {} not allowed with meta bias", method.as_str()),
+            ));
         }
         if kind != BiasTestKind::Begg && model == MetaModel::Common && !mod_tokens.is_empty() {
             return Err(rc_err(

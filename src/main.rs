@@ -23,6 +23,8 @@ mod matrix;
 mod me;
 mod meta;
 mod mi;
+mod mv;
+mod mv_plots;
 mod output;
 mod pkg;
 mod regression;

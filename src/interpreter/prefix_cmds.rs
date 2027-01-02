@@ -4430,6 +4430,7 @@ impl Interpreter {
                     meta_reg: None,
                     meta_me: None,
                     meta_mv: None,
+                    mv_state: crate::interpreter::mv_cmds::MvState::default(),
                 };
                 self.stored_estimates.insert(sname.clone(), reg);
                 self.stored_eclass.insert(sname, snap);

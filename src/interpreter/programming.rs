@@ -1823,7 +1823,7 @@ impl Interpreter {
             let low = s.to_ascii_lowercase();
             let toks: Vec<&str> = low.split_whitespace().collect();
             let is_opt = toks.iter().any(|w| matches!(*w, "opt" | "optional"));
-            let is_new = toks.iter().any(|w| *w == "new");
+            let is_new = toks.contains(&"new");
             let mut mods: Vec<String> = Vec::new();
             let mut i = 0usize;
             while i < toks.len() {
@@ -2682,7 +2682,7 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            "rownames" | "rown" | "colnames" | "coln" | "roweq" | "rowe" | "coleq" | "cole" => {
+            "rownames" | "rowname" | "rownam" | "rowna" | "rown" | "colnames" | "colname" | "colnam" | "colna" | "coln" | "roweq" | "rowe" | "coleq" | "cole" => {
                 let Some(eq_pos) = after.find('=') else {
                     return Err(format!("matrix {first_lower} requires '=': {rest}"));
                 };
@@ -2694,8 +2694,8 @@ impl Interpreter {
                     .get_mut(mname)
                     .ok_or_else(|| format!("matrix '{mname}' not found"))?;
                 match first_lower.as_str() {
-                    "rownames" | "rown" => mat.set_row_names(&specs),
-                    "colnames" | "coln" => mat.set_col_names(&specs),
+                    "rownames" | "rowname" | "rownam" | "rowna" | "rown" => mat.set_row_names(&specs),
+                    "colnames" | "colname" | "colnam" | "colna" | "coln" => mat.set_col_names(&specs),
                     "roweq" | "rowe" => mat.set_row_eqs(&specs),
                     "coleq" | "cole" => mat.set_col_eqs(&specs),
                     _ => unreachable!(),
@@ -2703,7 +2703,8 @@ impl Interpreter {
                 Ok(())
             }
             "accum" | "acc" | "accu" => self.exec_matrix_accum(after.trim()),
-            "define" | "def" | "input" | "inp" => self.exec_matrix_define(after.trim()),
+            "define" | "def" => self.exec_matrix_define(after.trim()),
+            "input" | "inp" => self.exec_matrix_input(after.trim()),
             _ => self.exec_matrix_define(trimmed),
         }
     }
@@ -2930,6 +2931,143 @@ impl Interpreter {
         };
         self.r_results
             .insert("N".to_string(), Cell::Number(r_n));
+        Ok(())
+    }
+
+    pub(super) fn exec_matrix_input(&mut self, assign: &str) -> Result<(), String> {
+        let Some(eq_pos) = find_top_level_char(assign, '=') else {
+            return Err(rc_err(198, format!("matrix input requires '=': {assign}")));
+        };
+        let lhs = assign[..eq_pos].trim();
+        let rhs = assign[eq_pos + 1..].trim();
+        if lhs.is_empty() {
+            return Err(rc_err(198, "matrix input requires a matrix name"));
+        }
+        // Standard matrix expression (no leading '(' or full expression outside parens)
+        if !rhs.starts_with('(') {
+            return self.exec_matrix_define(assign);
+        }
+        // Find matching closing ')' for the leading '('
+        let mut depth = 0usize;
+        let mut close_idx = None;
+        for (i, ch) in rhs.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        close_idx = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close_pos) = close_idx else {
+            return Err(rc_err(198, format!("unclosed '(' in matrix input: {assign}")));
+        };
+        let trailing = rhs[close_pos + 1..].trim();
+        if !trailing.is_empty() {
+            // Compound expression like `(1, 2) + (3, 4)`
+            return self.exec_matrix_define(assign);
+        }
+        let body = &rhs[1..close_pos];
+        let env = self.scalar_env();
+        let mut rows: Vec<Vec<f64>> = Vec::new();
+        for rtxt in body.split('\\') {
+            let trimmed_row = rtxt.trim();
+            if trimmed_row.is_empty() {
+                return Err(rc_err(198, "empty row in matrix input"));
+            }
+            // Split on whitespace and/or commas; reject consecutive commas `(1, , 2)`.
+            let mut vals: Vec<f64> = Vec::new();
+            let mut pending_comma = false;
+            let mut token_buf = String::new();
+            let flush_token = |tok: &str, out: &mut Vec<f64>| -> Result<(), String> {
+                if tok.is_empty() {
+                    return Ok(());
+                }
+                let val = if tok == "." {
+                    f64::NAN
+                } else if let Ok(v) = tok.parse::<f64>() {
+                    v
+                } else {
+                    match evaluate(tok, &env) {
+                        Ok(Cell::Number(v)) => v,
+                        Ok(Cell::Missing) | Ok(Cell::ExtendedMissing(_)) => f64::NAN,
+                        _ => {
+                            return Err(rc_err(
+                                198,
+                                format!("invalid matrix input element: {tok}"),
+                            ));
+                        }
+                    }
+                };
+                out.push(val);
+                Ok(())
+            };
+            let mut paren_d = 0usize;
+            for ch in trimmed_row.chars() {
+                match ch {
+                    '(' => {
+                        paren_d += 1;
+                        token_buf.push(ch);
+                        pending_comma = false;
+                    }
+                    ')' => {
+                        paren_d = paren_d.saturating_sub(1);
+                        token_buf.push(ch);
+                        pending_comma = false;
+                    }
+                    ',' if paren_d == 0 => {
+                        let tok = token_buf.trim().to_string();
+                        if tok.is_empty() {
+                            return Err(rc_err(198, "empty entry in matrix input"));
+                        }
+                        flush_token(&tok, &mut vals)?;
+                        token_buf.clear();
+                        pending_comma = true;
+                    }
+                    c if c.is_whitespace() && paren_d == 0 => {
+                        let tok = token_buf.trim().to_string();
+                        if !tok.is_empty() {
+                            flush_token(&tok, &mut vals)?;
+                            token_buf.clear();
+                            pending_comma = false;
+                        }
+                    }
+                    _ => {
+                        token_buf.push(ch);
+                        pending_comma = false;
+                    }
+                }
+            }
+            let tail = token_buf.trim().to_string();
+            if pending_comma && tail.is_empty() {
+                return Err(rc_err(198, "trailing comma in matrix input row"));
+            }
+            if !tail.is_empty() {
+                flush_token(&tail, &mut vals)?;
+            }
+            if vals.is_empty() {
+                return Err(rc_err(198, "empty row in matrix input"));
+            }
+            rows.push(vals);
+        }
+        if rows.is_empty() {
+            return Err(rc_err(198, "no data in matrix input"));
+        }
+        let nr = rows.len();
+        let nc = rows[0].len();
+        if rows.iter().any(|r| r.len() != nc) {
+            return Err(rc_err(198, "matrix rows must have equal length"));
+        }
+        let mut data = Vec::with_capacity(nr * nc);
+        for r in &rows {
+            data.extend_from_slice(r);
+        }
+        let m = StataMatrix::new(nr, nc, data);
+        self.matrices.insert(lhs.to_string(), m);
         Ok(())
     }
 

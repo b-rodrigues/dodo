@@ -3383,6 +3383,10 @@ impl Interpreter {
     }
 
     pub(super) fn exec_graph_combine(&mut self, rest: &str, quiet: bool) -> Result<(), String> {
+        if self.options.allow_gui_noop {
+            if !quiet { println!("[dodo] skipping GUI/graph command: graph combine"); }
+            return Ok(());
+        }
         let (main, opts_str) = split_comma_outside_parens(rest);
         let names = split_names(main);
         if names.is_empty() {

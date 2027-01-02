@@ -18,7 +18,7 @@ impl Interpreter {
                 if inner_t.is_empty() {
                     return Err(rc_err(198, "failure() requires a variable name"));
                 }
-                let eq_pos = inner_t.find(|c: char| matches!(c, '=' | '!' | '<' | '>' | '~'));
+                let eq_pos = inner_t.find(['=', '!', '<', '>', '~']);
                 if let Some(p) = eq_pos {
                     let op_end = if inner_t[p..].starts_with("==") { p + 2 } else { p + 1 };
                     if !inner_t[p..op_end].chars().all(|c| c == '=') {

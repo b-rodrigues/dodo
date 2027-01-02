@@ -245,7 +245,7 @@ fn materialize_ts_part(
             let tmp = if let Some(existing) = cache.get(&disp) {
                 existing.clone()
             } else {
-                let vals = eval_compound_ts_col(&wds, Some(panel_var), time_var, bcol, &ops)?;
+                let vals = eval_compound_ts_col(wds, Some(panel_var), time_var, bcol, &ops)?;
                 let tname = format!("__xtts_{}", cache.len());
                 let tidx = wds.variables.len();
                 wds.add_variable(tname.clone(), VariableType::Double, vals)?;
