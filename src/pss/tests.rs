@@ -361,3 +361,74 @@ fn defensive_edge_cases_pass3() {
     assert_eq!(study.iter().find(|(k, _)| k == "N2/N1").unwrap().1, 1.37);
     assert_eq!(tm_rat.rows[0].actual, vec![("N".into(), 23.0), ("N1".into(), 10.0), ("N2".into(), 13.0)]);
 }
+
+#[test]
+fn final_audit_matrix_case_exp_effect_and_polish() {
+    let mut mats = empty_mats();
+    mats.insert(
+        "S".into(),
+        mat_from_rows(&[
+            &[1.0, 0.5, 0.25],
+            &[0.5, 1.0, 0.5],
+            &[0.25, 0.5, 1.0],
+        ]),
+    );
+    mats.insert("M".into(), mat_from_rows(&[&[1.0, 2.0, 3.0]]));
+    mats.insert("TW".into(), mat_from_rows(&[&[1.0, 2.0], &[3.0, 5.0]]));
+    mats.insert("TR".into(), mat_from_rows(&[&[0.1, 0.2, 0.4]]));
+    mats.insert("SP".into(), mat_from_rows(&[&[0.9, 0.7, 0.5]]));
+
+    assert!(dispatch_power("repeated", "1 1.2 1.4, covmatrix(S) factor(within) n(25)", &mats).is_ok());
+    assert!(dispatch_power("oneway", "M", &mats).is_ok());
+    assert!(dispatch_power("twoway", "TW", &mats).is_ok());
+    assert!(dispatch_power("trend", "TR, n(90)", &mats).is_ok());
+    assert!(dispatch_power("logrank", ", hratio(0.5) simpson(SP)", &mats).is_ok());
+
+    // power exponential EffectSize round-trip (hazard-diff + censoring)
+    let es1 = dispatch_power("exponential", "0.2, n(100) power(0.8)", &mats).unwrap();
+    let h2_1 = es1.rows[0].val("h2").unwrap();
+    let pw1 = dispatch_power("exponential", &format!("0.2 {h2_1}, n(100)"), &mats).unwrap();
+    assert!((pw1.rows[0].val("power").unwrap() - 0.8).abs() < 1e-6);
+
+    let es2 = dispatch_power("exponential", "0.2, n(100) power(0.8) aperiod(2) fperiod(3)", &mats).unwrap();
+    let h2_2 = es2.rows[0].val("h2").unwrap();
+    let pw2 = dispatch_power("exponential", &format!("0.2 {h2_2}, n(100) aperiod(2) fperiod(3)"), &mats).unwrap();
+    assert!((pw2.rows[0].val("power").unwrap() - 0.8).abs() < 1e-6);
+
+    // infeasible one-sided twocorrelations compute(n2)
+    assert!(dispatch_power("twocorrelations", "0.5 0.6, n1(10) compute(n2) onesided", &mats).is_err());
+
+    // DirectionTracker on remaining methods
+    let ov = dispatch_power("onevariance", "2 1, onesided", &mats).unwrap();
+    assert_eq!(ov.direction, "lower");
+    assert!(ov.hypothesis.contains("v < v0"));
+
+    let tv = dispatch_power("twovariances", "2 1, onesided", &mats).unwrap();
+    assert_eq!(tv.direction, "lower");
+    assert!(tv.hypothesis.contains("v2 < v1"));
+
+    let oc = dispatch_power("onecorrelation", "0.5 0.2, onesided", &mats).unwrap();
+    assert_eq!(oc.direction, "lower");
+    assert!(oc.hypothesis.contains("r < r0"));
+
+    let tc = dispatch_power("twocorrelations", "0.5 0.2, onesided", &mats).unwrap();
+    assert_eq!(tc.direction, "lower");
+    assert!(tc.hypothesis.contains("r2 < r1"));
+
+    let pp = dispatch_power("pairedproportions", "0.3 0.1, onesided", &mats).unwrap();
+    assert_eq!(pp.direction, "lower");
+    assert!(pp.hypothesis.contains("<"));
+
+    let ex = dispatch_power("exponential", "0.2 0.1, onesided", &mats).unwrap();
+    assert_eq!(ex.direction, "lower");
+    assert!(ex.hypothesis.contains("h2 < h1"));
+
+    // ciwidth omits r(power)
+    let cw = dispatch_ciwidth("onemean", ", width(1)").unwrap();
+    let (cw_sc, _) = build_r_returns(&cw);
+    assert!(cw_sc.iter().all(|(k, _)| k != "power" && k != "beta"));
+
+    // pairedproportions diff() numlist expansion
+    let pp_m = dispatch_power("pairedproportions", "0.1, diff(0.1 0.2) prdiscordant(0.5)", &mats).unwrap();
+    assert_eq!(pp_m.rows.len(), 2);
+}

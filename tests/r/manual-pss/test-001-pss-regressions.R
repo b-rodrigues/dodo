@@ -242,3 +242,34 @@ test_that("Third-pass defensive edge cases: 0-groups, discrete nulls, survival n
   expect_pss_output(res, "N2/N1\\s*=\\s*1\\.37")
   expect_false(any(grepl("^\\s*N\\s*=\\s*24\\b", res$lines)))
 })
+
+test_that("Final audit: uppercase matrix names, exponential ES round-trip, direction, ciwidth r(power)", {
+  res <- run_pss(c(
+    "matrix S = (1, 0.5, 0.25 \\ 0.5, 1, 0.5 \\ 0.25, 0.5, 1)",
+    "power repeated 1 1.2 1.4, covmatrix(S) factor(within) n(25)",
+    "matrix M = (1, 2, 3)",
+    "power oneway M",
+    "power exponential 0.2, n(100) power(0.8) aperiod(2) fperiod(3)",
+    'display "EXP_H2=" r(h2)',
+    "local h2 = r(h2)",
+    "power exponential 0.2 `h2', n(100) aperiod(2) fperiod(3)",
+    'display "EXP_RT_P=" r(power)',
+    "capture noisily power twocorrelations 0.5 0.6, n1(10) compute(n2) onesided",
+    'display "TC_INF_RC=" _rc',
+    "power onevariance 2 1, onesided",
+    'display "OV_DIR=" r(direction)',
+    "ciwidth onemean, width(1)",
+    "capture confirm scalar r(power)",
+    'display "CW_PWR_RC=" _rc',
+    "power pairedproportions 0.1, diff(0.1 0.2) prdiscordant(0.5)",
+    "matrix T = r(pss_table)",
+    'display "PP_ROWS=" rowsof(T)'
+  ))
+  expect_pss_ok(res)
+  expect_pss_scalar(res, "EXP_RT_P", 0.8, tol = 1e-5)
+  expect_pss_scalar(res, "TC_INF_RC", 198, tol = 1e-6)
+  expect_pss_output(res, "OV_DIR=lower")
+  cw_rc <- as.numeric(sub("^\\s*CW_PWR_RC=\\s*", "", grep("^\\s*CW_PWR_RC=", res$lines, value = TRUE)[1]))
+  expect_true(cw_rc != 0)
+  expect_pss_scalar(res, "PP_ROWS", 2, tol = 1e-6)
+})

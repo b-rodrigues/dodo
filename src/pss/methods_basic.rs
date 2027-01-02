@@ -718,6 +718,7 @@ fn eval_onemean_cluster(
         Mode::Power => "Estimated power:".into(),
         Mode::EffectSize => "Estimated effect size and target mean:".into(),
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -731,6 +732,11 @@ fn eval_onemean_cluster(
         let ma = sc.get("ma").copied().unwrap_or_else(|| m0 + sc.get("diff").copied().unwrap_or(0.0));
         let delta_raw = (ma - m0) / sd;
         let dir_u = effective_dir_upper(c, delta_raw);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
         let de = |m: f64| 1.0 + rho * (m - 1.0);
         let re = |m: f64| {
             if cv == 0.0 {
@@ -937,6 +943,13 @@ fn eval_onemean_cluster(
     }
     let cols = ["alpha", "power", "K", "M", "N", "delta"];
     let _ = (have_m_in, have_k_in);
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: m = m0 versus Ha: m != m0",
+        "H0: m = m0 versus Ha: m > m0",
+        "H0: m = m0 versus Ha: m < m0",
+    );
     finish_meta(&mut res, c, mode, &cols);
     Ok(res)
 }
@@ -2025,6 +2038,7 @@ fn eval_oneproportion_cluster(
         Mode::Power => "Estimated power:".into(),
         Mode::EffectSize => "Estimated effect size and target proportion:".into(),
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -2037,6 +2051,11 @@ fn eval_oneproportion_cluster(
         let n_in = sc.get("N").copied();
         let diff = pav - p0v;
         let dir_u = effective_dir_upper(c, diff);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
         let peff = |m: f64| -> f64 {
             let de = 1.0 + rho * (m - 1.0);
             let lam = rho * m / (rho * m + 1.0 - rho);
@@ -2171,6 +2190,13 @@ fn eval_oneproportion_cluster(
         res.rows.push(row);
     }
     let cols = ["alpha", "power", "K", "M", "N", "delta", "p0", "pa", "rho"];
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: p = p0 versus Ha: p != p0",
+        "H0: p = p0 versus Ha: p > p0",
+        "H0: p = p0 versus Ha: p < p0",
+    );
     finish_meta(&mut res, c, mode, &cols);
     Ok(res)
 }
@@ -2713,6 +2739,8 @@ pub fn eval_pairedproportions(
     if let Some(ref v) = corr_list { standard_dim(&mut dims, "corr", v, v.len() > 1); }
     if let Some(ref v) = oratio_list { standard_dim(&mut dims, "oratio", v, v.len() > 1); }
     if let Some(ref v) = prdisc_list { standard_dim(&mut dims, "prdiscordant", v, v.len() > 1); }
+    if let Some(ref v) = diff_list { standard_dim(&mut dims, "diff", v, v.len() > 1); }
+    if let Some(ref v) = ratio_list { standard_dim(&mut dims, "ratio", v, v.len() > 1); }
     push_common_dims(c, mode, &mut dims, false);
     let mut base = scenario_base(c, mode, false);
     if let Some(v) = p1_in { base.insert("p1".into(), v); }
@@ -2720,6 +2748,8 @@ pub fn eval_pairedproportions(
     if let Some(ref v) = corr_list { base.insert("corr".into(), v[0]); }
     if let Some(ref v) = oratio_list { base.insert("oratio".into(), v[0]); }
     if let Some(ref v) = prdisc_list { base.insert("prdiscordant".into(), v[0]); }
+    if let Some(ref v) = diff_list { base.insert("diff".into(), v[0]); }
+    if let Some(ref v) = ratio_list { base.insert("ratio".into(), v[0]); }
     let scenarios = expand_combos(&dims, c.parallel, &base);
 
     let mut res = base_result(
@@ -2752,6 +2782,7 @@ pub fn eval_pairedproportions(
     };
     res.macros.push(("effect".into(), effect.clone()));
 
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -2765,9 +2796,9 @@ pub fn eval_pairedproportions(
             let p12v = p1;
             let p21v = if let Some(v) = p2_in {
                 v
-            } else if let Some(d) = diff_list.as_ref().map(|v| v[0]) {
+            } else if let Some(d) = sc.get("diff").copied() {
                 p12v + d
-            } else if let Some(rr) = ratio_list.as_ref().map(|v| v[0]) {
+            } else if let Some(rr) = sc.get("ratio").copied() {
                 p12v * rr
             } else if let Some(pd) = prdisc {
                 pd - p12v
@@ -2819,6 +2850,12 @@ pub fn eval_pairedproportions(
         } else {
             pdiff
         };
+        let dir_u_pp = effective_dir_upper(c, pdiff);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u_pp);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
         let mut row = PssRow::default();
         push_common_row_fields(&mut row, alpha, power_t);
         row.put("p1", p1);
@@ -2959,6 +2996,23 @@ pub fn eval_pairedproportions(
         res.rows.push(row);
     }
     let cols = ["alpha", "power", "N", "delta", "p1", "p2", "corr"];
+    if have_corr {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: p+1 = p1+ versus Ha: p+1 != p1+",
+            "H0: p+1 = p1+ versus Ha: p+1 > p1+",
+            "H0: p+1 = p1+ versus Ha: p+1 < p1+",
+        );
+    } else {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: p21 = p12 versus Ha: p21 != p12",
+            "H0: p21 = p12 versus Ha: p21 > p12",
+            "H0: p21 = p12 versus Ha: p21 < p12",
+        );
+    }
     finish_meta(&mut res, c, mode, &cols);
     Ok(res)
 }
@@ -3027,6 +3081,7 @@ pub fn eval_onevariance(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
             (1.0 - chi2_cdf(r * crit_hi, df) + chi2_cdf(r * crit_lo, df)).clamp(0.0, 1.0)
         }
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -3041,6 +3096,11 @@ pub fn eval_onevariance(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
         };
         let one = c.onesided;
         let dir_u = effective_dir_upper(c, va - v0);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
         let mut row = PssRow::default();
         push_common_row_fields(&mut row, alpha, power_t);
         row.put("v0", v0);
@@ -3113,6 +3173,23 @@ pub fn eval_onevariance(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
         res.rows.push(row);
     }
     let cols = ["alpha", "power", "N", "delta", "v0", "va"];
+    if sd_scale {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: s = s0 versus Ha: s != s0",
+            "H0: s = s0 versus Ha: s > s0",
+            "H0: s = s0 versus Ha: s < s0",
+        );
+    } else {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: v = v0 versus Ha: v != v0",
+            "H0: v = v0 versus Ha: v > v0",
+            "H0: v = v0 versus Ha: v < v0",
+        );
+    }
     finish_meta(&mut res, c, mode, &cols);
     Ok(res)
 }
@@ -3168,6 +3245,7 @@ pub fn eval_twovariances(args: &str, opts: &[Opt], c: &Common) -> Result<PssResu
             (1.0 - f_cdf(r * crit_hi, df1, df2) + f_cdf(r * crit_lo, df1, df2)).clamp(0.0, 1.0)
         }
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -3181,6 +3259,11 @@ pub fn eval_twovariances(args: &str, opts: &[Opt], c: &Common) -> Result<PssResu
         let nratio = sc.get("nratio").copied().unwrap_or(1.0);
         let one = c.onesided;
         let dir_u = effective_dir_upper(c, v2 - v1);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
         let mut row = PssRow::default();
         push_common_row_fields(&mut row, alpha, power_t);
         row.put("v1", v1);
@@ -3279,6 +3362,23 @@ pub fn eval_twovariances(args: &str, opts: &[Opt], c: &Common) -> Result<PssResu
         res.rows.push(row);
     }
     let cols = ["alpha", "power", "N", "N1", "N2", "delta", "v1", "v2"];
+    if sd_scale {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: s2 = s1 versus Ha: s2 != s1",
+            "H0: s2 = s1 versus Ha: s2 > s1",
+            "H0: s2 = s1 versus Ha: s2 < s1",
+        );
+    } else {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: v2 = v1 versus Ha: v2 != v1",
+            "H0: v2 = v1 versus Ha: v2 > v1",
+            "H0: v2 = v1 versus Ha: v2 < v1",
+        );
+    }
     finish_meta(&mut res, c, mode, &cols);
     Ok(res)
 }
@@ -3335,6 +3435,7 @@ pub fn eval_onecorrelation(args: &str, opts: &[Opt], c: &Common) -> Result<PssRe
             norm_cdf(u) + norm_cdf(l)
         }
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -3345,6 +3446,11 @@ pub fn eval_onecorrelation(args: &str, opts: &[Opt], c: &Common) -> Result<PssRe
         let dz = ra.atanh() - r0.atanh();
         let one = c.onesided;
         let dir_u = effective_dir_upper(c, dz);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
         let mut row = PssRow::default();
         push_common_row_fields(&mut row, alpha, power_t);
         row.put("rho0", r0);
@@ -3405,6 +3511,13 @@ pub fn eval_onecorrelation(args: &str, opts: &[Opt], c: &Common) -> Result<PssRe
         res.rows.push(row);
     }
     let cols = ["alpha", "power", "N", "delta", "rho0", "rhoa"];
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: r = r0 versus Ha: r != r0",
+        "H0: r = r0 versus Ha: r > r0",
+        "H0: r = r0 versus Ha: r < r0",
+    );
     finish_meta(&mut res, c, mode, &cols);
     Ok(res)
 }
@@ -3450,6 +3563,7 @@ pub fn eval_twocorrelations(args: &str, _opts: &[Opt], c: &Common) -> Result<Pss
         let l = -dz / se - z;
         if one { if dir_u { norm_cdf(u) } else { norm_cdf(l) } } else { norm_cdf(u) + norm_cdf(l) }
     };
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -3459,6 +3573,11 @@ pub fn eval_twocorrelations(args: &str, _opts: &[Opt], c: &Common) -> Result<Pss
         let nratio = sc.get("nratio").copied().unwrap_or(1.0);
         let one = c.onesided;
         let dir_u = effective_dir_upper(c, dz);
+        if mode != Mode::EffectSize {
+            dir_tracker.record(dir_u);
+        } else {
+            dir_tracker.record(c.direction != "lower");
+        }
         let mut row = PssRow::default();
         push_common_row_fields(&mut row, alpha, power_t);
         row.put("rho1", r1);
@@ -3467,13 +3586,26 @@ pub fn eval_twocorrelations(args: &str, _opts: &[Opt], c: &Common) -> Result<Pss
         if nratio != 1.0 || c.nratio_given { row.put("nratio", nratio); }
         match mode {
             Mode::SampleSize => {
+                if dz.abs() < 1e-12 {
+                    return Err("rho1 and rho2 must differ".into());
+                }
+                if one && c.direction_given && ((dir_u && dz < 0.0) || (!dir_u && dz > 0.0)) {
+                    return Err("effect size direction disagrees with direction() option".into());
+                }
                 let (n1, n2) = if c.compute.as_deref() == Some("n1") {
                     let n2f = sc.get("N2_in").copied().or_else(|| c.n2.as_ref().map(|v| v[0])).ok_or("n2() required")?;
+                    if n2f <= 3.0 {
+                        return Err("n2() must be greater than 3".into());
+                    }
                     let se_part = 1.0 / (n2f - 3.0);
                     let z = if one { inv_normal(1.0 - alpha) } else { inv_normal(1.0 - alpha / 2.0) };
                     let zb = inv_normal(power_t);
                     let n1 = if one {
-                        3.0 + 1.0 / ((dz / (z + zb)).powi(2) - se_part)
+                        let rhs = (dz / (z + zb)).powi(2) - se_part;
+                        if rhs <= 0.0 {
+                            return Err("target power cannot be achieved with the specified n2()".into());
+                        }
+                        3.0 + 1.0 / rhs
                     } else {
                         let f = |n1: f64| power_fn(n1, n2f, dz, alpha, one, dir_u) - power_t;
                         let mut hi = 4.0;
@@ -3483,11 +3615,18 @@ pub fn eval_twocorrelations(args: &str, _opts: &[Opt], c: &Common) -> Result<Pss
                     (if c.nfractional { n1 } else { n1.ceil() }, n2f)
                 } else if c.compute.as_deref() == Some("n2") {
                     let n1f = sc.get("N1_in").copied().or_else(|| c.n1.as_ref().map(|v| v[0])).ok_or("n1() required")?;
+                    if n1f <= 3.0 {
+                        return Err("n1() must be greater than 3".into());
+                    }
                     let se_part = 1.0 / (n1f - 3.0);
                     let z = if one { inv_normal(1.0 - alpha) } else { inv_normal(1.0 - alpha / 2.0) };
                     let zb = inv_normal(power_t);
                     let n2 = if one {
-                        3.0 + 1.0 / ((dz / (z + zb)).powi(2) - se_part)
+                        let rhs = (dz / (z + zb)).powi(2) - se_part;
+                        if rhs <= 0.0 {
+                            return Err("target power cannot be achieved with the specified n1()".into());
+                        }
+                        3.0 + 1.0 / rhs
                     } else {
                         let f = |n2: f64| power_fn(n1f, n2, dz, alpha, one, dir_u) - power_t;
                         let mut hi = 4.0;
@@ -3572,6 +3711,13 @@ pub fn eval_twocorrelations(args: &str, _opts: &[Opt], c: &Common) -> Result<Pss
         res.rows.push(row);
     }
     let cols = ["alpha", "power", "N", "N1", "N2", "delta", "rho1", "rho2"];
+    dir_tracker.apply(
+        &mut res,
+        c,
+        "H0: r2 = r1 versus Ha: r2 != r1",
+        "H0: r2 = r1 versus Ha: r2 > r1",
+        "H0: r2 = r1 versus Ha: r2 < r1",
+    );
     finish_meta(&mut res, c, mode, &cols);
     Ok(res)
 }

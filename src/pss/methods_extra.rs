@@ -30,6 +30,30 @@ fn opt_str(opts: &[Opt], names: &[&str]) -> Option<String> {
     find_opt(opts, names).map(|o| o.inner.as_deref().unwrap_or("").trim().to_ascii_lowercase())
 }
 
+fn opt_raw_str(opts: &[Opt], names: &[&str]) -> Option<String> {
+    find_opt(opts, names).map(|o| o.inner.as_deref().unwrap_or("").trim().to_string())
+}
+
+fn opt_raw_str_spec(opts: &[Opt], specs: &[(&str, usize)]) -> Option<String> {
+    crate::pss::parse::find_opt_spec(opts, specs).map(|o| o.inner.as_deref().unwrap_or("").trim().to_string())
+}
+
+fn lookup_matrix<'a>(
+    matrices: &'a HashMap<String, StataMatrix>,
+    name: &str,
+) -> Option<&'a StataMatrix> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    matrices.get(trimmed).or_else(|| {
+        matrices
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(trimmed))
+            .map(|(_, v)| v)
+    })
+}
+
 fn parse_nice(raw: &str) -> Result<Vec<f64>, String> {
     parse_numlist(&raw.replace(',', " "))
 }
@@ -697,7 +721,7 @@ pub fn eval_oneway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
     let mode = mode_for(c);
     let raw = args.trim();
     let mut mean_lists: Vec<Vec<f64>> = Vec::new();
-    if let Some(m) = matrices.get(&raw.to_ascii_lowercase()) {
+    if let Some(m) = lookup_matrix(matrices, raw) {
         if !raw.is_empty() {
             // matrix of group means: use first row if one row, otherwise rows
             let rows = matrix_from_stata(m);
@@ -1185,7 +1209,7 @@ pub fn eval_twoway(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Stri
     let raw = args.trim();
     let mut rows: Vec<Vec<f64>> = Vec::new();
     if !raw.is_empty() {
-        if let Some(m) = matrices.get(&raw.to_ascii_lowercase()) {
+        if let Some(m) = lookup_matrix(matrices, raw) {
             rows = matrix_from_stata(m);
         } else {
             rows = parse_rows(raw)?;
@@ -1456,7 +1480,7 @@ pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<St
     let raw = args.trim();
     let mut means: Vec<Vec<f64>> = Vec::new();
     if !raw.is_empty() {
-        if let Some(m) = matrices.get(&raw.to_ascii_lowercase()) {
+        if let Some(m) = lookup_matrix(matrices, raw) {
             means = matrix_from_stata(m);
         } else {
             means = parse_rows(raw)?;
@@ -1465,7 +1489,7 @@ pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<St
     let factor = opt_str_spec(opts, &[("factor", 3)]).unwrap_or_else(|| if means.len() > 1 { "between".into() } else { "within".into() });
     let varerror_list = opt_f64_list_spec(opts, &[("varerror", 4)])?.unwrap_or_else(|| vec![1.0]);
     let corr_list = opt_f64_list_spec(opts, &[("corr", 4)])?.unwrap_or_else(|| vec![0.0]);
-    let cov_opt = opt_str_spec(opts, &[("covmatrix", 4), ("covmat", 6)]);
+    let cov_opt = opt_raw_str_spec(opts, &[("covmatrix", 4), ("covmat", 6)]);
     let ngroups_opt = opt_f64_list_spec(opts, &[("ngroups", 3)])?;
     let nrepeated_opt = opt_f64_list_spec(opts, &[("nrepeated", 4)])?;
     let varbetween_list = opt_f64_list_spec(opts, &[("varbetween", 4)])?;
@@ -1475,8 +1499,7 @@ pub fn eval_repeated(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<St
 
     let mut cov_mat: Option<Vec<Vec<f64>>> = None;
     if let Some(ref name) = cov_opt {
-        let m = matrices
-            .get(&name.to_ascii_lowercase())
+        let m = lookup_matrix(matrices, name)
             .ok_or_else(|| format!("matrix {name} not found"))?;
         let cm = matrix_from_stata(m);
         if cm.is_empty() || cm.len() != cm[0].len() {
@@ -1749,10 +1772,10 @@ pub fn eval_trend(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Strin
     let mode = mode_for(c);
     let pos = split_words_balanced(args);
     let mut prob_lists: Vec<Vec<f64>> = Vec::new();
-    let exposure_raw = opt_str(opts, &["exposure"]);
+    let exposure_raw = opt_raw_str(opts, &["exposure"]);
     let exposure = match exposure_raw.as_deref() {
         Some(name) => {
-            if let Some(m) = matrices.get(name) {
+            if let Some(m) = lookup_matrix(matrices, name) {
                 Some(matrix_from_stata(m).into_iter().flatten().collect::<Vec<f64>>())
             } else {
                 Some(parse_nice(name)?)
@@ -1766,7 +1789,7 @@ pub fn eval_trend(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Strin
             for tok in &pos {
                 prob_lists.push(parse_nice(tok)?);
             }
-        } else if let Some(m) = matrices.get(&pos[0].to_ascii_lowercase()) {
+        } else if let Some(m) = lookup_matrix(matrices, &pos[0]) {
             for v in matrix_from_stata(m).into_iter().flatten() {
                 prob_lists.push(vec![v]);
             }
@@ -2589,6 +2612,7 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
         Mode::EffectSize => "Estimated effect size and target hazards:".into(),
     };
 
+    let mut dir_tracker = DirectionTracker::default();
     for sc in scenarios {
         let alpha = sc["alpha"];
         let power_t = sc["power"];
@@ -2651,21 +2675,35 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
         let za = inv_normal(1.0 - alpha / if c.onesided { 1.0 } else { 2.0 });
         let zb = inv_normal(power_t);
         let dir_u = effective_dir_upper(c, delta_test);
-        let power_from_n = |n: f64| -> f64 {
-            let s0 = xsi_o.sqrt();
-            let sa = xsi_a.sqrt();
+        let power_of_h2 = |n: f64, h2_cand: f64, dir_upper: bool| -> f64 {
+            let hr_cand = h2_cand / h1;
+            let d_cand = if test_log { hr_cand.ln() } else { h2_cand - h1 };
+            let lam_o_c = p1_alloc * h1 + p2_alloc * h2_cand;
+            let zeta_c = |lam: f64, overall: bool| -> f64 {
+                let pe = p_e(lam);
+                if test_log {
+                    1.0 / pe.max(1e-15)
+                } else {
+                    let l = if overall { lam_o_c } else { lam };
+                    l * l / pe.max(1e-15)
+                }
+            };
+            let xsi_o_c = zeta_c(lam_o_c, true) / p1_alloc + zeta_c(lam_o_c, true) / p2_alloc;
+            let xsi_a_c = zeta_c(h1, false) / p1_alloc + zeta_c(h2_cand, false) / p2_alloc;
+            let s0 = xsi_o_c.sqrt();
+            let sa = xsi_a_c.sqrt();
             let u = if unconditional {
-                delta_test * n.sqrt() / sa - za
+                d_cand * n.sqrt() / sa - za
             } else {
-                (delta_test * n.sqrt() - za * s0) / sa
+                (d_cand * n.sqrt() - za * s0) / sa
             };
             let l = if unconditional {
-                -delta_test * n.sqrt() / sa - za
+                -d_cand * n.sqrt() / sa - za
             } else {
-                (-delta_test * n.sqrt() - za * s0) / sa
+                (-d_cand * n.sqrt() - za * s0) / sa
             };
             if c.onesided {
-                if dir_u { norm_cdf(u) } else { norm_cdf(l) }
+                if dir_upper { norm_cdf(u) } else { norm_cdf(l) }
             } else {
                 (norm_cdf(u) + norm_cdf(l)).clamp(0.0, 1.0)
             }
@@ -2704,6 +2742,7 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
                 if c.onesided && c.direction_given && ((dir_u && delta_test < 0.0) || (!dir_u && delta_test > 0.0)) {
                     return Err("effect direction is inconsistent with direction() option".into());
                 }
+                dir_tracker.record(dir_u);
                 let numer = if unconditional { (za + zb).powi(2) * xsi_a } else { (za * xsi_o.sqrt() + zb * xsi_a.sqrt()).powi(2) };
                 let n_raw = numer / (delta_test * delta_test);
                 let (n_disp, n1, n2) = n_to_display(n_raw, c.nfractional);
@@ -2729,7 +2768,8 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
             }
             Mode::Power => {
                 let (n, n1_eff, n2_eff, _) = surv_n.ok_or("n() or n1() or n2() required")?;
-                let pw = power_from_n(n);
+                dir_tracker.record(dir_u);
+                let pw = power_of_h2(n, h2, dir_u);
                 let (n1, n2) = if sc.contains_key("N1") || sc.contains_key("N2") {
                     (n1_eff, n2_eff)
                 } else {
@@ -2760,26 +2800,20 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
                     let (_, a, b) = n_to_display(n, c.nfractional);
                     (a, b)
                 };
-                let fz = |d: f64| -> f64 {
-                    let z = if unconditional {
-                        d * n.sqrt() / xsi_a.sqrt() - za
-                    } else {
-                        (d * n.sqrt() - za * xsi_o.sqrt()) / xsi_a.sqrt()
-                    };
-                    norm_cdf(z) - power_t
-                };
-                let mut hi = 0.01;
-                while fz(hi) < 0.0 && hi < 1e6 { hi *= 2.0; }
-                let d_abs = solve_root_with(fz, 0.0, hi, c.solver_opts())?;
                 let lower = if c.direction_given { c.direction == "lower" } else { true };
-                let h2_out = if test_log {
-                    let hr_out = if lower { (-d_abs).exp() } else { d_abs.exp() };
-                    h1 * hr_out
-                } else if lower {
-                    (h1 - d_abs).max(1e-12)
-                } else {
-                    h1 + d_abs
+                let dir_upper = !lower;
+                dir_tracker.record(dir_upper);
+                let fz = |mag: f64| -> f64 {
+                    let h2_cand = h1 * (if lower { -mag } else { mag }).exp();
+                    power_of_h2(n, h2_cand, dir_upper) - power_t
                 };
+                let mut hi = 0.05;
+                while fz(hi) < 0.0 && hi < 50.0 { hi *= 1.6; }
+                if fz(hi) < 0.0 {
+                    return Err("could not bracket target hazard for exponential effect size".into());
+                }
+                let mag_out = solve_root_with(fz, 0.0, hi, c.solver_opts())?;
+                let h2_out = h1 * (if lower { -mag_out } else { mag_out }).exp();
                 let hr_out = h2_out / h1;
                 let delta_out = match effect.as_str() {
                     "hratio" => hr_out,
@@ -2793,6 +2827,12 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
                 row.put("hratio", hr_out);
                 row.put("h1", h1);
                 row.put("h2", h2_out);
+                if surv_input || has_censor {
+                    row.put("s2", (-h2_out * time).exp());
+                }
+                if has_censor {
+                    row.put("Pr_E", (p_e(h1) + p_e(h2_out)) / 2.0);
+                }
                 row.study = vec![("alpha".into(), alpha), ("power".into(), power_t), ("N".into(), n), ("h1".into(), h1)];
                 row.result = vec![("delta".into(), delta_out), ("h2".into(), h2_out), ("hratio".into(), hr_out)];
                 row.r_scalars = vec![
@@ -2802,6 +2842,23 @@ pub fn eval_exponential(args: &str, opts: &[Opt], c: &Common) -> Result<PssResul
             }
         }
         res.rows.push(row);
+    }
+    if test_log {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: ln(HR) = 0 versus Ha: ln(HR) != 0",
+            "H0: ln(HR) = 0 versus Ha: ln(HR) > 0",
+            "H0: ln(HR) = 0 versus Ha: ln(HR) < 0",
+        );
+    } else {
+        dir_tracker.apply(
+            &mut res,
+            c,
+            "H0: h2 = h1 versus Ha: h2 != h1",
+            "H0: h2 = h1 versus Ha: h2 > h1",
+            "H0: h2 = h1 versus Ha: h2 < h1",
+        );
     }
     finish(&mut res, c, &["alpha", "power", "N", "N1", "N2", "delta", "hratio", "h1", "h2", "Pr_E"]);
     Ok(res)
@@ -2822,8 +2879,8 @@ pub fn eval_logrank(args: &str, opts: &[Opt], c: &Common, matrices: &HashMap<Str
     let effect = effect_given.clone().unwrap_or_else(|| if has_opt(opts, &["schoenfeld"]) { "lnhratio".into() } else { "hratio".into() });
     let schoenfeld = has_opt(opts, &["schoenfeld"]);
     let wdprob_list = opt_f64_list(opts, &["wdprob"])?.unwrap_or_else(|| vec![0.0]);
-    let simpson: Option<Vec<f64>> = if let Some(raw_sp) = opt_str(opts, &["simpson"]) {
-        let vals = if let Some(m) = matrices.get(&raw_sp.to_ascii_lowercase()) {
+    let simpson: Option<Vec<f64>> = if let Some(raw_sp) = opt_raw_str(opts, &["simpson"]) {
+        let vals = if let Some(m) = lookup_matrix(matrices, &raw_sp) {
             matrix_from_stata(m).into_iter().flatten().collect::<Vec<f64>>()
         } else {
             parse_nice(&raw_sp)?

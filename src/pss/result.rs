@@ -636,8 +636,8 @@ pub fn build_r_returns(res: &PssResult) -> PssReturns {
     }
     if let Some(row) = res.rows.last() {
         scalars.insert("alpha".into(), Cell::Number(row.val("alpha").unwrap_or(0.0)));
-        scalars.insert("power".into(), Cell::Number(row.val("power").unwrap_or(f64::NAN)));
         if let Some(pr) = row.val("power") {
+            scalars.insert("power".into(), Cell::Number(pr));
             scalars.insert("beta".into(), Cell::Number(1.0 - pr));
         }
         scalars.insert(
